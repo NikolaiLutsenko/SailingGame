@@ -17,16 +17,6 @@ namespace SailingGame.Combat
         const int MaxRegions = 24; // also in PowderSmokeDensity.compute
         const float RegionLength = 18f;
         const float CloseViewRange = 5f;
-        const int MirrorCapacity = 12;
-        const float MirrorStormPadding = 24f;
-        static readonly int MirrorCountId = Shader.PropertyToID("_PowderMirrorCount");
-        static readonly int MirrorCentresId = Shader.PropertyToID("_PowderMirrorCentres");
-        static readonly int MirrorRadiiId = Shader.PropertyToID("_PowderMirrorRadii");
-        static readonly int MirrorMinId = Shader.PropertyToID("_PowderMirrorMin");
-        static readonly int MirrorMaxId = Shader.PropertyToID("_PowderMirrorMax");
-        static readonly int MirrorReceiversId = Shader.PropertyToID("_PowderMirrorReceivers");
-        static readonly int MirrorWaterId = Shader.PropertyToID("_PowderMirrorWater");
-
         struct Parcel
         {
             public Vector3 centre, axis, velocity, extent;
@@ -56,9 +46,7 @@ namespace SailingGame.Combat
 
         readonly List<Region> regions = new List<Region>(MaxRegions);
         readonly List<EmitterLight> lights = new List<EmitterLight>(24);
-        readonly Vector4[] mirrorCentres = new Vector4[MirrorCapacity];
-        readonly Vector4[] mirrorRadii = new Vector4[MirrorCapacity];
-        readonly List<SpriteMirrorGroup> spriteMirrorGroups = new List<SpriteMirrorGroup>(MirrorCapacity);
+        readonly List<SpriteMirrorGroup> spriteMirrorGroups = new List<SpriteMirrorGroup>(12);
         ParticleSystem.Particle[] mirrorParticles = Array.Empty<ParticleSystem.Particle>();
         readonly Material material;
         readonly SmokePass pass;
@@ -73,7 +61,18 @@ namespace SailingGame.Combat
             public int side, section;
             public Vector3 origin, first, second;
             public float shapeWeight, opticalWeight;
+            // #294: one volley's cloud
+            public float startedAt, lastShot;
+            public float bodyWeight;   // its particles' areas, however faint: the optical weight over it is their mean opacity
+            public int alive;          // its particles still in the air
+            public float shown = -1f;  // how much of it the water shows, 0..1; -1: not placed yet
+            public float away;         // m from the camera to its edge
+            public bool wanted;
+            public Vector4 centre, inverseRadius;
         }
+
+        /// <summary>#294: a side silent this long begins a new cloud with its next shot, s; a long rolling fire after the second.</summary>
+        const float VolleyPause = 3f, VolleyLongest = 8f;
 
         public int SpriteMirrorGroupId(ShipHull hull, Vector3 muzzle, Vector3 axis)
         {
@@ -81,13 +80,25 @@ namespace SailingGame.Combat
             int section = hull != null ? (local.z < (hull.maskZMin + hull.maskZMax) * 0.5f ? -1 : 1)
                 : Mathf.FloorToInt(local.z / RegionLength);
             int side = hull != null ? (int)Mathf.Sign(Vector3.Dot(hull.transform.right, axis)) : Mathf.FloorToInt(local.x / RegionLength);
+            // #294: a cloud a volley. With one a side for good, the old smoke that had drifted off and the new volley were
+            // averaged into one cloud stretched between them, too thin to show (the user: the new shots are not mirrored)
+            int free = -1;
             for (int i = 0; i < spriteMirrorGroups.Count; i++)
             {
                 var group = spriteMirrorGroups[i];
-                if (ReferenceEquals(group.hull, hull) && group.section == section && group.side == side) return i + 1;
+                float silent = Time.time - group.lastShot;
+                if (ReferenceEquals(group.hull, hull) && group.section == section && group.side == side
+                    && silent < VolleyPause && Time.time - group.startedAt < VolleyLongest)
+                {
+                    group.lastShot = Time.time;
+                    return i + 1;
+                }
+                if (free < 0 && group.alive == 0 && silent > VolleyPause) free = i;
             }
+            var volley = new SpriteMirrorGroup { hull = hull, section = section, side = side, startedAt = Time.time, lastShot = Time.time };
+            if (free >= 0) { spriteMirrorGroups[free] = volley; return free + 1; }
             if (spriteMirrorGroups.Count == ushort.MaxValue) return 0;
-            spriteMirrorGroups.Add(new SpriteMirrorGroup { hull = hull, section = section, side = side });
+            spriteMirrorGroups.Add(volley);
             return spriteMirrorGroups.Count;
         }
 
@@ -115,7 +126,7 @@ namespace SailingGame.Combat
         public void Dispose()
         {
             RenderPipelineManager.beginCameraRendering -= OnCamera;
-            Shader.SetGlobalInt(MirrorCountId, 0);
+            Shader.SetGlobalInteger(CloudCountId, 0);
             CoreUtils.Destroy(material);
         }
 
@@ -125,54 +136,30 @@ namespace SailingGame.Combat
             spriteMirrorGroups.Clear();
             lights.Clear();
             parcelCount = 0;
-            hasMirrorWater = false;
-            Shader.SetGlobalInt(MirrorCountId, 0);
+            Shader.SetGlobalInteger(CloudCountId, 0);
             Core.PerfTimer.SetValue("powderVolumes", 0);
             Core.PerfTimer.SetValue("powderDrawn", 0);
             Core.PerfTimer.SetValue("powderMirrorRegions", 0);
         }
 
-        readonly Vector4[] mirrorReceivers = new Vector4[MirrorCapacity];
-        readonly Plane[] mirrorFrustum = new Plane[6];
-        Bounds mirrorWaterBounds;
-        bool hasMirrorWater;
-
-        int publishedMirrorCount;
-
-        public bool CanSeeMirrorWater(Camera camera, bool distanceLod)
-        {
-            if (!hasMirrorWater || OceanFFT.Instance == null) return false;
-            if (distanceLod && !HasScreenMirrorNear(camera.transform.position)) return false;
-            float top = mirrorWaterBounds.max.y;
-            if (camera.transform.position.y > top && FrustumAboveHeight(camera, top)) return false;
-            GeometryUtility.CalculateFrustumPlanes(camera, mirrorFrustum);
-            return GeometryUtility.TestPlanesAABB(mirrorFrustum, mirrorWaterBounds);
-        }
-
-        bool HasScreenMirrorNear(Vector3 eye)
-        {
-            for (int i = 0; i < publishedMirrorCount; i++)
-            {
-                Vector4 inverse = mirrorRadii[i];
-                var bounds = new Bounds(mirrorCentres[i], new Vector3(2f / inverse.x, 2f / inverse.y, 2f / inverse.z));
-                if (bounds.SqrDistance(eye) < GunSmoke.DistantLodEnd * GunSmoke.DistantLodEnd) return true;
-            }
-            return false;
-        }
-
-        static bool FrustumAboveHeight(Camera camera, float height)
-        {
-            // A wide receiving box can pass separate plane tests behind the camera even when the entire view
-            // is above the water. Check the vertical range of the frustum itself before that broad-phase test.
-            for (int i = 0; i < 4; i++)
-            {
-                var corner = new Vector3(i & 1, i >> 1, camera.nearClipPlane);
-                if (camera.ViewportToWorldPoint(corner).y <= height) return false;
-                corner.z = camera.farClipPlane;
-                if (camera.ViewportToWorldPoint(corner).y <= height) return false;
-            }
-            return true;
-        }
+        // #294, A4: the clouds for the sea's mirror (OceanMirror.hlsl). The nearest of those this view's water can mirror;
+        // the last few places are for the ones fading out
+        const int CloudCapacity = 80, CloudsWanted = 68;
+        /// <summary>A cloud that joins or leaves them fades over this long, s.</summary>
+        const float CloudFade = 0.8f;
+        /// <summary>The clouds' radius against the spread's: the smoke is thick nearly to its edge (the user: only its core was mirrored).</summary>
+        const float CloudReach = 1.25f;
+        /// <summary>The mean opacity of a new cloud's puffs: from it down the mirror thins with them.</summary>
+        const float FreshOpacity = 0.7f;
+        readonly List<SpriteMirrorGroup> cloudOrder = new List<SpriteMirrorGroup>(64);
+        static readonly Comparison<SpriteMirrorGroup> Nearer = (a, b) => a.away.CompareTo(b.away);
+        float cloudsAt;
+        static readonly int CloudCountId = Shader.PropertyToID("_MirrorCloudCount");
+        static readonly int CloudCentresId = Shader.PropertyToID("_MirrorCloudCentres");
+        static readonly int CloudRadiiId = Shader.PropertyToID("_MirrorCloudRadii");
+        static readonly int CloudMinId = Shader.PropertyToID("_MirrorCloudMin");
+        static readonly int CloudMaxId = Shader.PropertyToID("_MirrorCloudMax");
+        readonly Vector4[] cloudCentres = new Vector4[CloudCapacity], cloudRadii = new Vector4[CloudCapacity];
 
         public bool HasMuzzleNear(Vector3 cameraPosition, float distance)
         {
@@ -186,11 +173,13 @@ namespace SailingGame.Combat
             return false;
         }
 
-        void ReadSpriteMirrorGroups(ParticleSystem sprites, Camera view, bool distanceLod, float seaLevel)
+        void ReadSpriteMirrorGroups(ParticleSystem sprites, float seaLevel)
         {
             foreach (var group in spriteMirrorGroups)
             {
                 group.shapeWeight = group.opticalWeight = 0f;
+                group.alive = 0;
+                group.bodyWeight = 0f;
                 group.first = group.second = Vector3.zero;
             }
             int active = sprites.particleCount;
@@ -202,16 +191,11 @@ namespace SailingGame.Combat
                 var particle = mirrorParticles[i];
                 int groupIndex = (int)(particle.randomSeed >> 16) - 1;
                 if ((uint)groupIndex >= (uint)spriteMirrorGroups.Count) continue;
+                spriteMirrorGroups[groupIndex].alive++;
                 Vector3 position = toWorld.MultiplyPoint3x4(particle.position);
                 float age = 1f - particle.remainingLifetime / Mathf.Max(0.001f, particle.startLifetime);
                 float opacity = particle.GetCurrentColor(sprites).a / 255f;
                 opacity *= Mathf.Pow(1f - Mathf.InverseLerp(0.018f, 1f, age), 2.65f);
-                if (distanceLod && view != null && particle.startColor.b > 51 && particle.startColor.b < 204)
-                {
-                    float distanceSq = (position - view.transform.position).sqrMagnitude;
-                    opacity *= 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(
-                        GunSmoke.DistantLodStart * GunSmoke.DistantLodStart, GunSmoke.DistantLodEnd * GunSmoke.DistantLodEnd, distanceSq));
-                }
                 // Match the sprite's lower visibility threshold, with a smooth tail for the silhouette.
                 if (opacity <= 0.002f) continue;
                 float radius = Mathf.Max(0.1f, particle.GetCurrentSize(sprites) * 0.30f);
@@ -228,23 +212,69 @@ namespace SailingGame.Combat
                 group.second += (Vector3.Scale(offset, offset) + Vector3.one * (shapeRadius * shapeRadius * 0.27f)) * shapeWeight;
                 group.shapeWeight += shapeWeight;
                 group.opticalWeight += opticalWeight;
+                group.bodyWeight += radius * radius;
             }
         }
 
-        public void PublishMirror(ParticleSystem sprites, float seaLevel, bool enabled, bool localReflection, bool distanceLod)
+        /// <summary>
+        /// Can this view's water mirror the cloud? The mirrored ray goes on away from the camera, so the cloud lies by the
+        /// view's own bearing, however high over the frame it hangs; 30° to spare for the waves, as the ships'.
+        /// </summary>
+        static bool MayMirror(Camera camera, Vector3 centre, float radius)
         {
-            int count = 0;
+            Vector3 f = camera.transform.forward, to = centre - camera.transform.position;
+            var ahead = new Vector2(f.x, f.z);
+            var flat = new Vector2(to.x, to.z);
+            float far = flat.magnitude;
+            if (ahead.magnitude < 0.5f || far <= radius * 1.5f) return true;   // steeply down: the sea all round
+            float wide = Mathf.Atan(Mathf.Tan(0.5f * camera.fieldOfView * Mathf.Deg2Rad) * camera.aspect / ahead.magnitude) * Mathf.Rad2Deg;
+            return Vector2.Angle(flat, ahead) - Mathf.Asin(radius / far) * Mathf.Rad2Deg <= wide + 30f;
+        }
+
+        /// <summary>Picks the clouds the water shows, fades them in and out, fills the arrays. Returns how many.</summary>
+        int PickClouds(ref Vector3 min, ref Vector3 max)
+        {
+            var camera = Camera.main;
+            float step = Mathf.Min(Time.unscaledTime - cloudsAt, 0.1f) / CloudFade;
+            cloudsAt = Time.unscaledTime;
+            foreach (var g in cloudOrder)
+            {
+                Vector3 centre = g.centre;
+                var radius = new Vector3(1f / g.inverseRadius.x, 1f / g.inverseRadius.y, 1f / g.inverseRadius.z);
+                float widest = Mathf.Max(radius.x, radius.z);
+                g.away = camera != null ? (centre - camera.transform.position).magnitude - widest : 0f;
+                g.wanted = camera == null || MayMirror(camera, centre, widest);
+            }
+            cloudOrder.Sort(Nearer);
+            int wanted = 0, count = 0;
+            foreach (var g in cloudOrder)
+            {
+                if (g.wanted && ++wanted > CloudsWanted) g.wanted = false;
+                float want = g.wanted ? 1f : 0f;
+                g.shown = g.shown < 0f ? want : Mathf.MoveTowards(g.shown, want, step);
+            }
+            for (int leaving = 0; leaving < 2; leaving++)
+                foreach (var g in cloudOrder)
+                {
+                    if (g.wanted == (leaving == 1) || g.shown <= 0f || count == CloudCapacity) continue;
+                    cloudCentres[count] = new Vector4(g.centre.x, g.centre.y, g.centre.z, g.centre.w * g.shown);
+                    cloudRadii[count++] = g.inverseRadius;
+                    Vector3 centre = g.centre, radius = new Vector3(1f / g.inverseRadius.x, 1f / g.inverseRadius.y, 1f / g.inverseRadius.z);
+                    min = Vector3.Min(min, centre - radius);
+                    max = Vector3.Max(max, centre + radius);
+                }
+            return count;
+        }
+
+        /// <summary>The smoke's clouds for the sea's mirror (OceanMirror.hlsl): each volley's middle and spread, from its live
+        /// particles. All of them, however far: thinned by the distance the far ships' clouds lost their mirror (#294).</summary>
+        public void PublishMirror(ParticleSystem sprites, float seaLevel, bool enabled)
+        {
+            cloudOrder.Clear();
             Vector3 min = Vector3.one * float.PositiveInfinity, max = Vector3.one * float.NegativeInfinity;
-            Vector3 waterMin = Vector3.one * float.PositiveInfinity, waterMax = Vector3.one * float.NegativeInfinity;
-            var ocean = OceanFFT.Instance;
-            float windFraction = ocean != null ? ocean.windSpeed / 30f : 1f;
-            // Leave room above and below the surface for wave displacement, including stronger custom seas.
-            float wavePadding = Mathf.Max(4f, MirrorStormPadding * windFraction * windFraction
-                * (ocean != null ? Mathf.Max(1f, ocean.heightScale) : 1f));
             if (enabled && sprites != null && sprites.particleCount > 0)
             {
-                Camera view = distanceLod ? Camera.main : null;
-                ReadSpriteMirrorGroups(sprites, view, distanceLod, seaLevel);
+                ReadSpriteMirrorGroups(sprites, seaLevel);
                 foreach (var group in spriteMirrorGroups)
                 {
                     if (group.opticalWeight < 0.012f) continue;
@@ -255,41 +285,23 @@ namespace SailingGame.Combat
                     Vector3 centre = group.origin + mean;
                     if (centre.y + radiusWS.y <= seaLevel) continue;
                     float strength = Mathf.Min(2.4f, group.opticalWeight * 0.48f / (Mathf.Max(radiusWS.x, radiusWS.z) * radiusWS.y));
-                    mirrorCentres[count] = new Vector4(centre.x, centre.y, centre.z, strength);
-                    mirrorRadii[count] = new Vector4(1f / radiusWS.x, 1f / radiusWS.y, 1f / radiusWS.z, 0f);
-                    if (localReflection)
-                    {
-                        // Follow the drifting cloud. Elevated smoke can reflect far from the water below it.
-                        Vector3 receiver = new Vector3(centre.x, seaLevel, centre.z);
-                        float footprint = Mathf.Max(radiusWS.x, radiusWS.z);
-                        float waterRadius = Mathf.Clamp(footprint + (centre.y + radiusWS.y - seaLevel) * 5f, 100f, 450f);
-                        float fadeStart = waterRadius * 0.75f;
-                        Vector3 waterPadding = new Vector3(waterRadius, wavePadding, waterRadius);
-                        mirrorReceivers[count] = new Vector4(receiver.x, receiver.z, fadeStart * fadeStart, waterRadius * waterRadius);
-                        waterMin = Vector3.Min(waterMin, receiver - waterPadding);
-                        waterMax = Vector3.Max(waterMax, receiver + waterPadding);
-                    }
-                    min = Vector3.Min(min, centre - radiusWS);
-                    max = Vector3.Max(max, centre + radiusWS);
-                    if (++count == MirrorCapacity) break;
+                    // thins as its puffs do: their layers add up past the ceiling above for most of a cloud's life, and the
+                    // old, half clear smoke was mirrored as solid as the new (the user: 0.2 of it fits the old, 1 the new)
+                    strength *= Mathf.Clamp01(group.opticalWeight / Mathf.Max(group.bodyWeight, 1e-4f) / FreshOpacity);
+                    group.centre = new Vector4(centre.x, centre.y, centre.z, strength);
+                    group.inverseRadius = new Vector4(1f / radiusWS.x, 1f / radiusWS.y, 1f / radiusWS.z, 0f) / CloudReach;
+                    group.inverseRadius.w = Mathf.Repeat(group.startedAt * 7.31f + group.section * 3.7f + group.side * 11.9f, 97f);   // its billows' own place in the noise
+                    cloudOrder.Add(group);
                 }
             }
-            Shader.SetGlobalInt(MirrorCountId, count);
-            publishedMirrorCount = count;
-            Core.PerfTimer.SetValue("powderMirrorRegions", count);
-            hasMirrorWater = localReflection && count > 0;
-            if (count == 0) return;
-            if (hasMirrorWater)
-            {
-                mirrorWaterBounds.SetMinMax(waterMin, waterMax);
-                Shader.SetGlobalVectorArray(MirrorReceiversId, mirrorReceivers);
-                Shader.SetGlobalVector(MirrorWaterId, new Vector4(waterMin.x, waterMin.z, waterMax.x, waterMax.z));
-            }
-            min.y = Mathf.Max(seaLevel, min.y);
-            Shader.SetGlobalVector(MirrorMinId, min);
-            Shader.SetGlobalVector(MirrorMaxId, max);
-            Shader.SetGlobalVectorArray(MirrorCentresId, mirrorCentres);
-            Shader.SetGlobalVectorArray(MirrorRadiiId, mirrorRadii);
+            int clouds = PickClouds(ref min, ref max);
+            Shader.SetGlobalInteger(CloudCountId, clouds);
+            Core.PerfTimer.SetValue("powderMirrorRegions", clouds);
+            if (clouds == 0) return;
+            Shader.SetGlobalVectorArray(CloudCentresId, cloudCentres);
+            Shader.SetGlobalVectorArray(CloudRadiiId, cloudRadii);
+            Shader.SetGlobalVector(CloudMinId, min);
+            Shader.SetGlobalVector(CloudMaxId, max);
         }
 
         public void Shot(Vector3 muzzle, Vector3 direction, Vector3 shipVelocity, float scale, float length, float frontSpeed,

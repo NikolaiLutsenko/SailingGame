@@ -43,10 +43,9 @@ namespace SailingGame.Core
         public const int DefaultIslandMirror = 2;
         public static readonly int[] SmokeQualityLevels = { 0, 1, 2 };
         public const int LowSmoke = 0, MediumSmoke = 1, HighSmoke = 2;
-        /// <summary>The powder smoke in the sea's mirror: none or its shape. Full (SSR: a second pass of the smoke's sprites, read
-        /// from the screen) is off in the game (the user, 2026-12-22): only -captureSmokeMirror 2 has it, to compare.</summary>
+        /// <summary>The powder smoke in the sea's mirror: none or its clouds (#294, SeaMirrorPass).</summary>
         public static readonly int[] SmokeMirrorLevels = { SmokeMirrorOff, SmokeMirrorShape };
-        public const int SmokeMirrorOff = 0, SmokeMirrorShape = 1, SmokeMirrorFull = 2;
+        public const int SmokeMirrorOff = 0, SmokeMirrorShape = 1;
 
         /// <summary>The sun's shadow (#265): the atlas of the global map and whether the sails take it. 0 low: 1024, the sails take
         /// no shadow; 1 medium: 2048; 2 high: 4096. The cascades (4, to 1200 m) are the project's.</summary>
@@ -202,7 +201,7 @@ namespace SailingGame.Core
         /// <summary>The smoke's mirror for a step of the perf sweep (#291): applied, not kept as the player's choice.</summary>
         internal static void SmokeMirrorForSweep(int level)
         {
-            smokeMirror = OneOf(ShipMirrorLevels, level, SmokeMirrorFull);
+            smokeMirror = OneOf(SmokeMirrorLevels, level, SmokeMirrorShape);
             if (Combat.GunSmoke.Instance != null) Combat.GunSmoke.Instance.ApplySmokeMirror();
         }
 
@@ -456,10 +455,9 @@ namespace SailingGame.Core
             if (capture)
             {
                 int at = Array.IndexOf(args, "-captureSmokeMirror");
-                bool own = at >= 0;
-                if (!own) at = Array.IndexOf(args, "-captureShipMirror");
+                if (at < 0) at = Array.IndexOf(args, "-captureShipMirror");
                 if (at >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], out int level))
-                    smokeMirror = OneOf(own ? ShipMirrorLevels : SmokeMirrorLevels, level, SmokeMirrorShape);
+                    smokeMirror = OneOf(SmokeMirrorLevels, level, SmokeMirrorShape);
             }
             // #265: -captureMedium — a capture run on the middle settings, not the defaults' highest (those do not fit in the
             // 3.4 GB of video memory of the bench machine): textures 2048, the rest's anisotropy 8x, the ships' and islands'

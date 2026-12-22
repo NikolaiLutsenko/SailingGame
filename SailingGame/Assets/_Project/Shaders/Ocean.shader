@@ -53,7 +53,6 @@ Shader "SailingGame/Ocean"
         _ShoalFoamDepth ("Foam Over Reefs Shallower Than (m)", Range(0, 4)) = 1.3
         _LandReflectColor ("Islands In The Mirror (lit colour)", Color) = (0.07, 0.11, 0.06, 1)
         _IceReflectColor ("Icebergs In The Mirror (lit colour)", Color) = (0.55, 0.68, 0.78, 1)
-        _MirrorSteps ("Islands In The Mirror: march steps (0 = off; PerfSweep oceanMirror)", Float) = 26
     }
 
     SubShader
@@ -64,6 +63,7 @@ Shader "SailingGame/Ocean"
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "OceanCommon.hlsl"
+        #include "OceanMirror.hlsl"
 
         CBUFFER_START(UnityPerMaterial)
             half4 _DeepColor;
@@ -104,7 +104,6 @@ Shader "SailingGame/Ocean"
             float _ShoalFoamDepth;
             half4 _LandReflectColor;
             half4 _IceReflectColor;
-            float _MirrorSteps;
         CBUFFER_END
         float _OceanShoalFoam;   // global: the shoaling foam's coverage (IslandMap, SEA window; M8.12)
         // M19.26 (global, IslandMap.PushSeabedCut): x = the length of water (m) past which nothing of the sea floor
@@ -142,6 +141,7 @@ Shader "SailingGame/Ocean"
             #include "CloudsCommon.hlsl"
             #include "NightSky.hlsl"
             #include "NightGlow.hlsl"
+            #include "OceanMirrorTrace.hlsl"
 
             struct Attributes
             {
@@ -204,13 +204,6 @@ Shader "SailingGame/Ocean"
                     od += m.g * smoothstep(floorAt - 0.35, floorAt + 0.35, f) * _RainSeaLook.y + m.r * _RainSeaLook.z;
                 }
                 return 1.0 - exp(-1.5 * od * len * 0.5);
-            }
-
-            // #118: the scene's colour read at mip 0, usable inside a branch (SampleSceneColor takes gradients)
-            half3 OceanSceneColorLod(float2 uv)
-            {
-                uv = ClampAndScaleUVForBilinear(UnityStereoTransformScreenSpaceTex(uv), _CameraOpaqueTexture_TexelSize.xy);
-                return SAMPLE_TEXTURE2D_X_LOD(_CameraOpaqueTexture, sampler_CameraOpaqueTexture, uv, 0).rgb;
             }
 
             float3 RainHash(float3 p)
@@ -294,7 +287,7 @@ Shader "SailingGame/Ocean"
                 // the sky by the horizon. Per pixel the bumpy normal flipped the Fresnel between the dark deep water and
                 // the bright sky: a hard salt-and-pepper speckle. For the Fresnel and the sky's reflection the normal is
                 // calmed toward up with distance (from 120 m, 55 % by 1.5 km); the sun's glitter keeps the full normal
-                float farCalm = saturate((dist - 120.0) / 1400.0) * 0.55;
+                float farCalm = OceanFarCalm(dist);
                 float3 Nv = normalize(lerp(N, float3(0.0, 1.0, 0.0), farCalm));
                 float NdotV = max(dot(Nv, V), 1e-4);
                 float NdotL = saturate(dot(N, L));
@@ -345,234 +338,9 @@ Shader "SailingGame/Ocean"
                 // broke into specks. Towards up by _OceanShipMirrorCalm the swell still bends it into a wavy but whole one;
                 // its Fresnel from the same normal, × _OceanShipMirrorBoost. The sky keeps the full normal
                 float3 Nm = normalize(lerp(N, float3(0.0, 1.0, 0.0), _OceanShipMirrorCalm));
-                float3 Rm = reflect(-V, Nm);
-                Rm.y = abs(Rm.y);
                 // its Fresnel from the full normal (2026-12-14, the user: the mirror sat in a smooth patch with the ripples all
                 // round it): the picture stays whole, its brightness ripples like the sea's
                 half mirFresnel = (half)saturate(fresnel * _OceanShipMirrorBoost);
-                // The light the shapes in the mirror are lit by: the sun's brightness and only a quarter of its hue (2026-12-14,
-                // the user: at sunset and dusk the mirrored sails came out pink — the low sun's full orange on white canvas;
-                // "if their colour changes at all, only a little")
-                half3 mirSun = lerp((half3)dot(lightColor, half3(0.2126h, 0.7152h, 0.0722h)), lightColor, 0.25h);
-                half3 mirLight = SampleSH(float3(0, 1, 0)) + mirSun * (0.3h + 0.5h * (half)saturate(L.y)) * cloudShade;
-
-                // #169 (2026-12-14): the levels of GameSettings.IslandMirror, as the ships': shape — the march's hit coloured
-                // by what is there (OceanMirrorLandAlbedo; one dark green before); SSR — that hit point looked up on the
-                // screen, and where the depth there is the same point, the island's own colour from the frame
-                float isleT = 1e9;   // #165: how far the island in the mirror is (a ship before it hides it)
-                half3 isleCol = 0.0h;
-                half isleMix = 0.0h;
-                [branch] if (_OceanIslandMirror > 0.5 && _MirrorMapInfo.x > 0.5 && Rm.y < 0.3 && _MirrorSteps > 0.5 && dist < 6000.0)
-                {
-                    float t = 10.0, tPrev = 0.0;
-                    float hitT = -1.0;
-                    int steps = (int)_MirrorSteps;
-                    float invXZ = 1.0 / max(length(Rm.xz), 0.5);
-                    [loop] for (int st = 0; st < steps; st++)
-                    {
-                        float3 q = posWS + Rm * t;
-                        bool onMap;
-                        float2 m = MirrorMapAt(q.xz, onMap);
-                        if (!onMap) break;   // off the map: open sea from here on
-                        if (m.x > q.y) { hitT = t; break; }
-                        tPrev = t;
-                        t = max(t * 1.25, t + (m.y - 15.0) * invXZ);
-                        if (t > 2650.0) break;
-                    }
-                    if (hitT > 0.0)
-                    {
-                        [unroll] for (int b = 0; b < 4; b++)
-                        {
-                            float tm = 0.5 * (tPrev + hitT);
-                            float3 qm = posWS + Rm * tm;
-                            bool onMap;
-                            if (MirrorMapAt(qm.xz, onMap).x > qm.y) hitT = tm; else tPrev = tm;
-                        }
-                        float3 qh = posWS + Rm * hitT;
-                        half3 land = OceanMirrorLandAlbedo(qh, _IceReflectColor.rgb) * mirLight;
-                    #if defined(FOG_EXP)
-                        half seen = exp2(-unity_FogParams.x * hitT);   // as URP's ComputeFogIntensity
-                    #elif defined(FOG_EXP2)
-                        half seen = exp2(-unity_FogParams.x * unity_FogParams.x * hitT * hitT);
-                    #else
-                        half seen = 1.0h;
-                    #endif
-                        land = lerp(WeatherFogColor(-Rm), land, seen);
-                        [branch] if (_OceanIslandMirror > 1.5)
-                        {
-                            float4 cs = TransformWorldToHClip(qh);
-                            float4 sp = ComputeScreenPos(cs);
-                            float2 uv = sp.xy / sp.w;
-                            [branch] if (cs.w > 0.0 && all(uv > 0.0) && all(uv < 1.0))
-                            {
-                                float sceneEye = LinearEyeDepth(LoadSceneDepth(uint2(uv * _ScaledScreenParams.xy)), _ZBufferParams);
-                                // Whatever land is seen there, not only the same point (2026-12-14, the user: flat grey and white
-                                // patches): where a nearer slope hides it or the coarse map misses it, the frame's land there
-                                // is far closer to it than the shape's flat colour. Not where the sky is
-                                float near = sceneEye < cs.w + 6.0 + 0.04 * cs.w ? 1.0 : 0.0;   // not what lies behind it
-                                // #207: and only land — what the frame has there must stand on an island (the mirror map:
-                                // within 10 m of the shore, no higher than its top (ground and plants) + 15 m). A ship or
-                                // her ensign in front of the island is over the water: the island's mirror took the flag
-                                {
-                                    float3 seenWS = _WorldSpaceCameraPos + (qh - _WorldSpaceCameraPos) * (sceneEye / cs.w);
-                                    bool seenOn;
-                                    float2 sm = MirrorMapAt(seenWS.xz, seenOn);
-                                    near *= seenOn && sm.y < 10.0 && seenWS.y < max(sm.x, 0.0) + 15.0 ? 1.0 : 0.0;
-                                }
-                                float2 edge = saturate(min(uv, 1.0 - uv) / 0.06);
-                                // not at the island's edge against the sky (the half-size colour took the sky there), as the ships'
-                                float skyBy = 0.0;
-                                [unroll] for (int k = 0; k < 4; k++)
-                                {
-                                    float2 o = float2(k == 0 ? 2.0 : k == 1 ? -2.0 : 0.0, k == 2 ? 2.0 : k == 3 ? -2.0 : 0.0);
-                                    float2 pix = clamp(uv * _ScaledScreenParams.xy + o, 0.0, _ScaledScreenParams.xy - 1.0);
-                                    skyBy += LinearEyeDepth(LoadSceneDepth(uint2(pix)), _ZBufferParams) > _ProjectionParams.z * 0.9 ? 0.25 : 0.0;
-                                }
-                                land = lerp(land, OceanSceneColorLod(uv), (half)(near * edge.x * edge.y * (1.0 - skyBy)));
-                            }
-                        }
-                        isleCol = land * _ReflectionStrength;
-                        isleMix = 1.0h;
-                        isleT = hitT;
-                    }
-                }
-
-                // The ships in the mirror (#165, GameSettings.ShipMirror; Ship/ShipMirror): only where the reflected ray goes
-                // through a ship's box. Shape: her hull, masts and set sails traced as simple solids, lit flat. SSR: the
-                // ray walks that span over the screen's depth and takes the colour of what it meets there — the ship as
-                // she is drawn — and the shape where she is off the screen or the walk finds nothing. The waves bend R,
-                // so the picture breaks up on them as a real ship's does
-                // Their own calmer normal (2026-12-14, the user: "barely a silhouette, no detail of the ship"): with the
-                // full one every ripple sent each pixel's ray its own way and the ship broke into specks. Towards up by
-                // _OceanShipMirrorCalm, the swell still bends her into a wavy but whole picture; its Fresnel from the same
-                half3 shipCol = 0.0h;
-                half shipMix = 0.0h;
-                float shipT = 1e9;
-                [branch] if (_OceanShipMirror > 0.5 && _OceanMirrorHulls > 0.5 && dist < 2500.0)
-                {
-                    float2 span;
-                    int sh = OceanMirrorShipBox(posWS, Rm, span);
-                    [branch] if (sh >= 0 && span.x < isleT)
-                    {
-                        half3 shipSeen = 0.0h;
-                        half shipA = 0.0h;
-                        // SSR for the ships nearest to the camera, the shape for the rest; between the two it fades (ShipMirror.Rank)
-                        half ssr = _OceanShipMirror > 1.5 ? (half)_OceanMirrorBoxMax[sh].w : 0.0h;
-                        [branch] if (ssr > 0.0h)
-                        {
-                            // SSR: 20 steps through the box, then 5 halvings; a hit is a point just behind the depth there
-                            float t0 = max(span.x, 0.05), t1 = min(span.y, t0 + 400.0);
-                            float dt = (t1 - t0) / 20.0, tPrev = t0, hitT = -1.0;
-                            float2 hitUV = 0.0;
-                            [loop] for (int st = 1; st <= 20; st++)
-                            {
-                                float t = t0 + dt * st;
-                                float4 cs = TransformWorldToHClip(posWS + Rm * t);
-                                float4 sp = ComputeScreenPos(cs);
-                                float2 uv = sp.xy / sp.w;
-                                if (cs.w <= 0.0 || any(uv < 0.0) || any(uv > 1.0)) break;
-                                float sceneEye = LinearEyeDepth(LoadSceneDepth(uint2(uv * _ScaledScreenParams.xy)), _ZBufferParams);
-                                if (cs.w > sceneEye && cs.w - sceneEye < max(1.5, dt * 1.5)) { hitT = t; break; }
-                                tPrev = t;
-                            }
-                            [branch] if (hitT > 0.0)
-                            {
-                                [unroll] for (int b = 0; b < 5; b++)
-                                {
-                                    float tm = 0.5 * (tPrev + hitT);
-                                    float4 cs = TransformWorldToHClip(posWS + Rm * tm);
-                                    float4 sp = ComputeScreenPos(cs);
-                                    float2 uv = sp.xy / sp.w;
-                                    float sceneEye = LinearEyeDepth(LoadSceneDepth(uint2(saturate(uv) * _ScaledScreenParams.xy)), _ZBufferParams);
-                                    if (cs.w > sceneEye) hitT = tm; else tPrev = tm;
-                                }
-                                float4 cs = TransformWorldToHClip(posWS + Rm * hitT);
-                                float4 sp = ComputeScreenPos(cs);
-                                hitUV = sp.xy / sp.w;
-                                // #207: a real hit touches the surface. The walk also stops where the ray passes a few metres
-                                // BEHIND something thin in front (the ensign, a pennant, a rope): after the halvings the gap is
-                                // still that far, and the mountains' mirror took the flag's colour. Such a "hit" is none
-                                float gapEye = cs.w - LinearEyeDepth(LoadSceneDepth(uint2(saturate(hitUV) * _ScaledScreenParams.xy)), _ZBufferParams);
-                                if (gapEye > max(0.75, dt * 0.15)) hitT = -1.0;
-                            }
-                            [branch] if (hitT > 0.0)
-                            {
-                                // fades out by the screen's edges, where the walk could no longer see her
-                                float2 edge = saturate(min(hitUV, 1.0 - hitUV) / 0.06);
-                                // and on a rope or a mast's edge with the sky round it: the scene's colour is at half size and
-                                // took the sky there — orange specks round the rigging at sunset (2026-12-14); the shape then
-                                float skyBy = 0.0;
-                                [unroll] for (int k = 0; k < 4; k++)
-                                {
-                                    float2 o = float2(k == 0 ? 2.0 : k == 1 ? -2.0 : 0.0, k == 2 ? 2.0 : k == 3 ? -2.0 : 0.0);
-                                    float2 pix = clamp(hitUV * _ScaledScreenParams.xy + o, 0.0, _ScaledScreenParams.xy - 1.0);
-                                    skyBy += LinearEyeDepth(LoadSceneDepth(uint2(pix)), _ZBufferParams) > _ProjectionParams.z * 0.9 ? 0.25 : 0.0;
-                                }
-                                shipA = (half)(edge.x * edge.y * (1.0 - skyBy)) * ssr;
-                                shipSeen = OceanSceneColorLod(hitUV);
-                                if (shipA > 0.05h) shipT = hitT;
-                            }
-                        }
-                        // The shape only where SSR has not the whole answer: traced for every pixel before, and thrown away
-                        int what = -1;
-                        float shapeT = -1.0;
-                        [branch] if (shipA < 0.999h) shapeT = OceanMirrorShape(sh, posWS, Rm, span, what);
-                        [branch] if (shapeT > 0.0)
-                        {
-                            // the shape lit flat: the sky's light and the sun's on her; the sails the canvas' colour. Not by
-                            // this point's shadow: the ship's own shadow on the sea lies right where her mirror is, and the
-                            // mirrored sails came out black (2026-12-14)
-                            // #266 (the user: the black too deep, the sails too bright): set by the SSR picture of the same ships —
-                            // the canvas has its own shade there and the hull its light strakes, the flat shape has neither
-                            half3 albedo = what == 2 ? half3(0.37h, 0.35h, 0.30h) : what == 1 ? half3(0.10h, 0.075h, 0.05h) : half3(0.12h, 0.10h, 0.085h);
-                            half3 lit = albedo * mirLight;
-                        #if defined(FOG_EXP)
-                            half seen = exp2(-unity_FogParams.x * shapeT);   // as the islands': the sea's own fog comes on top
-                        #elif defined(FOG_EXP2)
-                            half seen = exp2(-unity_FogParams.x * unity_FogParams.x * shapeT * shapeT);
-                        #else
-                            half seen = 1.0h;
-                        #endif
-                            lit = lerp(WeatherFogColor(-Rm), lit, seen);
-                            half keep = 1.0h;
-                            // #176: SSR — where the shape's point is on the screen, the frame knows better than the shape (one wide
-                            // trapezoid a mast: white bands round every sail in the mirror). The ship there: her own colour;
-                            // the sky, the sea or land far behind: no sail there, nothing drawn. Off the screen: the shape as it is
-                            [branch] if (ssr > 0.0h)
-                            {
-                                float3 q = posWS + Rm * shapeT;
-                                float4 cs = TransformWorldToHClip(q);
-                                float4 sp = ComputeScreenPos(cs);
-                                float2 uv = sp.xy / sp.w;
-                                [branch] if (cs.w > 0.0 && all(uv > 0.0) && all(uv < 1.0))
-                                {
-                                    float2 edge = saturate(min(uv, 1.0 - uv) / 0.06);
-                                    half on = (half)(edge.x * edge.y) * ssr;
-                                    float sceneEye = LinearEyeDepth(LoadSceneDepth(uint2(uv * _ScaledScreenParams.xy)), _ZBufferParams);
-                                    // the height of what the frame has there: under the sea it is the bottom, not the ship
-                                    float sceneY = _WorldSpaceCameraPos.y + (q.y - _WorldSpaceCameraPos.y) * sceneEye / cs.w;
-                                    // the sails' box reaches ahead of the canvas by the bracing (ShipMirror's depth): more slack
-                                    bool gap = sceneEye > cs.w + (what == 2 ? 15.0 : 4.0) || sceneY < posWS.y - 1.0;
-                                    float skyBy = 0.0;   // by the sky, as above: the half-size colour took it
-                                    [unroll] for (int k = 0; k < 4; k++)
-                                    {
-                                        float2 o = float2(k == 0 ? 2.0 : k == 1 ? -2.0 : 0.0, k == 2 ? 2.0 : k == 3 ? -2.0 : 0.0);
-                                        float2 pix = clamp(uv * _ScaledScreenParams.xy + o, 0.0, _ScaledScreenParams.xy - 1.0);
-                                        skyBy += LinearEyeDepth(LoadSceneDepth(uint2(pix)), _ZBufferParams) > _ProjectionParams.z * 0.9 ? 0.25 : 0.0;
-                                    }
-                                    keep = gap ? 1.0h - on : 1.0h - on * (half)skyBy;
-                                    if (!gap) lit = lerp(lit, OceanSceneColorLod(uv), on);
-                                }
-                            }
-                            half rest = (1.0h - shipA) * keep;
-                            if (rest > 0.05h) shipT = min(shipT, shapeT);
-                            shipSeen = (shipSeen * shipA + lit * rest) / max(shipA + rest, 1e-3h);
-                            shipA += rest;
-                        }
-                        shipCol = shipSeen * _ReflectionStrength;
-                        shipMix = shipA * 0.88h;   // #266: a little of the sea through every ship's mirror, by SSR too
-                    }
-                }
 
                 // --- Subsurface scattering (Atlas, GDC 2019)
                 half3 ambient = SampleSH(float3(0, 1, 0));
@@ -685,34 +453,13 @@ Shader "SailingGame/Ocean"
                 }
 
                 half3 color = lerp(underwater, reflection, fresnel);
-                color = lerp(color, lerp(underwater, isleCol, mirFresnel), isleMix);   // #169: the islands in the mirror
-                color = lerp(color, lerp(underwater, shipCol, mirFresnel), shipMix);   // #165: the ships in the mirror
-                bool localSmokeMirror = (_GunSmokeOptimization & GUN_SMOKE_LOCAL_REFLECTION) != 0;
-                const float smokeMirrorEnd = 1600.0;
-                [branch] if (_PowderMirrorCount > 0 && _PowderSmokeMirrorMode > 0 && dist < smokeMirrorEnd
-                    && (!localSmokeMirror || (all(posWS.xz >= _PowderMirrorWater.xy) && all(posWS.xz <= _PowderMirrorWater.zw))))
+                // #294, B: the islands, ships and smoke from the buffer, the light on this pixel's own ripples kept (Fresnel)
+                [branch] if (_SeaMirrorOn != 0)
                 {
-                    float stop = min(450.0, min(isleT, shipT));
-                    float smokeT, smokeRangeFade;
-                    half smoke = (half)OceanMirrorPowder(posWS, Rm, stop, smokeT, smokeRangeFade);
-                    half3 smokeLight = mirLight * (0.48h * _ReflectionStrength);
-                    [branch] if (smoke > 0.001h && ((_GunSmokeOptimization & GUN_SMOKE_LOW_DETAIL) != 0 || _PowderSmokeMirrorMode == 1))
-                        smokeLight = GunSmokeLowDiffuse(ambient, mainLight.color) * (0.65h * _ReflectionStrength);
-                    [branch] if (_PowderSmokeMirrorMode == 2 && _PowderScreenSmokeEnabled != 0 && smoke > 0.001h)
-                    {
-                        float3 samplePosition = posWS + Rm * smokeT;
-                        float detailRange = (_GunSmokeOptimization & GUN_SMOKE_DISTANCE_LOD) != 0
-                            ? 1.0 - GunSmokeDistanceLod(samplePosition) : 1.0;
-                        half4 screenSmoke = 0.0h;
-                        [branch] if (detailRange > 0.0) screenSmoke = OceanScreenPowder(samplePosition);
-                        screenSmoke.a *= (half)(smokeRangeFade * detailRange);
-                        half detail = smoothstep(0.02h, 0.32h, screenSmoke.a);
-                        smokeLight = lerp(smokeLight, screenSmoke.rgb * _ReflectionStrength, detail);
-                        smoke = lerp(smoke, screenSmoke.a, detail * 0.75h);
-                    }
-                    smoke *= 1.0h - smoothstep(1200.0, smokeMirrorEnd, dist);
-                    half smokeFresnel = saturate(mirFresnel * 1.65h);
-                    color = lerp(color, lerp(underwater, smokeLight, smokeFresnel), smoke * (1.0h - 0.4h * pitted));
+                    half4 scene, smoke;
+                    OceanReadMirror(i.positionCS.xy, posWS, V, Nm, scene, smoke);
+                    color = OceanLayMirror(color, underwater, scene, mirFresnel);
+                    color = OceanLayMirror(color, underwater, smoke * (1.0h - 0.4h * (half)pitted), OceanSmokeFresnel(fresnel));
                 }
 
                 // --- Sunlit water (2026-12-10, the user: not darker shadows but lighter water in the sun): sunlight that
@@ -856,6 +603,193 @@ Shader "SailingGame/Ocean"
             #endif
                 color += specular;
                 return half4(color, 1);
+            }
+            ENDHLSL
+        }
+
+        // #294, B: what the sea mirrors (islands, ships, smoke) into a buffer of its own, at a part of the resolution
+        // (Ocean/SeaMirrorPass.cs). A sparser mesh of the same sea, so every texel traces from the true surface
+        Pass
+        {
+            Name "SeaMirror"
+            Tags { "LightMode" = "SeaMirror" }
+
+            Cull Back
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertMirror
+            #pragma fragment fragMirror
+            #pragma multi_compile_fog
+            #pragma multi_compile_fragment _ OCEAN_ANISO_1 OCEAN_ANISO_2 OCEAN_ANISO_4 OCEAN_ANISO_8 OCEAN_ANISO_16
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+            #include "WeatherFog.hlsl"
+            #include "CloudsCommon.hlsl"
+            #include "OceanMirrorTrace.hlsl"
+
+            float4 _SeaMirrorAmbient;   // SeaMirrorPass: SampleSH(up); a mesh drawn by hand is given no probe
+
+            struct VaryingsMirror
+            {
+                float4 positionCS : SV_POSITION;
+                float3 positionWS : TEXCOORD0;
+                float2 baseXZ     : TEXCOORD1;
+            };
+
+            VaryingsMirror vertMirror(float4 positionOS : POSITION)
+            {
+                VaryingsMirror o;
+                float height;
+                o.positionWS = OceanDisplacedWorldPos(positionOS.xyz, o.baseXZ, height);
+                o.positionCS = OceanPinToFarPlane(TransformWorldToHClip(o.positionWS));
+                return o;
+            }
+
+            struct MirrorTargets
+            {
+                half4 scene : SV_Target0;   // the islands and ships, × how much they cover (a)
+                half4 smoke : SV_Target1;   // the smoke, the same way
+                float4 where : SV_Target2;  // x: how far along the ray (0: nothing, −1: no sea here), yz: the ray's normal's xz, w: the sea's depth, m
+            };
+
+            MirrorTargets fragMirror(VaryingsMirror i)
+            {
+                // hidden by a ship or the land in every pixel this texel stands for: not traced
+                int side = _SeaMirrorDivisor;
+                int2 first = int2(i.positionCS.xy) * side, last = int2(_ScaledScreenParams.xy) - 1;
+                float seen = 0.0;
+                [loop] for (uint k = 0; k < (uint)(side * side); k++)
+                    seen = max(seen, LinearEyeDepth(LoadSceneDepth(uint2(min(first + int2(k % (uint)side, k / (uint)side), last))), _ZBufferParams));
+                float3 posWS = i.positionWS;
+                float eye = -TransformWorldToView(posWS).z;
+                clip(seen > min(eye, _ProjectionParams.z * 0.99) - 0.5 ? 1.0 : -1.0);
+
+                float3 V = GetWorldSpaceNormalizeViewDir(posWS);
+                float dist = distance(_WorldSpaceCameraPos, posWS);
+                float4 turb;
+                float3 N = OceanNormal(i.baseXZ, turb, 0.0, 1.0 - OceanWakeSample(i.baseXZ).w);
+                float3 up = float3(0.0, 1.0, 0.0);
+                float3 Nv = normalize(lerp(N, up, OceanFarCalm(dist)));
+                float fresnel = 0.02 + 0.98 * pow(abs(1.0 - max(dot(Nv, V), 1e-4)), 5.0);
+                half mirSeen = OceanMirrorSeen((half)saturate(fresnel * _OceanShipMirrorBoost));
+                float3 Nm = normalize(lerp(N, up, _OceanShipMirrorCalm));
+                float3 Rm = reflect(-V, Nm);
+                Rm.y = abs(Rm.y);
+
+                Light sun = GetMainLight();
+                half cloudShade = CloudShadow(posWS);
+                half3 lightColor = sun.color * CloudGapTint(cloudShade);
+                // The light the shapes in the mirror are lit by: the sun's brightness and only a quarter of its hue (2026-12-14,
+                // the user: at sunset and dusk the mirrored sails came out pink — the low sun's full orange on white canvas;
+                // "if their colour changes at all, only a little")
+                half3 mirSun = lerp((half3)dot(lightColor, half3(0.2126h, 0.7152h, 0.0722h)), lightColor, 0.25h);
+                half3 ambient = (half3)_SeaMirrorAmbient.rgb;
+                half3 mirLight = ambient + mirSun * (0.3h + 0.5h * (half)saturate(sun.direction.y)) * cloudShade;
+
+                float isleT, shipT, smokeT;
+                half3 isleCol, shipCol;
+                half isleMix, shipMix;
+                OceanTraceScene(posWS, Rm, dist, mirSeen, mirLight, isleT, isleCol, isleMix, shipT, shipCol, shipMix);
+                MirrorTargets o;
+                // laid one over the other here (the ships over the islands): the sea's pixel lays them on at once
+                o.scene = half4(isleCol * isleMix * (1.0h - shipMix) + shipCol * shipMix, 1.0h - (1.0h - isleMix) * (1.0h - shipMix));
+                o.smoke = OceanTraceSmoke(posWS, N, V, dist, mirSeen, ambient, mirSun * cloudShade, sun.direction, min(isleT, shipT), smokeT);
+                float t = min(isleT, shipT);
+                if (t > 1e8) t = o.smoke.a > 0.01h ? smokeT : 0.0;
+                o.where = float4(t, Nm.xz, eye);
+                return o;
+            }
+            ENDHLSL
+        }
+
+        // #294: this frame's mirror buffer steadied by the last one's: a ray for several pixels hits a thin thing in one
+        // frame and misses it in the next
+        Pass
+        {
+            Name "SeaMirrorSteady"
+            Tags { "LightMode" = "SeaMirrorSteady" }
+
+            Cull Off
+            ZWrite Off
+            ZTest Always
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertSteady
+            #pragma fragment fragSteady
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+            #include "WeatherFog.hlsl"
+            #include "CloudsCommon.hlsl"
+            #include "OceanMirrorTrace.hlsl"
+
+            Texture2D<float4> _MirrorNowScene, _MirrorNowSmoke, _MirrorNowWhere, _MirrorPastScene, _MirrorPastSmoke;
+            float4x4 _MirrorNowVP, _MirrorPastVP;   // without the target's flip: uv = xy / w · 0.5 + 0.5
+
+            float4 vertSteady(uint id : SV_VertexID) : SV_POSITION { return GetFullScreenTriangleVertexPosition(id); }
+
+            float2 SteadyUV(float4x4 vp, float3 p)
+            {
+                float4 c = mul(vp, float4(p, 1.0));
+                return c.w > 0.01 ? c.xy / c.w * 0.5 + 0.5 : -10.0;
+            }
+
+            struct SteadyTargets { half4 scene : SV_Target0; half4 smoke : SV_Target1; float4 hint : SV_Target2; };
+
+            SteadyTargets fragSteady(float4 positionCS : SV_POSITION)
+            {
+                int2 at = int2(positionCS.xy), size;
+                _MirrorNowWhere.GetDimensions(size.x, size.y);
+                SteadyTargets o;
+                float4 scene = _MirrorNowScene[at], smoke = _MirrorNowSmoke[at], v = _MirrorNowWhere[at];
+                // what the neighbours have: the bounds for the last frame's colour, and the hint for the sea's pixels
+                float4 lo = 1e9, hi = 0.0, loS = 1e9, hiS = 0.0, fill = 0.0;
+                float3 lean = 0.0;
+                float far = 0.0;
+                int k;
+                [unroll] for (k = 0; k < 9; k++)
+                {
+                    int2 n = clamp(at + int2(k % 3, k / 3) - 1, 0, size - 1);
+                    float4 w = _MirrorNowWhere[n];
+                    [branch] if (w.x >= 0.0)
+                    {
+                        float4 a = _MirrorNowScene[n], b = _MirrorNowSmoke[n];
+                        lo = min(lo, a); hi = max(hi, a); loS = min(loS, b); hiS = max(hiS, b);
+                        fill += b;
+                        lean += float3(w.yz, 1.0);
+                        far = max(far, w.x);
+                    }
+                }
+                [unroll] for (k = 0; k < 4; k++)   // a little farther too: a thing that all of these have just missed
+                    far = max(far, _MirrorNowWhere[clamp(at + int2(k & 1 ? 2 : -2, k > 1 ? 2 : -2), 0, size - 1)].x);
+                [branch] if (v.x >= 0.0)
+                {
+                    // where the mirrored thing (as if under the water, t down the ray) was on the last frame's screen
+                    float2 uv = (at + 0.5) / size;
+                    float3 from, R;
+                    OceanMirrorRay(uv, v, from, R);
+                    float3 p = from + R * float3(1.0, -1.0, 1.0) * v.x;
+                    float2 past = uv + SteadyUV(_MirrorPastVP, p) - SteadyUV(_MirrorNowVP, p);
+                    [branch] if (all(past > 0.0) && all(past < 1.0))
+                    {
+                        // no further from now than the neighbours' colours: no trails
+                        scene = lerp(scene, clamp(_MirrorPastScene.SampleLevel(sampler_LinearClamp, past, 0), lo, hi), 0.85);
+                        smoke = lerp(smoke, clamp(_MirrorPastSmoke.SampleLevel(sampler_LinearClamp, past, 0), loS, hiS), 0.85);
+                    }
+                }
+                else smoke = fill / max(lean.z, 1.0);   // behind a hull: its neighbours', so that a smooth read has no dark rim there
+                o.scene = (half4)scene;
+                o.smoke = (half4)smoke;
+                // far without a colour round it (two texels off): the pixel is still moved toward it
+                float what = (hi.a > 0.004 || (far > 0.0 && hiS.a <= 0.004) ? 1.0 : 0.0) + (hiS.a > 0.004 ? 2.0 : 0.0);
+                o.hint = float4(lean.xy / max(lean.z, 1.0), far, v.x < 0.0 ? -1.0 : what);
+                return o;
             }
             ENDHLSL
         }

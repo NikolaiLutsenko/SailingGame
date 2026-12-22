@@ -15,20 +15,18 @@ namespace SailingGame.Combat
     internal enum SmokeOptimization
     {
         None = 0,
-        LocalReflection = 1,
         SpriteLighting = 2,
         FewerLayers = 4,
-        ReflectionSource = 8,
         DistantResolution = 32,
         VeilResolution = 64,
         CompositeFastPath = 128,
         LowDetail = 256,
         DistanceLod = 512,
         MediumDetail = 1024,
-        Quality = LocalReflection | SpriteLighting | FewerLayers | ReflectionSource | DistantResolution | VeilResolution
+        Quality = SpriteLighting | FewerLayers | DistantResolution | VeilResolution
             | CompositeFastPath | DistanceLod,
-        Low = LocalReflection | LowDetail | ReflectionSource | DistanceLod,
-        Medium = LocalReflection | MediumDetail | SpriteLighting | FewerLayers | ReflectionSource
+        Low = LowDetail | DistanceLod,
+        Medium = MediumDetail | SpriteLighting | FewerLayers
             | DistantResolution | CompositeFastPath | DistanceLod,
     }
 
@@ -106,11 +104,9 @@ namespace SailingGame.Combat
         Material jetMaterial;
         ParticleSystemRenderer jetRenderer;
         ForegroundSmokePass foregroundSmoke;
-        ForegroundSmokePass reflectionSmoke;
         bool distantResolution;
         bool veilResolution;
         float lastJetTime = float.NegativeInfinity;
-        static readonly int ScreenSmokeEnabledId = Shader.PropertyToID("_PowderScreenSmokeEnabled");
         static readonly int SeaLevelId = Shader.PropertyToID("_GunSmokeSeaLevel");
         GunSmokeWindShear jetWindShear;
         PowderSmoke powderSmoke;
@@ -128,8 +124,6 @@ namespace SailingGame.Combat
         bool LowDetail => (Optimization & SmokeOptimization.LowDetail) != 0;
         bool MediumDetail => (Optimization & SmokeOptimization.MediumDetail) != 0;
         internal bool HasVolumeDetail => !LowDetail && !MediumDetail;
-        int SmokeMirror => GameSettings.SmokeMirror;
-
         internal void ApplySmokeQuality() => SetOptimization(GameSettings.SmokeQuality switch
         {
             GameSettings.LowSmoke => SmokeOptimization.Low,
@@ -137,7 +131,7 @@ namespace SailingGame.Combat
             _ => SmokeOptimization.Quality,
         });
 
-        internal void ApplySmokeMirror() => Shader.SetGlobalInteger(SmokeMirrorId, SmokeMirror);
+        internal void ApplySmokeMirror() => Shader.SetGlobalInteger(SmokeMirrorId, GameSettings.SmokeMirror);
 
         void SetOptimization(SmokeOptimization value)
         {
@@ -208,7 +202,6 @@ namespace SailingGame.Combat
                 jetWindShear = jetSmoke.GetComponent<GunSmokeWindShear>();
                 if (jetWindShear == null) jetWindShear = jetSmoke.gameObject.AddComponent<GunSmokeWindShear>();
                 foregroundSmoke ??= new ForegroundSmokePass(jetMaterial);
-                reflectionSmoke ??= new ForegroundSmokePass(jetMaterial, captureReflection: true);
                 RenderPipelineManager.beginCameraRendering += DrawForegroundSmoke;
             }
 
@@ -269,8 +262,6 @@ namespace SailingGame.Combat
 
         void DrawForegroundSmoke(ScriptableRenderContext context, Camera camera)
         {
-            Shader.SetGlobalInt(ScreenSmokeEnabledId, 0);
-            if (camera == Camera.main) PerfTimer.SetValue("smokeSsrSource", 0f);
             if (Looks.Off || !ShowJetSprites || jetRenderer == null || !jetRenderer.enabled || jetSmoke.particleCount == 0) return;
             if (camera != Camera.main && camera.cameraType != CameraType.SceneView) return;
             Bounds bounds = jetRenderer.bounds;
@@ -301,13 +292,6 @@ namespace SailingGame.Combat
             }
             var renderer = camera.GetUniversalAdditionalCameraData().scriptableRenderer;
             if (renderer == null) return;
-            if (SmokeMirror == GameSettings.SmokeMirrorFull && camera == Camera.main
-                && ((Optimization & SmokeOptimization.LocalReflection) == 0
-                    || powderSmoke?.CanSeeMirrorWater(camera, (Optimization & SmokeOptimization.DistanceLod) != 0) == true))
-            {
-                reflectionSmoke.CompactReflection = (Optimization & SmokeOptimization.ReflectionSource) != 0;
-                renderer.EnqueuePass(reflectionSmoke);
-            }
             renderer.EnqueuePass(foregroundSmoke);
         }
 
@@ -342,10 +326,7 @@ namespace SailingGame.Combat
             static readonly int SceneDepthId = Shader.PropertyToID("_GunSmokeSceneDepth");
             static readonly int LowColorId = Shader.PropertyToID("_GunSmokeLowColor");
             static readonly int LowDepthId = Shader.PropertyToID("_GunSmokeLowDepth");
-            static readonly int ScreenSmokeId = Shader.PropertyToID("_PowderScreenSmoke");
             readonly Material material;
-            readonly bool captureReflection;
-            public bool CompactReflection { get; set; }
             public int SpriteDivisor { get; set; } = 2;
             public bool LowDetail { get; set; }
             public bool UseResolvedMsaaDepth { get; set; }
@@ -354,16 +335,15 @@ namespace SailingGame.Combat
             readonly int upsample, reduceDepth;
             public bool HalfResolution;
 
-            class PassData { public RendererListHandle list; public TextureHandle depth; public Vector4 lowSize; public bool captureReflection; public int depthMode; }
+            class PassData { public RendererListHandle list; public TextureHandle depth; public Vector4 lowSize; public int depthMode; }
             class CompositeData { public TextureHandle smoke, smokeDepth, depth; public Material material; public MaterialPropertyBlock props; public Vector4 lowSize; public int pass, divisor; }
 
-            public ForegroundSmokePass(Material material, bool captureReflection = false)
+            public ForegroundSmokePass(Material material)
             {
                 this.material = material;
-                this.captureReflection = captureReflection;
                 upsample = material.FindPass("GunSmokeUpsample");
                 reduceDepth = material.FindPass("GunSmokeReduceDepth");
-                renderPassEvent = captureReflection ? RenderPassEvent.BeforeRenderingTransparents - 1 : RenderPassEvent.BeforeRenderingPostProcessing - 2;
+                renderPassEvent = RenderPassEvent.BeforeRenderingPostProcessing - 2;
                 ConfigureInput(ScriptableRenderPassInput.Depth);
             }
 
@@ -374,40 +354,35 @@ namespace SailingGame.Combat
                 var camera = frameData.Get<UniversalCameraData>();
                 var lights = frameData.Get<UniversalLightData>();
                 var target = camera.cameraTargetDescriptor;
-                bool resolvedDepth = captureReflection || (UseResolvedMsaaDepth && target.msaaSamples > 1
-                    && resources.cameraDepthTexture.IsValid() && !resources.isActiveTargetBackBuffer);
+                bool resolvedDepth = UseResolvedMsaaDepth && target.msaaSamples > 1
+                    && resources.cameraDepthTexture.IsValid() && !resources.isActiveTargetBackBuffer;
                 var sceneDepth = resolvedDepth ? resources.cameraDepthTexture : resources.activeDepthTexture;
-                if (captureReflection && !sceneDepth.IsValid()) return;
                 bool sampleSceneDepth = (target.msaaSamples == 1 || resolvedDepth) && sceneDepth.IsValid() && !resources.isActiveTargetBackBuffer;
-                bool low = captureReflection || (HalfResolution && upsample >= 0 && reduceDepth >= 0 && sampleSceneDepth);
-                var tag = low && !captureReflection ? WeightedDepthTag : Tag;
+                bool low = HalfResolution && upsample >= 0 && reduceDepth >= 0 && sampleSceneDepth;
+                var tag = low ? WeightedDepthTag : Tag;
                 var draw = RenderingUtils.CreateDrawingSettings(tag, rendering, camera, lights, SortingCriteria.CommonTransparent);
                 var queue = new RenderQueueRange(Queue, Queue);
                 var list = graph.CreateRendererList(new RendererListParams(rendering.cullResults, draw, new FilteringSettings(queue)));
-                int divisor = captureReflection ? (CompactReflection ? 8 : 4) : SpriteDivisor;
+                int divisor = SpriteDivisor;
                 int width = Mathf.Max(1, (target.width + divisor - 1) / divisor);
                 int height = Mathf.Max(1, (target.height + divisor - 1) / divisor);
-                if (captureReflection) PerfTimer.SetValue("smokeSsrSource", width);
-                if (!captureReflection)
-                {
-                    PerfTimer.SetValue("smokeTargetWidth", low ? width : target.width);
-                    PerfTimer.SetValue("smokeSpritesGpuMs", Sampler.gpuElapsedTime);
-                    PerfTimer.SetValue("smokeUpsampleGpuMs", low ? UpsampleSampler.gpuElapsedTime : 0f);
-                }
+                PerfTimer.SetValue("smokeTargetWidth", low ? width : target.width);
+                PerfTimer.SetValue("smokeSpritesGpuMs", Sampler.gpuElapsedTime);
+                PerfTimer.SetValue("smokeUpsampleGpuMs", low ? UpsampleSampler.gpuElapsedTime : 0f);
                 Vector4 size = low ? new Vector4(width, height, 1f / width, 1f / height) : Vector4.zero;
                 TextureHandle color = low ? graph.CreateTexture(new TextureDesc(width, height)
                 {
-                    name = captureReflection ? "Gun Smoke Reflection Source" : "Gun Smoke Reduced Resolution",
+                    name = "Gun Smoke Reduced Resolution",
                     format = GraphicsFormat.R16G16B16A16_SFloat, clearBuffer = true, clearColor = Color.clear,
-                    filterMode = captureReflection || LowDetail ? FilterMode.Bilinear : FilterMode.Point, wrapMode = TextureWrapMode.Clamp,
+                    filterMode = LowDetail ? FilterMode.Bilinear : FilterMode.Point, wrapMode = TextureWrapMode.Clamp,
                 }) : resources.activeColorTexture;
-                TextureHandle smokeDepth = low && !captureReflection ? graph.CreateTexture(new TextureDesc(width, height)
+                TextureHandle smokeDepth = low ? graph.CreateTexture(new TextureDesc(width, height)
                 {
                     name = "Gun Smoke Weighted Depth", format = GraphicsFormat.R16G16_SFloat,
                     clearBuffer = true, clearColor = Color.clear, filterMode = LowDetail ? FilterMode.Bilinear : FilterMode.Point,
                 }) : TextureHandle.nullHandle;
                 TextureHandle rasterDepth = sceneDepth;
-                if (low && !captureReflection)
+                if (low)
                 {
                     rasterDepth = graph.CreateTexture(new TextureDesc(width, height)
                     {
@@ -432,14 +407,12 @@ namespace SailingGame.Combat
                     });
                 }
 
-                string passName = captureReflection ? "Screen-space cannon smoke reflection" : "Gun smoke after distant rain";
-                using (var builder = graph.AddRasterRenderPass<PassData>(passName, out var data, captureReflection ? null : Sampler))
+                using (var builder = graph.AddRasterRenderPass<PassData>("Gun smoke after distant rain", out var data, Sampler))
                 {
                     data.list = list;
                     data.lowSize = size;
                     data.depth = low || sampleSceneDepth ? rasterDepth : TextureHandle.nullHandle;
-                    data.captureReflection = captureReflection;
-                    data.depthMode = captureReflection ? 0 : low ? 1 : sampleSceneDepth ? 2 : 0;
+                    data.depthMode = low ? 1 : sampleSceneDepth ? 2 : 0;
                     builder.UseRendererList(list);
                     builder.AllowGlobalStateModification(true);
                     if (data.depth.IsValid()) builder.UseTexture(rasterDepth);
@@ -450,17 +423,15 @@ namespace SailingGame.Combat
                     }
                     builder.SetRenderAttachment(color, 0, AccessFlags.ReadWrite);
                     if (smokeDepth.IsValid()) builder.SetRenderAttachment(smokeDepth, 1, AccessFlags.ReadWrite);
-                    if (captureReflection) builder.SetGlobalTextureAfterPass(color, ScreenSmokeId);
                     builder.SetRenderFunc((PassData pass, RasterGraphContext context) =>
                     {
                         context.cmd.SetGlobalVector(LowSizeId, pass.lowSize);
                         context.cmd.SetGlobalInt(ConservativeDepthId, pass.depthMode);
                         if (pass.depth.IsValid()) context.cmd.SetGlobalTexture(SceneDepthId, pass.depth);
                         context.cmd.DrawRendererList(pass.list);
-                        if (pass.captureReflection) context.cmd.SetGlobalInt(ScreenSmokeEnabledId, 1);
                     });
                 }
-                if (captureReflection || !low) return;
+                if (!low) return;
 
                 using var composite = graph.AddRasterRenderPass<CompositeData>("Upsample cannon smoke", out var result, UpsampleSampler);
                 result.smoke = color;
@@ -927,15 +898,12 @@ namespace SailingGame.Combat
             // #250: the smoke's mirror in the water is its clouds as wholes (each one's middle and spread, from every live jet
             // particle: 0.3 ms with 4000 of them). Worked out 50 times a second, not every frame: a cloud drifts a few
             // centimetres in that time. At once when a setting changes; -smokeMirrorEveryFrame: as before
-            int mirrorKey = SmokeMirror * 4 + ((Optimization & SmokeOptimization.LocalReflection) != 0 ? 2 : 0) + ((Optimization & SmokeOptimization.DistanceLod) != 0 ? 1 : 0);
+            int mirrorKey = GameSettings.SmokeMirror;
             if (MirrorEveryFrame || mirrorKey != mirrorKeyWas || Time.unscaledTime - mirrorAt >= 0.02f)
             {
                 mirrorAt = Time.unscaledTime;
                 mirrorKeyWas = mirrorKey;
-                using (PerfTimer.Measure("Smoke.Mirror")) powderSmoke?.PublishMirror(jetSmoke, seaLevel,
-                    SmokeMirror != GameSettings.SmokeMirrorOff,
-                    (Optimization & SmokeOptimization.LocalReflection) != 0,
-                    (Optimization & SmokeOptimization.DistanceLod) != 0);
+                using (PerfTimer.Measure("Smoke.Mirror")) powderSmoke?.PublishMirror(jetSmoke, seaLevel, GameSettings.SmokeMirror != GameSettings.SmokeMirrorOff);
             }
             foreach (var b in lights)
             {

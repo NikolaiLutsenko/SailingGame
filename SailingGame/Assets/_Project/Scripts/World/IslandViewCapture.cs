@@ -253,6 +253,9 @@ namespace SailingGame.World
                 // #265: -sailScript - the sails' events (set, furl, holes, masts down and up) from fixed seeds (PerfSweep.SailScript)
                 else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sailScript") >= 0)
                     yield return sweep.SailScript();
+                // #294: -mirrorBench - the sea's mirrors on one standing frame after the player's broadsides (PerfSweep.MirrorBench)
+                else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-mirrorBench") >= 0)
+                    yield return sweep.MirrorBench();
                 // #250: -sweepLive [seconds] - the fleets' battle measured going on, not paused (PerfSweep.FleetLive)
                 else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sweepLive") >= 0)
                     yield return Arg("-sweepLive", "") == "end" ? sweep.FleetLive(1800f, true) : sweep.FleetLive(float.TryParse(Arg("-sweepLive", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float liveFor) ? Mathf.Clamp(liveFor, 20f, 600f) : 150f);

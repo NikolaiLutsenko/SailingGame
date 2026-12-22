@@ -161,11 +161,16 @@ namespace SailingGame.World
             /// −10 where none), distance to the nearest berg (m). <see cref="IceMirror"/>; null in the arena.</summary>
             public ushort[] iceMirror;
             public int iceMirrorRes;
+            /// <summary>The highest tops of the sea's mirror map (#294), every mip after the one before; <see cref="MirrorPyramid"/>.</summary>
+            public ushort[] mirrorMax;
         }
 
         Texture2D waterTex;
         int waterRes;
         Texture2D iceMirrorTex;
+        Texture2D mirrorMaxTex;   // #294: of whichever map the battle has, the islands' or the ice's
+        static readonly int MirrorMaxTexId = Shader.PropertyToID("_MirrorMaxTex");
+        static readonly int MirrorMaxInfoId = Shader.PropertyToID("_MirrorMaxInfo");
         int iceMirrorRes;
         Texture2D aoTex;
         Texture2D nrmTex;   // M19.18: the land's normals (Built.nrm)
@@ -249,6 +254,7 @@ namespace SailingGame.World
             Destroy(data);
             Destroy(waterTex);
             Destroy(iceMirrorTex);
+            Destroy(mirrorMaxTex);
             Destroy(aoTex);
             Destroy(nrmTex);
             Destroy(exposureTex);
@@ -1046,6 +1052,7 @@ namespace SailingGame.World
             if (!SailingGame.Core.Looks.Off)   // the arena shows no minimaps and no mirror (M20.2)
             {
                 b.iceMirror = IceMirror(map, out b.iceMirrorRes);
+                b.mirrorMax = MirrorPyramid(b.iceMirror, b.iceMirrorRes, 2, 0);
                 b.minimap = MapMinimap.Ice(map, MinimapSize);
                 b.hudMinimap = MapMinimap.Ice(map, HudMinimapSize);
             }
@@ -1102,11 +1109,74 @@ namespace SailingGame.World
             return px;
         }
 
+        /// <summary>
+        /// The highest tops for the sea's mirror ray (#294, OceanMirror.hlsl): mip 0 holds a cell between four texels of the
+        /// mirror map, its highest corner (the bilinear ground inside is never above it); each next mip the highest of 2×2.
+        /// A side is a power of two, the cells past the map at −1000 m. Halves as they are: their bits are put in order, no
+        /// conversion. Worker thread.
+        /// </summary>
+        static ushort[] MirrorPyramid(ushort[] map, int res, int channels, int channel)
+        {
+            int side = Mathf.NextPowerOfTwo(res - 1), total = 0;
+            for (int s = side; s > 0; s >>= 1) total += s * s;
+            var px = new ushort[total];
+            ushort none = Key(FloatToHalf(-1000f));
+            for (int j = 0; j < side; j++)
+                for (int i = 0; i < side; i++)
+                {
+                    ushort top = none;
+                    if (i < res - 1 && j < res - 1)
+                    {
+                        int k = (j * res + i) * channels + channel, up = res * channels;
+                        top = Max(Max(Key(map[k]), Key(map[k + channels])), Max(Key(map[k + up]), Key(map[k + up + channels])));
+                    }
+                    px[j * side + i] = top;
+                }
+            int from = 0;
+            for (int s = side; s > 1; s >>= 1)
+            {
+                int to = from + s * s, half = s >> 1;
+                for (int j = 0; j < half; j++)
+                    for (int i = 0; i < half; i++)
+                    {
+                        int k = from + 2 * j * s + 2 * i;
+                        px[to + j * half + i] = Max(Max(px[k], px[k + 1]), Max(px[k + s], px[k + s + 1]));
+                    }
+                from = to;
+            }
+            for (int k = 0; k < total; k++) px[k] = (px[k] & 0x8000) != 0 ? (ushort)(px[k] ^ 0x8000) : (ushort)~px[k];
+            return px;
+
+            static ushort Key(ushort half) => (half & 0x8000) != 0 ? (ushort)~half : (ushort)(half | 0x8000);   // grows with the value
+            static ushort Max(ushort a, ushort b) => a > b ? a : b;
+        }
+
+        void SetMirrorMax(Built b)
+        {
+            DestroyImmediate(mirrorMaxTex);
+            mirrorMaxTex = null;
+            if (b.mirrorMax == null) return;
+            int side = Mathf.NextPowerOfTwo((b.iceMirror != null ? b.iceMirrorRes : b.waterRes) - 1);
+            mirrorMaxTex = new Texture2D(side, side, TextureFormat.RHalf, true, true)
+            {
+                name = "Sea Mirror Tops", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point,
+                hideFlags = HideFlags.DontSave,
+            };
+            for (int mip = 0, at = 0; mip < mirrorMaxTex.mipmapCount; mip++)
+            {
+                mirrorMaxTex.SetPixelData(b.mirrorMax, mip, at);
+                int s = side >> mip;
+                at += s * s;
+            }
+            mirrorMaxTex.Apply(false, true);
+        }
+
         /// <summary>The northern map instead of the islands: their terrain and plants are put away until an island map.</summary>
         void ApplyIce(Built b)
         {
             Map = b.map;
             OceanFFT.WaveScaleTop = 1f;
+            SetMirrorMax(b);
             zoneLong = zoneShort = null;   // no zones in the north: the open sea's waves (× the ice's own, M21.7)
             if (b.iceMirror != null)
             {
@@ -1294,6 +1364,7 @@ namespace SailingGame.World
             MapGenTimes.Mark("canopy");
             p.Step("Вода біля берегів", 0.91f);
             b.water = FineWater(grid, map, coarse, b.minH, b.maxH - b.minH, out b.waterRes);
+            if (!SailingGame.Core.Looks.Off) b.mirrorMax = MirrorPyramid(b.water, b.waterRes, 4, 3);   // #294
             MapGenTimes.Mark("fineWater");
             b.exposure = Exposure(map);
             MapGenTimes.Mark("exposure");
@@ -2261,6 +2332,7 @@ namespace SailingGame.World
                     hideFlags = HideFlags.DontSave,
                 };
             }
+            SetMirrorMax(b);
             waterTex.SetPixelData(b.water, 0);
             waterTex.Apply(false, false);
             zoneExposure = b.exposure;
@@ -2457,6 +2529,9 @@ namespace SailingGame.World
                 Shader.SetGlobalTexture(MirrorTexId, tex);
                 Shader.SetGlobalVector(MirrorParamsId, new Vector4(Offset.x + Map.origin, Offset.z + Map.origin, (res - 1) / Map.size, res));
             }
+            bool tops = (islands || ice) && mirrorMaxTex != null;
+            if (tops) Shader.SetGlobalTexture(MirrorMaxTexId, mirrorMaxTex);
+            Shader.SetGlobalVector(MirrorMaxInfoId, tops ? new Vector4(1f, mirrorMaxTex.mipmapCount - 1, mirrorMaxTex.width, 0f) : Vector4.zero);
             Shader.SetGlobalVector(MirrorInfoId, new Vector4(islands || ice ? 1f : 0f, ice ? 1f : 0f, ice ? 1f : 0f, 0f));
         }
 

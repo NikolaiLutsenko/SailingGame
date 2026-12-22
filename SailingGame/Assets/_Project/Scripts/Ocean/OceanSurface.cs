@@ -13,8 +13,11 @@ namespace SailingGame.Ocean
     [RequireComponent(typeof(MeshFilter), typeof(MeshRenderer))]
     public class OceanSurface : MonoBehaviour
     {
-        [Tooltip("Vertices per ring. Also defines how fast rings grow (keeps cells roughly square)")]
-        [Range(32, 2048)] public int segments = 768;
+        /// <summary>
+        /// Vertices per ring. Also defines how fast rings grow (keeps cells roughly square). 768 → 576 (#294, the user's:
+        /// looks the same in any wind; at 384 the foam jumps and flickers). Not kept in the scene: the code's value holds.
+        /// </summary>
+        [System.NonSerialized] public int segments = 576;
         [Tooltip("Radius of the evenly spaced central disc, meters")]
         [Min(1f)] public float innerRadius = 8f;
         [Range(1, 128)] public int innerRings = 32;
@@ -42,6 +45,8 @@ namespace SailingGame.Ocean
         void OnDisable()
         {
             ClearPieces();
+            ClearMirror();
+            mirrorStep = 0;
             if (mesh != null) DestroyImmediate(mesh);
             mesh = null;
         }
@@ -86,6 +91,56 @@ namespace SailingGame.Ocean
         [Tooltip("... and × radialStretch from here on, meters (smoothly in between)")]
         [Min(1f)] public float stretchTo = 3000f;
         [Range(1f, 4f)] public float radialStretch = 2.5f;
+
+        // --- #294: a sparser grid of the same sea for the mirror's buffer (SeaMirrorPass): every step-th ring and vertex of
+        // the grid above, from the camera out, one mesh. Not in pieces: every draw of the sea's shader costs the render
+        // thread (its constants, tens of KB), and the few triangles behind the camera cost the video card nothing
+        List<float> mirrorRadii;
+        int mirrorStep;
+        Mesh mirrorMesh;
+
+        public Mesh MirrorMesh(int step)
+        {
+            if (mirrorStep == step || mirrorRadii == null) return mirrorMesh;
+            mirrorStep = step;
+            ClearMirror();
+            int round = segments / step, cols = round + 1, rings = 0;
+            var verts = new List<Vector3>();
+            for (int k = 0; ; k = Mathf.Min(k + step, mirrorRadii.Count - 1))
+            {
+                for (int j = 0; j <= round; j++)
+                {
+                    float a = j * 2f * Mathf.PI / round, r = mirrorRadii[k];
+                    verts.Add(new Vector3(Mathf.Cos(a) * r, 0f, Mathf.Sin(a) * r));
+                }
+                rings++;
+                if (k == mirrorRadii.Count - 1) break;
+            }
+            var tris = new List<int>((rings - 1) * round * 6);
+            for (int k = 0; k < rings - 1; k++)
+                for (int j = 0; j < round; j++)
+                {
+                    int a0 = k * cols + j, b0 = a0 + 1, c0 = a0 + cols, d0 = c0 + 1;
+                    if (k == 0) { tris.Add(a0); tris.Add(d0); tris.Add(c0); continue; }   // the centre: a fan
+                    tris.Add(a0); tris.Add(b0); tris.Add(c0);
+                    tris.Add(b0); tris.Add(d0); tris.Add(c0);
+                }
+            mirrorMesh = new Mesh { name = "OceanMirrorGrid", hideFlags = HideFlags.DontSave };
+            if (verts.Count > 65000) mirrorMesh.indexFormat = IndexFormat.UInt32;
+            mirrorMesh.SetVertices(verts);
+            mirrorMesh.SetTriangles(tris, 0, true);
+            mirrorMesh.UploadMeshData(true);
+            return mirrorMesh;
+        }
+
+        void ClearMirror()
+        {
+            if (mirrorMesh != null) { if (Application.isPlaying) Destroy(mirrorMesh); else DestroyImmediate(mirrorMesh); }
+            mirrorMesh = null;
+        }
+
+        /// <summary>The vertex cells' size over their distance, of the mesh above: the pass's own is × its step.</summary>
+        public float CellFactor => 2f * Mathf.PI / segments;
 
         readonly List<MeshRenderer> pieces = new List<MeshRenderer>();
         readonly List<Mesh> pieceMeshes = new List<Mesh>();
@@ -219,6 +274,9 @@ namespace SailingGame.Ocean
                     pieces.Add(mr);
                     pieceMeshes.Add(m);
                 }
+
+            mirrorRadii = radii;
+            mirrorStep = 0;
 
             // Lets the shader pick the displacement mip that the mesh can actually show
             Shader.SetGlobalFloat("_OceanVertexCellFactor", 2f * Mathf.PI / segments);

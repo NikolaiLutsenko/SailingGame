@@ -152,8 +152,6 @@ namespace SailingGame.Core
                     off = () => { foreach (var m in mats) m.SetShaderPassEnabled(pass, false); },
                     on = () => { foreach (var m in mats) m.SetShaderPassEnabled(pass, true); },
                 });
-            var mirror = all.Find(st => st.name == "oceanMirror");
-            if (mirror.name != null) steps.Add(mirror);
             // The settings (#118): the sea's anisotropic filtering and how far its ripples are drawn, against the current
             foreach (int level in new[] { 1, 2, 4, 8 })
                 steps.Add(new Step
@@ -383,6 +381,128 @@ namespace SailingGame.Core
             Begin();
             while (Running) yield return null;
             cam.Director = null;
+        }
+
+        /// <summary>
+        /// #294, a development build only: -mirrorBench -mirrorProfile. The standing view with the mirrors on, off, off, on
+        /// (the levels of ships, islands and smoke with them), at the full resolution and at a third of it, where the video
+        /// card is no longer what the frame waits for: the video card's and the render thread's time of the mirror's two
+        /// passes and of the transparents (the sea's own pixels), and the profiler's file of each (ProfileReport reads them).
+        /// </summary>
+        System.Collections.IEnumerator MirrorProfile(string view)
+        {
+            if (!UnityEngine.Debug.isDebugBuild) { monitor.Note("[mirror profile] not a development build"); yield break; }
+            var names = new[] { "SeaMirrorTrace", "SeaMirrorSteady", "DrawTransparentObjects", "DrawOpaqueObjects", "CopyColor", "CopyDepth" };
+            var recorders = Array.ConvertAll(names, n => UnityEngine.Profiling.Recorder.Get(n));
+            foreach (var r in recorders) if (r.isValid) r.enabled = true;
+            var pipeline = UniversalRenderPipeline.asset;
+            float scale = pipeline.renderScale;
+            int smoke = GameSettings.SmokeMirror;
+            foreach (float part in new[] { 1f, 0.33f })
+            {
+                pipeline.renderScale = scale * part;
+                for (int turn = 0; turn < 4; turn++)
+                {
+                    bool on = turn == 0 || turn == 3;
+                    GameSettings.ApplyShipMirror(on ? GameSettings.ShipMirror : 0);
+                    GameSettings.ApplyIslandMirror(on ? GameSettings.IslandMirror : 0);
+                    GameSettings.SmokeMirrorForSweep(on ? smoke : 0);
+                    SeaMirrorTuning.On = on;
+                    float until = Time.realtimeSinceStartup + 1.5f;
+                    while (Time.realtimeSinceStartup < until) yield return null;
+                    monitor.RestartWindow();
+                    var gpu = new double[names.Length];
+                    var cpu = new double[names.Length];
+                    int frames = 0;
+                    until = Time.realtimeSinceStartup + 5f;
+                    while (Time.realtimeSinceStartup < until)
+                    {
+                        yield return null;
+                        frames++;
+                        for (int i = 0; i < names.Length; i++)
+                            if (recorders[i].isValid) { gpu[i] += recorders[i].gpuElapsedNanoseconds / 1e6; cpu[i] += recorders[i].elapsedNanoseconds / 1e6; }
+                    }
+                    string tag = $"{view}_{(part < 1f ? "small" : "full")}_{(on ? "on" : "off")}{turn}";
+                    monitor.FlushNow("mirror profile " + tag);
+                    var line = new System.Text.StringBuilder($"[mirror profile] {tag}, {frames} frames, gpu / cpu ms:");
+                    for (int i = 0; i < names.Length; i++)
+                        line.Append(FormattableString.Invariant($" {names[i]} {(recorders[i].isValid ? gpu[i] / frames : -1):F3} / {cpu[i] / frames:F3};"));
+                    monitor.Note(line.ToString());
+                    yield return RawProfile("mirror_" + tag);
+                }
+            }
+            pipeline.renderScale = scale;
+            foreach (var r in recorders) if (r.isValid) r.enabled = false;
+        }
+
+        /// <summary>
+        /// #294. -capturePerf -mirrorBench (with -slotFile, -sweepOnly): the sea's mirrors on one standing frame. The
+        /// player's ship fires both broadsides (the reload skipped), 2.5 s later the game stands, and from three views round
+        /// her the sweep's steps are measured and each view photographed (Screenshots/mirror/&lt;tag&gt;/): "island" — over
+        /// her toward the nearest land, her smoke and the sea before it; "veil" — low by her side inside her smoke;
+        /// "open" — away from the land, the mirror's fixed cost. -mirrorViews island,veil,open picks them.
+        /// </summary>
+        public System.Collections.IEnumerator MirrorBench()
+        {
+            var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            var player = FindFirstObjectByType<SailingGame.Ship.PlayerShipInput>();
+            var guns = player != null ? player.GetComponent<ShipCannons>() : null;
+            if (cam == null || player == null || guns == null) { Debug.LogWarning("[Perf] mirror bench: no camera, player or guns"); yield break; }
+            Transform ship = player.transform;
+            // the nearest land: rings of 50 m out to 3 km, every 5°
+            Vector3 toLand = Vector3.forward;
+            float landAt = -1f;
+            var map = SailingGame.World.IslandMap.Instance;
+            for (float r = 100f; map != null && r <= 3000f && landAt < 0f; r += 50f)
+                for (int a = 0; a < 72; a++)
+                {
+                    Vector3 d = Quaternion.Euler(0f, a * 5f, 0f) * Vector3.forward;
+                    if (map.GroundAt(ship.position + d * r, out float g) && g > 3f) { toLand = d; landAt = r; break; }
+                }
+            const System.Reflection.BindingFlags hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var readyAt = typeof(ShipCannons).GetField("readyAt", hidden);
+            var singleReady = typeof(ShipCannons).GetField("singleReady", hidden);
+            foreach (var side in new[] { Broadside.Starboard, Broadside.Port })
+            {
+                if (readyAt?.GetValue(guns) is float[] ready) ready[(int)side] = 0f;
+                if (singleReady?.GetValue(guns) is float[] perGun) Array.Fill(perGun, float.NegativeInfinity);
+                if (!guns.Fire(side)) Debug.LogWarning($"[Perf] mirror bench: {side} won't fire — {guns.WontFireReason(side)}");
+            }
+            float until = Time.realtimeSinceStartup + 2.5f;
+            while (Time.realtimeSinceStartup < until) yield return null;
+            var hold = new object();   // the sweep's own Stop lets go of its hold: the frame must stand through every view
+            SailingGame.Core.GameTime.Hold(hold);
+            monitor.Note($"=== mirror bench: {ship.name}, nearest land {(landAt < 0f ? "none" : $"{landAt:F0} m at {Mathf.Atan2(toLand.x, toLand.z) * Mathf.Rad2Deg:F0}°")}, both broadsides 2.5 s ago ===");
+            string tag = DateTime.Now.ToString("HHmmss");
+            string dir = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Screenshots", "mirror", tag));
+            System.IO.Directory.CreateDirectory(dir);
+            Vector3 at0 = ship.position;
+            Vector3 side3 = Vector3.Cross(Vector3.up, Vector3.ProjectOnPlane(ship.forward, Vector3.up).normalized);
+            foreach (var v in ArgList("-mirrorViews", "island,veil,open"))
+            {
+                Vector3 at, look;
+                if (v == "veil") { at = at0 + side3 * 22f + Vector3.up * 5f; look = at0 + side3 * 300f + Vector3.up * 2f; }
+                // #294: the hull close by, low, as the player sees an enemy alongside (her mirror's lower part, its cells)
+                else if (v == "hull") { at = at0 + side3 * 26f + Vector3.up * 4f; look = at0 + Vector3.up * 1f; }
+                else if (v == "open") { at = at0 + toLand * 60f + Vector3.up * 18f; look = at0 - toLand * 400f; }
+                else { at = at0 - toLand * 60f + Vector3.up * 18f; look = at0 + toLand * Mathf.Max(landAt, 300f); }
+                var pose = new SailingGame.CameraControl.CameraPose(at, Quaternion.LookRotation(look - at, Vector3.up), 60f);
+                cam.Director = dt => pose;
+                float settled = Time.realtimeSinceStartup + 1.5f;
+                while (Time.realtimeSinceStartup < settled) yield return null;
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(dir, v + ".png"));
+                yield return null;
+                viewTag = v + " ";
+                monitor.Note($"=== mirror bench view {v}: camera {at.x:F0},{at.y:F0},{at.z:F0} | mirrors ships {GameSettings.ShipMirror} islands {GameSettings.IslandMirror}" +
+                    $" smoke {GameSettings.SmokeMirror} (0 off, 1 shape, 2 SSR) | 1/{SeaMirrorTuning.Divisor}² mesh /{SeaMirrorTuning.MeshStep} detail {SeaMirrorTuning.Detail(0)}, {SeaMirrorTuning.Detail(1)}, {SeaMirrorTuning.Detail(2)} ===");
+                if (Array.IndexOf(Environment.GetCommandLineArgs(), "-mirrorProfile") >= 0) { yield return MirrorProfile(v); continue; }
+                Begin();
+                while (Running) yield return null;
+            }
+            viewTag = "";
+            cam.Director = null;
+            SailingGame.Core.GameTime.Release(hold);
+            Debug.Log($"[Perf] mirror bench done, shots in {dir}");
         }
 
         /// <summary>
@@ -1238,27 +1358,32 @@ namespace SailingGame.Core
             AddRenderers(list, "ocean", ocean);
             // M8.5: off = every pixel of the sea takes the foam noises, the wake's taps and the shadow's taps again
             list.Add(new Step { name = "oceanSkips", off = () => Shader.SetGlobalFloat("_OceanNoSkip", 1f), on = () => Shader.SetGlobalFloat("_OceanNoSkip", 0f) });
-            // The islands in the sea's mirror (Ocean.shader: up to 26 steps of a ray per pixel), PLAN_Perf step 4
-            var mirrorMats = new List<Material>();
-            foreach (var r in ocean)
-                foreach (var m in r.sharedMaterials)
-                    if (m != null && m.HasProperty("_MirrorSteps")) mirrorMats.Add(m);
-            if (mirrorMats.Count > 0)
-            {
-                var was = new float[mirrorMats.Count];
-                list.Add(new Step
-                {
-                    name = "oceanMirror",
-                    off = () => { for (int i = 0; i < mirrorMats.Count; i++) { was[i] = mirrorMats[i].GetFloat("_MirrorSteps"); mirrorMats[i].SetFloat("_MirrorSteps", 0f); } },
-                    on = () => { for (int i = 0; i < mirrorMats.Count; i++) mirrorMats[i].SetFloat("_MirrorSteps", was[i]); },
-                });
-            }
             // #165: the ships in the sea's mirror — off, and as their shape only — against the current level (SSR by default)
             list.Add(new Step { name = "shipMirrorOff", off = () => GameSettings.ApplyShipMirror(0), on = () => GameSettings.ApplyShipMirror(GameSettings.ShipMirror) });
             list.Add(new Step { name = "shipMirrorShape", off = () => GameSettings.ApplyShipMirror(1), on = () => GameSettings.ApplyShipMirror(GameSettings.ShipMirror) });
             // #169: the islands' the same way
             list.Add(new Step { name = "islandMirrorOff", off = () => GameSettings.ApplyIslandMirror(0), on = () => GameSettings.ApplyIslandMirror(GameSettings.IslandMirror) });
             list.Add(new Step { name = "islandMirrorShape", off = () => GameSettings.ApplyIslandMirror(1), on = () => GameSettings.ApplyIslandMirror(GameSettings.IslandMirror) });
+            // #294: all three mirrors off at once, their buffer's passes too
+            int smokeMirror = GameSettings.SmokeMirror;
+            list.Add(new Step
+            {
+                name = "mirrorsAllOff",
+                off = () => { GameSettings.ApplyShipMirror(0); GameSettings.ApplyIslandMirror(0); GameSettings.SmokeMirrorForSweep(0); SeaMirrorTuning.On = false; },
+                on = () => { GameSettings.ApplyShipMirror(GameSettings.ShipMirror); GameSettings.ApplyIslandMirror(GameSettings.IslandMirror); GameSettings.SmokeMirrorForSweep(smokeMirror); SeaMirrorTuning.On = true; },
+            });
+            // #294: the mirror's fineness, one value at a time against the picked ones
+            void Fine(string step, Func<float> get, Action<float> set, float value)
+            {
+                float was = 0f;
+                list.Add(new Step { name = step, off = () => { was = get(); set(value); }, on = () => set(was) });
+            }
+            foreach (int n in new[] { 2, 3, 4 }) Fine("mirrorDivisor" + n, () => SeaMirrorTuning.Divisor, v => SeaMirrorTuning.Divisor = (int)v, n);
+            foreach (int n in new[] { 1, 2, 4 }) Fine("mirrorMesh" + n, () => SeaMirrorTuning.MeshStep, v => SeaMirrorTuning.MeshStep = (int)v, n);
+            foreach (int n in new[] { 0, 3 }) Fine("mirrorLandMip" + n, () => SeaMirrorTuning.Detail(0), v => SeaMirrorTuning.SetDetail(0, v), n);
+            foreach (int n in new[] { 16, 80 }) Fine("mirrorLandSteps" + n, () => SeaMirrorTuning.Detail(1), v => SeaMirrorTuning.SetDetail(1, v), n);
+            foreach (int n in new[] { 8, 20 }) Fine("mirrorShipSteps" + n, () => SeaMirrorTuning.Detail(2), v => SeaMirrorTuning.SetDetail(2, v), n);
+            Fine("mirrorSteadyOff", () => SeaMirrorTuning.Steady ? 1f : 0f, v => SeaMirrorTuning.Steady = v > 0.5f, 0f);
 
             var particles = new List<Renderer>();
             foreach (var r in FindObjectsByType<ParticleSystemRenderer>(FindObjectsSortMode.None))
