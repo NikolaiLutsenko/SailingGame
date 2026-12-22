@@ -52,9 +52,9 @@ namespace SailingGame.Ocean
         int steadyPass = -1, tracePass = -1;
         OceanSurface sea;
         readonly MaterialPropertyBlock seaProps = new MaterialPropertyBlock();
-        static readonly int CellId = Shader.PropertyToID("_OceanVertexCellFactor"), AmbientId = Shader.PropertyToID("_SeaMirrorAmbient");
-        static readonly Vector3[] Up = { Vector3.up };
-        readonly Color[] ambient = new Color[1];
+        static readonly int CellId = Shader.PropertyToID("_OceanVertexCellFactor"), AmbientId = Shader.PropertyToID("_SeaMirrorAmbient"), SideId = Shader.PropertyToID("_SeaMirrorSide");
+        static readonly Vector3[] Ways = { Vector3.up, Vector3.forward, Vector3.back, Vector3.left, Vector3.right };
+        readonly Color[] ambient = new Color[5];
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Begin()
@@ -108,8 +108,9 @@ namespace SailingGame.Ocean
                 data.at = sea.transform.localToWorldMatrix;
                 data.props = seaProps;
                 seaProps.SetFloat(CellId, sea.CellFactor * SeaMirrorTuning.MeshStep);
-                RenderSettings.ambientProbe.Evaluate(Up, ambient);
+                RenderSettings.ambientProbe.Evaluate(Ways, ambient);
                 seaProps.SetVector(AmbientId, Vector4.Max(ambient[0], Vector4.zero));
+                seaProps.SetVector(SideId, Vector4.Max((ambient[1] + ambient[2] + ambient[3] + ambient[4]) * 0.25f, Vector4.zero));
                 data.mesh = sea.MirrorMesh(SeaMirrorTuning.MeshStep);
                 if (resources.cameraDepthTexture.IsValid()) builder.UseTexture(resources.cameraDepthTexture);
                 if (resources.cameraOpaqueTexture.IsValid()) builder.UseTexture(resources.cameraOpaqueTexture);

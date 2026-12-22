@@ -2459,6 +2459,7 @@ namespace SailingGame.World
                 nrmTex.SetPixelData(b.nrm, 0);
                 nrmTex.Apply(true, false);
                 customInstance.SetTexture("_LandNrm", nrmTex);
+                Shader.SetGlobalTexture("_MirrorLandNrm", nrmTex);   // #294: the islands' shape in the sea's mirror
                 customInstance.SetFloat("_LandNrmOn", 1f);
             }
             var farSmooth = new Vector4[16];

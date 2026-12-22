@@ -69,7 +69,59 @@ float2 OceanFrameRound(float2 uv, float eye)
     return by;
 }
 
-void OceanTraceScene(float3 posWS, float3 Rm, float dist, half mirSeen, half3 mirLight,
+// #294: the islands' shape lit as the land itself: its own normals and shade (the terrain's maps), the sun's side and the
+// other, the crowns' lumps. Only where the frame cannot tell (past its edge, behind a ship)
+Texture2D<float2> _MirrorLandNrm;     // IslandMap: the land's normals, xz
+Texture2D<float4> _IslandAOTex;       // r: shade in the hollows, a: how wet the ground is
+float4 _IslandAOParams;               // x: 1 / the map's size
+float4 _SeaMirrorSide;                // the sky's light from the sides (SeaMirrorPass)
+
+// The haze on a shape over the whole way, the camera to the water and on to it: the sea's own fog is not laid on the mirror
+// (Ocean.shader), the frame's colours have theirs already. land: greyer and thinner, as LandFog (WeatherFog.hlsl)
+half3 OceanMirrorHaze(half3 color, float3 Rm, float way, bool land)
+{
+#if defined(FOG_EXP)
+    half k = exp2(-unity_FogParams.x * way);   // as URP's ComputeFogIntensity
+#elif defined(FOG_EXP2)
+    half k = exp2(-unity_FogParams.x * unity_FogParams.x * way * way);
+#else
+    half k = 1.0h;
+#endif
+    half3 fogC = WeatherFogColor(-Rm);
+    if (land)
+    {
+        fogC = lerp(fogC, dot(fogC, half3(0.2126h, 0.7152h, 0.0722h)).xxx, (half)_LandHaze.x);
+        k = lerp(k, 1.0h, (half)_LandHaze.y);
+    }
+    return lerp(fogC, color, k);
+}
+
+half3 OceanMirrorLand(float3 q, half3 skyUp, half3 skySide, half3 sun, float3 L, half3 iceColor)
+{
+    if (_MirrorMapInfo.y > 0.5) return iceColor * (skyUp + sun * (0.3h + 0.5h * (half)saturate(L.y)));
+    float4 m = MirrorMapRaw(q.xz);
+    float2 uv = saturate((q.xz - _MirrorMapParams.xy) * _IslandAOParams.x);
+    float4 ground = _IslandAOTex.SampleLevel(sampler_MirrorMapTex, uv, 1);
+    float2 nb = _MirrorLandNrm.SampleLevel(sampler_MirrorMapTex, uv, 2) * 2.0 - 1.0;
+    float3 n = float3(nb.x, sqrt(saturate(1.0 - dot(nb, nb))), nb.y);
+    // lumps of two sizes, from two sides by the height: by the plan alone they ran in stripes down a steep slope
+    float2 fx = float2(q.x, q.y * 1.3), fz = float2(q.z, q.y * 1.3 + 57.0);
+    float lump = 0.5 * (OceanValueNoise(fx * 0.05) + OceanValueNoise(fz * 0.05));
+    float leaf = saturate(0.5 + 0.8 * (OceanValueNoise(fx * 0.22) + OceanValueNoise(fz * 0.22) - 1.0));
+    half dry = (half)saturate((0.5 - ground.a) * 2.2);
+    half3 bare = lerp(half3(0.075h, 0.105h, 0.030h), half3(0.17h, 0.155h, 0.065h), dry);   // grass
+    bare = lerp(half3(0.42h, 0.36h, 0.25h), bare, (half)smoothstep(2.0, 4.5, m.x + lump));       // sand by the water
+    bare = lerp(bare, half3(0.20h, 0.185h, 0.155h), (half)smoothstep(0.14, 0.30, 1.0 - n.y + (leaf - 0.5) * 0.08));   // rock on a steep slope
+    half crown = (half)smoothstep(1.0, 5.0, m.w - m.x);
+    half3 wood = lerp(half3(0.043h, 0.069h, 0.024h), half3(0.081h, 0.098h, 0.036h), saturate(dry + (half)(lump - 0.5) * 0.5h));
+    half3 albedo = lerp(bare, wood, crown) * (half)lerp(0.65, 1.35, leaf);
+    n = normalize(n + float3(leaf - 0.5, 0.0, lump - 0.5) * (1.1 * crown + 0.15));
+    half lit = (half)saturate(dot(n, L)) * lerp(1.0h, 0.7h, crown);
+    half open = (half)ground.r * lerp(1.0h, 0.6h, crown);
+    return albedo * (lerp(skySide, skyUp, (half)saturate(n.y)) * open + sun * lit);
+}
+
+void OceanTraceScene(float3 posWS, float3 Rm, float dist, half mirSeen, half3 mirLight, half3 skyUp, half3 sun, float3 L,
                      out float isleT, out half3 isleCol, out half isleMix, out float shipT, out half3 shipCol, out half shipMix)
 {
     isleT = shipT = 1e9;   // how far the island in the mirror is (a ship before it hides it), and the ship
@@ -77,7 +129,7 @@ void OceanTraceScene(float3 posWS, float3 Rm, float dist, half mirSeen, half3 mi
     isleMix = shipMix = 0.0h;
 
     // #169 (2026-12-14): the levels of GameSettings.IslandMirror, as the ships': shape — the march's hit coloured
-    // by what is there (OceanMirrorLandAlbedo; one dark green before); SSR — that hit point looked up on the
+    // by what is there (OceanMirrorLand, #294; four flat colours before); SSR — that hit point looked up on the
     // screen, and where the depth there is the same point, the island's own colour from the frame
     [branch] if (mirSeen > 0.0h && _OceanIslandMirror > 0.5 && _MirrorMapInfo.x > 0.5 && _MirrorMaxInfo.x > 0.5 && Rm.y < 0.3 && dist < 6000.0)
     {
@@ -85,51 +137,51 @@ void OceanTraceScene(float3 posWS, float3 Rm, float dist, half mirSeen, half3 mi
         [branch] if (hitT > 0.0)
         {
             float3 qh = posWS + Rm * hitT;
-            half3 land = OceanMirrorLandAlbedo(qh, _IceReflectColor.rgb) * mirLight;
-#if defined(FOG_EXP)
-            half seen = exp2(-unity_FogParams.x * hitT);   // as URP's ComputeFogIntensity
-#elif defined(FOG_EXP2)
-            half seen = exp2(-unity_FogParams.x * unity_FogParams.x * hitT * hitT);
-#else
-            half seen = 1.0h;
-#endif
-            land = lerp(WeatherFogColor(-Rm), land, seen);
+            half known = 0.0h, there = 1.0h;   // of the mirror here: how much the frame shows, and how much there is at all
+            half3 seenCol = 0.0h;
             [branch] if (_OceanIslandMirror > 1.5)
             {
                 float4 cs = TransformWorldToHClip(qh);
-                float4 sp = ComputeScreenPos(cs);
-                float2 uv = sp.xy / sp.w;
+                float2 uv = ComputeScreenPos(cs).xy / cs.w;
                 [branch] if (cs.w > 0.0 && all(uv > 0.0) && all(uv < 1.0))
                 {
+                    float2 toEdge = saturate(min(uv, 1.0 - uv) / 0.06);
+                    half edge = (half)(toEdge.x * toEdge.y);
                     float sceneEye = LinearEyeDepth(LoadSceneDepth(uint2(uv * _ScaledScreenParams.xy)), _ZBufferParams);
-                    // Whatever land is seen there, not only the same point (2026-12-14, the user: flat grey and white
-                    // patches): where a nearer slope hides it or the coarse map misses it, the frame's land there
-                    // is far closer to it than the shape's flat colour. Not where the sky is
-                    float near = sceneEye < cs.w + 6.0 + 0.04 * cs.w ? 1.0 : 0.0;   // not what lies behind it
-                    // #207: and only land — what the frame has there must stand on an island (the mirror map:
-                    // within 10 m of the shore, no higher than its top (ground and plants) + 15 m). A ship or
-                    // her ensign in front of the island is over the water: the island's mirror took the flag
-                    {
-                        float3 seenWS = _WorldSpaceCameraPos + (qh - _WorldSpaceCameraPos) * (sceneEye / cs.w);
-                        bool seenOn;
-                        float2 sm = MirrorMapAt(seenWS.xz, seenOn);
-                        near *= seenOn && sm.y < 10.0 && seenWS.y < max(sm.x, 0.0) + 15.0 ? 1.0 : 0.0;
-                    }
-                    float2 edge = saturate(min(uv, 1.0 - uv) / 0.06);
-                    // not at the island's edge against the sky (the half-size colour took the sky there), as the ships'
+                    // any land the frame has there, a farther slope too: the coarse map says a crown where the frame looks between
+                    // the trees, and the shape's colour lay in spots all over the wood (#294). Land: within 10 m of the shore, no
+                    // higher than its top + 15 m (#207: not a ship's flag)
+                    float3 seenWS = _WorldSpaceCameraPos + (qh - _WorldSpaceCameraPos) * (sceneEye / cs.w);
+                    bool seenOn;
+                    float2 sm = MirrorMapAt(seenWS.xz, seenOn);
+                    bool isLand = seenOn && sm.y < 10.0 && seenWS.y < max(sm.x, 0.0) + 15.0;
                     float2 about = OceanFrameRound(uv, cs.w);
-                    float skyBy = about.x, rim = about.y;
-                    near *= 1.0 - rim;
-                    half4 beside = 0.0h;
-                    [branch] if (near * (1.0 - skyBy) < 0.99 && (sceneEye < 0.9 * cs.w || rim > 0.0))
-                        beside = OceanMirrorLandBeside(uv, cs.w, posWS.y);
-                    if (beside.a > 0.5h) land = lerp(land, beside.rgb, (half)(edge.x * edge.y));
-                    else land = lerp(land, OceanSceneColorLod(uv), (half)(near * edge.x * edge.y * (1.0 - skyBy)));
+                    [branch] if (isLand && about.y == 0.0)
+                    {
+                        // on its edge the sky beside is let through: the outline is the trees' own
+                        known = edge * (half)(1.0 - about.x);
+                        there = 1.0h - edge * (half)about.x;
+                        seenCol = OceanSceneColorLod(uv);
+                    }
+                    else if (sceneEye > cs.w + 6.0 + 0.04 * cs.w) there = 1.0h - edge;   // the frame looks through this place: nothing stands there
+                    else
+                    {
+                        half4 beside = OceanMirrorLandBeside(uv, cs.w, posWS.y);
+                        known = edge * beside.a;
+                        seenCol = beside.rgb;
+                    }
                 }
             }
+            half3 land = seenCol;
+            [branch] if (there - known > 0.01h)
+            {
+                half3 shape = OceanMirrorLand(qh, skyUp, (half3)_SeaMirrorSide.rgb, sun * CloudShadow(qh), L, _IceReflectColor.rgb);
+                shape = OceanMirrorHaze(shape, Rm, dist + hitT, true);
+                land = lerp(shape, seenCol, known / there);
+            }
             isleCol = land * _ReflectionStrength;
-            isleMix = mirSeen;
-            isleT = hitT;
+            isleMix = mirSeen * there;
+            if (there > 0.05h) isleT = hitT;
         }
     }
 
@@ -219,14 +271,7 @@ void OceanTraceScene(float3 posWS, float3 Rm, float dist, half mirSeen, half3 mi
                 // the canvas has its own shade there and the hull its light strakes, the flat shape has neither
                 half3 albedo = what == 2 ? half3(0.37h, 0.35h, 0.30h) : what == 1 ? half3(0.10h, 0.075h, 0.05h) : half3(0.12h, 0.10h, 0.085h);
                 half3 lit = albedo * mirLight;
-#if defined(FOG_EXP)
-                half seen = exp2(-unity_FogParams.x * shapeT);   // as the islands': the sea's own fog comes on top
-#elif defined(FOG_EXP2)
-                half seen = exp2(-unity_FogParams.x * unity_FogParams.x * shapeT * shapeT);
-#else
-                half seen = 1.0h;
-#endif
-                lit = lerp(WeatherFogColor(-Rm), lit, seen);
+                lit = OceanMirrorHaze(lit, Rm, dist + shapeT, false);
                 half keep = 1.0h;
                 // #176: SSR — where the shape's point is on the screen, the frame knows better than the shape (one wide
                 // trapezoid a mast: white bands round every sail in the mirror). The ship there: her own colour;
@@ -271,6 +316,8 @@ void OceanTraceScene(float3 posWS, float3 Rm, float dist, half mirSeen, half3 mi
         }
         shipCol = sum / max(cover, 1e-3h) * _ReflectionStrength;
         shipMix = cover * 0.88h * mirSeen;   // #266: a little of the sea through every ship's mirror, by SSR too
+        // the sea only, not the island behind her: that one showed through her dark side (#294)
+        isleMix *= (1.0h - cover) / (1.0h - shipMix);
     }
 }
 

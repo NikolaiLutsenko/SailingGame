@@ -454,12 +454,14 @@ Shader "SailingGame/Ocean"
 
                 half3 color = lerp(underwater, reflection, fresnel);
                 // #294, B: the islands, ships and smoke from the buffer, the light on this pixel's own ripples kept (Fresnel)
+                half4 mirrored = 0.0h;   // the islands' and ships' part of this pixel: rgb their light, a how much
                 [branch] if (_SeaMirrorOn != 0)
                 {
                     half4 scene, smoke;
                     OceanReadMirror(i.positionCS.xy, posWS, V, Nm, scene, smoke);
                     color = OceanLayMirror(color, underwater, scene, mirFresnel);
                     color = OceanLayMirror(color, underwater, smoke * (1.0h - 0.4h * (half)pitted), OceanSmokeFresnel(fresnel));
+                    mirrored = scene * (mirFresnel * (1.0h - smoke.a * (1.0h - 0.4h * (half)pitted)));
                 }
 
                 // --- Sunlit water (2026-12-10, the user: not darker shadows but lighter water in the sun): sunlight that
@@ -597,6 +599,9 @@ Shader "SailingGame/Ocean"
                 // Before a shower and in it the haze is not lit by the sun behind it: the colour all round, not the sun's side
                 [branch] if (max(rainMirror, rainHit) > 0.01)
                     fogColor = lerp(fogColor, (half3)_RainAround.Load(int3(0, 0, 0)).rgb * 0.85, 0.85 * max(rainMirror, rainHit));
+                // #294: the mirrored islands and ships have the haze of their whole way already: laid on twice, a dark shore
+                // against the sun glowed in the water
+                fogColor = lerp(fogColor, fogColor * (1.0h - mirrored.a) + mirrored.rgb, (half)saturate(1.0 - foam));
                 color = MixFogColor(color, fogColor, i.fogCoord);
             #if defined(FOG_LINEAR) || defined(FOG_EXP) || defined(FOG_EXP2)
                 specular *= pow(abs(ComputeFogIntensity(i.fogCoord)), 0.3);
@@ -693,7 +698,7 @@ Shader "SailingGame/Ocean"
                 float isleT, shipT, smokeT;
                 half3 isleCol, shipCol;
                 half isleMix, shipMix;
-                OceanTraceScene(posWS, Rm, dist, mirSeen, mirLight, isleT, isleCol, isleMix, shipT, shipCol, shipMix);
+                OceanTraceScene(posWS, Rm, dist, mirSeen, mirLight, ambient, lightColor, sun.direction, isleT, isleCol, isleMix, shipT, shipCol, shipMix);
                 MirrorTargets o;
                 // laid one over the other here (the ships over the islands): the sea's pixel lays them on at once
                 o.scene = half4(isleCol * isleMix * (1.0h - shipMix) + shipCol * shipMix, 1.0h - (1.0h - isleMix) * (1.0h - shipMix));

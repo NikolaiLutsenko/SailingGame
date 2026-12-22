@@ -61,22 +61,6 @@ float4 MirrorMapRaw(float2 xz)
     return SAMPLE_TEXTURE2D_LOD(_MirrorMapTex, sampler_MirrorMapTex, saturate(uv), 0);
 }
 
-// What the island is where the mirrored ray meets it (#169, the "shape" level): the crowns of a wood, sand by the water,
-// rock on a steep slope, else grass; the icebergs their ice. Not lit
-half3 OceanMirrorLandAlbedo(float3 q, half3 iceColor)
-{
-    if (_MirrorMapInfo.y > 0.5) return iceColor;
-    float4 m = MirrorMapRaw(q.xz);
-    if (q.y > m.x + 1.0 && m.w > m.x + 2.0) return half3(0.05h, 0.085h, 0.04h);   // in the crowns
-    float e = 1.0 / max(_MirrorMapParams.z, 1e-3);
-    float gx = MirrorMapRaw(q.xz + float2(e, 0.0)).x - MirrorMapRaw(q.xz - float2(e, 0.0)).x;
-    float gz = MirrorMapRaw(q.xz + float2(0.0, e)).x - MirrorMapRaw(q.xz - float2(0.0, e)).x;
-    float slope = length(float2(gx, gz)) / (2.0 * e);
-    if (slope > 0.8) return half3(0.22h, 0.21h, 0.19h);
-    if (m.x < 3.0) return half3(0.42h, 0.38h, 0.29h);
-    return half3(0.10h, 0.15h, 0.06h);
-}
-
 // The mirror map at a point: x = top (m), y = distance to it (m); onMap = false past its edge (open sea from there on)
 float2 MirrorMapAt(float2 xz, out bool onMap)
 {
