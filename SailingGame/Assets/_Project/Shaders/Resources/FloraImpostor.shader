@@ -134,7 +134,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
             float2 fr[3] = { i.frame01.xy, i.frame01.zw, i.frame2w.xy };
             float2 uv[3] = { i.uv01.xy, i.uv01.zw, i.uv2 };
             float wk[3] = { i.weights.x, i.weights.y, i.weights.z };
-            half4 acc = 0; float4 nacc = 0;
+            half4 acc = 0; float3 nacc = 0;
             float2 auv[3];
             bool use[3];
             [unroll] for (int k = 0; k < 3; k++)
@@ -147,9 +147,9 @@ Shader "Hidden/SailingGame/FloraImpostor"
             alpha = acc.a;
             clip(alpha - _ImpParams.z);
             [unroll] for (int k2 = 0; k2 < 3; k2++)
-                [branch] if (use[k2]) nacc += SAMPLE_TEXTURE2D_ARRAY_LOD(_ImpNormal, sampler_ImpAlbedo, auv[k2], slice, lod) * wk[k2];
+                [branch] if (use[k2]) nacc += (SAMPLE_TEXTURE2D_ARRAY_LOD(_ImpNormal, sampler_ImpAlbedo, auv[k2], slice, lod).agr - 128.0 / 255.0) * wk[k2];
             albedo = SRGBToLinear(acc.rgb / max(acc.a, 1e-3h));   // stored gamma-encoded (FloraImpostorCapture)
-            nOS = normalize(nacc.rgb / max(nacc.a, 1e-3) * 2.0 - 1.0);
+            nOS = normalize(nacc + float3(0.0, 1e-4, 0.0));   // x in alpha, y in g, z in r; the empty background is the middle grey, a zero normal (FloraImpostors.Bake)
         }
 
         // #295: the coverage alone (the depth prepass): the same views, weights and mip as ImpostorSample, so the same

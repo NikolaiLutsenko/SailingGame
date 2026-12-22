@@ -1,6 +1,7 @@
 // Bakes a plant into its impostor atlas (World/FloraImpostors, MECHANICS.md M19.14): unlit, the material's own colour
-// (base map × base colour, the leaf cut-out), or (_Out 1) the mesh normal in object space. Both with
-// alpha 1 where the plant is: the background stays (0, 0, 0, 0), so mip levels average colour premultiplied by coverage.
+// (base map × base colour, the leaf cut-out) with alpha 1 where the plant is: the background stays (0, 0, 0, 0), so mip
+// levels average colour premultiplied by coverage; or (_Out 1) the mesh normal in object space (z, y, 0, x), the
+// background a zero normal (0.5, 0.5, 0, 0.5).
 Shader "Hidden/SailingGame/FloraImpostorCapture"
 {
     Properties
@@ -48,7 +49,8 @@ Shader "Hidden/SailingGame/FloraImpostorCapture"
             {
                 half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * (half4)_BaseColor;
                 if (_Clip > 0.5) clip(c.a - _Cutoff);
-                if (_Out > 0.5) return half4(normalize(i.normalOS) * 0.5 + 0.5, 1.0h);
+                // x in alpha: BC3 codes alpha apart from the colour, so a block fits two axes with its colours, not three
+                if (_Out > 0.5) { half3 n = (half3)normalize(i.normalOS) * 0.5h + 0.5h; return half4(n.z, n.y, 0.0h, n.x); }
                 // gamma-encoded by hand into a plain (UNORM) target, decoded by FloraImpostor.shader: no dependence on how
                 // a render texture's sRGB flag survives the copy into the array (it did not: the colour came out ≈ 3 × dark)
                 return half4(LinearToSRGB(c.rgb * i.shade), 1.0h);

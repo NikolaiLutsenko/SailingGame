@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
 
 namespace SailingGame.World
@@ -20,7 +21,12 @@ namespace SailingGame.World
         /// ≈ 25 px tall, a view's step 1–3 px of it.</summary>
         public const float OneFrameFrom = 1000f;   // 12 px a frame: deeper and the frames of the atlas run into one another
 
-        RenderTexture albedo, normal;
+        /// <summary>#295: the atlases as BC3, a quarter of the video memory (≈ 207 → ≈ 52 MB for 33 plants), encoded on the
+        /// GPU as they are baked (BlockCompress.compute). Off (-impostorRaw, or a card that cannot): plain RGBA.</summary>
+        public static bool Compress = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-impostorRaw") < 0;
+        const int Mips = DeepestMip + 1;   // the shader reads no deeper
+
+        Texture albedo, normal;
         readonly Material capture, draw;
         readonly MaterialPropertyBlock mpb = new MaterialPropertyBlock();
         readonly Vector4[] bounds = new Vector4[MaxSlices];
@@ -70,17 +76,32 @@ namespace SailingGame.World
         {
             if (!Ok) return;
             int slices = Mathf.Min(meshes.Length, MaxSlices), size = Grid * Frame;
-            var desc = new RenderTextureDescriptor(size, size, RenderTextureFormat.ARGB32, 0)
-            {
-                dimension = TextureDimension.Tex2DArray, volumeDepth = slices, useMipMap = true, autoGenerateMips = false,
-                sRGB = false, msaaSamples = 1,   // colour gamma-encoded by the bake shader itself
-            };
-            albedo = new RenderTexture(desc) { name = "Flora impostors (colour)", hideFlags = HideFlags.DontSave, filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Clamp };
-            normal = new RenderTexture(desc) { name = "Flora impostors (normal)", hideFlags = HideFlags.DontSave, filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Clamp };
-            albedo.Create(); normal.Create();
+            var encoder = Compress ? Resources.Load<ComputeShader>("BlockCompress") : null;
+            bool packed = encoder != null && SystemInfo.supportsComputeShaders && encoder.HasKernel("CSMain") &&
+                          SystemInfo.IsFormatSupported(GraphicsFormat.RGBA_DXT5_UNorm, GraphicsFormatUsage.Sample) &&
+                          SystemInfo.IsFormatSupported(GraphicsFormat.R32G32B32A32_SInt, GraphicsFormatUsage.LoadStore) &&
+                          (SystemInfo.copyTextureSupport & CopyTextureSupport.RTToTexture) != 0;
+            int kernel = packed ? encoder.FindKernel("CSMain") : 0;
+            albedo = Atlas("Flora impostors (colour)", size, slices, packed);
+            normal = Atlas("Flora impostors (normal)", size, slices, packed);
+            long bytes = 0;
+            for (int m = 0; m < Mips; m++) bytes += 2L * slices * (size >> m) * (size >> m) * (packed ? 1 : 4);
+            Debug.Log($"[Flora] impostors: {slices} plants, {size} px, {(packed ? "BC3" : "RGBA32")}, {bytes / 1048576} MB of video memory");
 
-            var tA = RenderTexture.GetTemporary(new RenderTextureDescriptor(size, size, RenderTextureFormat.ARGB32, 24) { sRGB = false, msaaSamples = 1 });
-            var tN = RenderTexture.GetTemporary(new RenderTextureDescriptor(size, size, RenderTextureFormat.ARGB32, 24) { sRGB = false, msaaSamples = 1 });
+            // one plant at a time: baked here with its mips, then encoded (or copied) into its slice
+            // (the colour gamma-encoded by the bake shader itself)
+            var bake = new RenderTextureDescriptor(size, size, GraphicsFormat.R8G8B8A8_UNorm, 24)
+            { msaaSamples = 1, useMipMap = true, autoGenerateMips = false };
+            var tA = RenderTexture.GetTemporary(bake);
+            var tN = RenderTexture.GetTemporary(bake);
+            var blocks = new RenderTexture[packed ? Mips : 0];
+            for (int m = 0; m < blocks.Length; m++)
+            {
+                int side = (size >> m) / 4;
+                blocks[m] = RenderTexture.GetTemporary(new RenderTextureDescriptor(side, side, GraphicsFormat.R32G32B32A32_SInt, 0)
+                { enableRandomWrite = true, msaaSamples = 1 });
+                blocks[m].Create();
+            }
             var cmd = new CommandBuffer { name = "Bake flora impostors" };
             var props = new MaterialPropertyBlock();
             for (int s = 0; s < slices; s++)
@@ -95,7 +116,9 @@ namespace SailingGame.World
                 {
                     var target = pass == 0 ? tA : tN;
                     cmd.SetRenderTarget(target);
-                    cmd.ClearRenderTarget(true, true, Color.clear);
+                    // the normals' background is a zero normal, not black: a compressed block at a leaf's edge keeps
+                    // its few colours for the directions; x lies in alpha, coded apart (FloraImpostorCapture)
+                    cmd.ClearRenderTarget(true, true, pass == 0 ? Color.clear : new Color(128f / 255f, 128f / 255f, 0f, 128f / 255f));
                     for (int j = 0; j < Grid; j++)
                         for (int i = 0; i < Grid; i++)
                         {
@@ -129,15 +152,28 @@ namespace SailingGame.World
                             }
                         }
                 }
-                cmd.CopyTexture(tA, 0, 0, albedo, s, 0);
-                cmd.CopyTexture(tN, 0, 0, normal, s, 0);
+                for (int t = 0; t < 2; t++)
+                {
+                    var from = t == 0 ? tA : tN;
+                    var to = t == 0 ? albedo : normal;
+                    cmd.GenerateMips(from);
+                    for (int m = 0; m < Mips; m++)
+                    {
+                        if (!packed) { cmd.CopyTexture(from, 0, m, to, s, m); continue; }
+                        int side = size >> m, groups = (side / 4 + 7) / 8;
+                        cmd.SetComputeTextureParam(encoder, kernel, "_Src", from);
+                        cmd.SetComputeTextureParam(encoder, kernel, "_Dst", blocks[m]);
+                        cmd.SetComputeIntParam(encoder, "_SrcMip", m);
+                        cmd.SetComputeIntParams(encoder, "_SrcSize", side, side);
+                        cmd.DispatchCompute(encoder, kernel, groups, groups, 1);
+                        cmd.CopyTexture(blocks[m], 0, 0, to, s, m);   // one 128-bit texel = one 4 × 4 block
+                    }
+                }
                 Graphics.ExecuteCommandBuffer(cmd);
                 cmd.Clear();
             }
-            cmd.GenerateMips(albedo);
-            cmd.GenerateMips(normal);
-            Graphics.ExecuteCommandBuffer(cmd);
             cmd.Release();
+            foreach (var m in blocks) RenderTexture.ReleaseTemporary(m);
             RenderTexture.ReleaseTemporary(tA);
             RenderTexture.ReleaseTemporary(tN);
 
@@ -150,6 +186,16 @@ namespace SailingGame.World
             var args = System.Environment.GetCommandLineArgs();
             for (int a = 0; a + 1 < args.Length; a++)
                 if (args[a] == "-impostorDebug" && float.TryParse(args[a + 1], out float dbg)) mpb.SetFloat("_ImpDebug", dbg);
+        }
+
+        /// <summary>An empty atlas on the GPU only: no copy of it in the program's memory.</summary>
+        static Texture2DArray Atlas(string name, int size, int slices, bool packed)
+        {
+            var t = new Texture2DArray(size, size, slices, packed ? GraphicsFormat.RGBA_DXT5_UNorm : GraphicsFormat.R8G8B8A8_UNorm,
+                                       TextureCreationFlags.MipChain, Mips)
+            { name = name, hideFlags = HideFlags.DontSave, filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Clamp };
+            t.Apply(false, true);
+            return t;
         }
 
         public void Begin(Vector3 camera) { count = 0; eye = camera; }
@@ -205,8 +251,8 @@ namespace SailingGame.World
         public void Dispose()
         {
             buffer?.Release(); buffer = null;
-            if (albedo != null) { albedo.Release(); Object.DestroyImmediate(albedo); }
-            if (normal != null) { normal.Release(); Object.DestroyImmediate(normal); }
+            if (albedo != null) Object.DestroyImmediate(albedo);
+            if (normal != null) Object.DestroyImmediate(normal);
             albedo = normal = null;
             if (capture != null) Object.DestroyImmediate(capture);
             if (draw != null) Object.DestroyImmediate(draw);

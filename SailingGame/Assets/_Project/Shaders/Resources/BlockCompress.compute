@@ -1,0 +1,122 @@
+// BC3 (DXT5) on the GPU for textures made at run time (World/FloraImpostors, MECHANICS.md M19.14): one thread a 4 x 4
+// block, written as one 128-bit texel that is then copied into the compressed texture. Colour: the block's principal
+// axis, the ends refined once by least squares; alpha: 8 steps between its least and greatest value.
+#pragma kernel CSMain
+
+Texture2D<float4> _Src;
+int _SrcMip;
+int2 _SrcSize;                      // the mip's size, px
+RWTexture2D<int4> _Dst;
+
+uint Pack565(float3 c)
+{
+    uint3 q = (uint3)round(saturate(c) * float3(31.0, 63.0, 31.0));
+    return (q.r << 11) | (q.g << 5) | q.b;
+}
+
+float3 Unpack565(uint p)
+{
+    return float3((p >> 11) & 31u, (p >> 5) & 63u, p & 31u) / float3(31.0, 63.0, 31.0);
+}
+
+// indices of the block between two ends; returns the squared error
+float Indices(float3 px[16], uint c0, uint c1, out uint bits)
+{
+    float3 pal[4];
+    pal[0] = Unpack565(c0); pal[1] = Unpack565(c1);
+    pal[2] = (2.0 * pal[0] + pal[1]) / 3.0; pal[3] = (pal[0] + 2.0 * pal[1]) / 3.0;
+    bits = 0;
+    float err = 0.0;
+    [loop] for (uint i = 0; i < 16; i++)
+    {
+        float best = 1e9; uint at = 0;
+        [unroll] for (uint k = 0; k < 4; k++)
+        {
+            float3 d = px[i] - pal[k];
+            float e = dot(d, d);
+            if (e < best) { best = e; at = k; }
+        }
+        bits |= at << (2u * i);
+        err += best;
+    }
+    return err;
+}
+
+uint2 Alpha(float a[16])
+{
+    float lo = 1.0, hi = 0.0;
+    uint i;
+    [loop] for (i = 0; i < 16; i++) { lo = min(lo, a[i]); hi = max(hi, a[i]); }
+    uint a0 = (uint)round(hi * 255.0), a1 = (uint)round(lo * 255.0);
+    uint2 b = uint2(a0 | (a1 << 8), 0);
+    if (a0 == a1) return b;          // every index 0: the one value
+    float f0 = a0 / 255.0, f1 = a1 / 255.0;
+    [loop] for (i = 0; i < 16; i++)
+    {
+        uint t = (uint)round(saturate((f0 - a[i]) / (f0 - f1)) * 7.0);
+        uint id = t == 0u ? 0u : t == 7u ? 1u : t + 1u;
+        uint at = 16u + 3u * i;      // bit position in the 64-bit block
+        if (at < 32u) { b.x |= id << at; if (at > 29u) b.y |= id >> (32u - at); }
+        else b.y |= id << (at - 32u);
+    }
+    return b;
+}
+
+[numthreads(8, 8, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    int2 blocks = (_SrcSize + 3) >> 2;
+    if (any((int2)id.xy >= blocks)) return;
+    float3 px[16]; float al[16];
+    float3 mean = 0.0;
+    uint i;
+    [loop] for (i = 0; i < 16; i++)
+    {
+        int2 p = min((int2)id.xy * 4 + int2(i & 3u, i >> 2), _SrcSize - 1);
+        float4 c = saturate(_Src.Load(int3(p, _SrcMip)));
+        px[i] = c.rgb; al[i] = c.a;
+        mean += c.rgb / 16.0;
+    }
+
+    // principal axis: power iteration on the covariance
+    float3 xx = 0.0, yz = 0.0;       // (rr, gg, bb), (rg, rb, gb)
+    [loop] for (i = 0; i < 16; i++)
+    {
+        float3 d = px[i] - mean;
+        xx += d * d;
+        yz += float3(d.r * d.g, d.r * d.b, d.g * d.b);
+    }
+    // the start: the matrix's row of the widest channel (never square to the axis)
+    float3 axis = xx.r >= xx.g && xx.r >= xx.b ? float3(xx.r, yz.x, yz.y) : xx.g >= xx.b ? float3(yz.x, xx.g, yz.z) : float3(yz.y, yz.z, xx.b);
+    [loop] for (i = 0; i < 6; i++)
+    {
+        axis = float3(dot(axis, float3(xx.r, yz.x, yz.y)), dot(axis, float3(yz.x, xx.g, yz.z)), dot(axis, float3(yz.y, yz.z, xx.b)));
+        axis /= max(max(abs(axis.r), abs(axis.g)), max(abs(axis.b), 1e-12));
+    }
+    float len = length(axis);
+    axis = len > 1e-6 ? axis / len : float3(0.0, 0.0, 0.0);
+    float lo = 0.0, hi = 0.0;
+    [loop] for (i = 0; i < 16; i++) { float t = dot(px[i] - mean, axis); lo = min(lo, t); hi = max(hi, t); }
+
+    uint c0 = Pack565(mean + axis * hi), c1 = Pack565(mean + axis * lo), bits;
+    float err = Indices(px, c0, c1, bits);
+
+    // the ends that fit these indices best (least squares), kept if better
+    static const float W[4] = { 1.0, 0.0, 2.0 / 3.0, 1.0 / 3.0 };
+    float aa = 0.0, ab = 0.0, bb = 0.0; float3 ax = 0.0, bx = 0.0;
+    [loop] for (i = 0; i < 16; i++)
+    {
+        float w = W[(bits >> (2u * i)) & 3u], v = 1.0 - w;
+        aa += w * w; ab += w * v; bb += v * v;
+        ax += w * px[i]; bx += v * px[i];
+    }
+    float det = aa * bb - ab * ab;
+    if (abs(det) > 1e-4)
+    {
+        uint r0 = Pack565((ax * bb - bx * ab) / det), r1 = Pack565((bx * aa - ax * ab) / det), rbits;
+        float rerr = Indices(px, r0, r1, rbits);
+        if (rerr < err) { c0 = r0; c1 = r1; bits = rbits; }
+    }
+    uint2 a = Alpha(al);
+    _Dst[id.xy] = asint(uint4(a.x, a.y, c0 | (c1 << 16), bits));
+}
