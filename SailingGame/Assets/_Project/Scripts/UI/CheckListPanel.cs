@@ -15,6 +15,7 @@ namespace SailingGame.UI
         public float width = 500f;
 
         static Rect panel, buttons, occupied;
+        SnapshotEditor snapshots;
         bool open = true;
         float slide = 1f;   // 0 hidden .. 1 in place
         const float SlideTime = 0.25f;
@@ -33,11 +34,13 @@ namespace SailingGame.UI
         public static bool Blocks(Vector2 mouseScreen)
         {
             var gui = new Vector2(mouseScreen.x, Screen.height - mouseScreen.y);
-            return (panel.width > 0f && panel.Contains(gui)) || (buttons.width > 0f && buttons.Contains(gui)) || RunTimer.Blocks(gui);
+            return SnapshotEditor.Busy || (panel.width > 0f && panel.Contains(gui)) || (buttons.width > 0f && buttons.Contains(gui)) || RunTimer.Blocks(gui);
         }
 
         /// <summary>GUI rect the button and the list (where it stands once open) take; empty when there is no check list.</summary>
         public static Rect Occupied => occupied;
+
+        void Awake() => snapshots = gameObject.AddComponent<SnapshotEditor>();
 
         void OnDisable() => panel = buttons = occupied = default;
 
@@ -50,6 +53,7 @@ namespace SailingGame.UI
         void OnGUI()
         {
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.CheckListPanel");   // #250: IMGUI is drawn inside the render pipeline
+            if (SnapshotEditor.Busy) return;   // not in the frame, nor over its editor
             float k = Screen.height / 1080f;
             float lh = Mathf.Round(20f * Mathf.Max(k, 0.75f));
             text ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset(0, 0, 0, 0) };
@@ -87,7 +91,7 @@ namespace SailingGame.UI
             GUI.DrawTexture(panel, HudIcons.White);
             GUI.color = new Color(1f, 1f, 1f, a);
             GUI.Label(new Rect(panel.x + 8f, panel.y + 4f, w - 16f, lh), "ПЕРЕВІРИТИ: " + CheckList.Title, text);
-            CheckList.Draw(new Rect(panel.x + 4f, panel.y + 8f + lh, w - 8f, h - 12f - lh), lh, text.fontSize, a);
+            CheckList.Draw(new Rect(panel.x + 4f, panel.y + 8f + lh, w - 8f, h - 12f - lh), lh, text.fontSize, a, snapshots);
             GUI.color = keep;
         }
     }

@@ -966,7 +966,7 @@ namespace SailingGame.Combat
         static bool DeckHeld() =>
             SailingGame.UI.GameMenu.IsOpen || SailingGame.UI.SettingsWindow.IsOpen || SailingGame.UI.CaptainBuilderWindow.IsOpen ||
             SailingGame.UI.MainMenu.IsOpen || SailingGame.UI.BattleSummaryWindow.IsOpen || SailingGame.UI.WeatherOverlay.IsOpen ||
-            SailingGame.UI.ActivePause.On;
+            SailingGame.UI.ActivePause.On || SailingGame.UI.SnapshotEditor.Busy;
 
         /// <summary>The deck view's OS cursor: hidden and locked (on) or back as it was (off, only if we locked it). Not while
         /// the camera looks round: it holds the cursor itself, and lets it go when done (then it is locked again here).</summary>

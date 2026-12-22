@@ -40,6 +40,14 @@ def read_chat(path, run_id, count):
     return answers, received
 
 
+def shot_of(result, result_path, number):
+    """The message's picture: its absolute path, the camera and the part of the frame it shows."""
+    for shot in result.get("shots", []):
+        if shot["n"] == number:
+            return {"path": str(result_path.with_name(shot["file"]).resolve()), **{k: v for k, v in shot.items() if k not in ("n", "file")}}
+    return None
+
+
 def append_events(path, events):
     with path.open("a", encoding="utf-8", newline="\n") as stream:
         # Start on a fresh line even if the previous writer stopped mid-record.
@@ -103,7 +111,8 @@ def watch(result_path, answers_path, pid):
                             raise
                     else:
                         for n, text in pending:
-                            emit("message", id=f"{run_id}/{n}", text=text)
+                            shot = shot_of(result, result_path, n)
+                            emit("message", id=f"{run_id}/{n}", text=text, **({"shot": shot} if shot else {}))
                         seen = count
                 updated = [item["state"] for item in result["items"]]
                 for n, state in enumerate(updated, 1):
@@ -211,11 +220,13 @@ def main():
                 parser.error("this run was recorded by a build without chat replies")
             pending = pending_messages(result, answers_path, acknowledge=args.command == "receive")
             for n, text in pending:
-                print(f"{run_id}/{n} {text}")
+                shot = shot_of(result, args.result, n)
+                print(f"{run_id}/{n} {text}" + (f" [shot {json.dumps(shot, ensure_ascii=False)}]" if shot else ""))
         else:
             answers, received = read_chat(answers_path, run_id, len(messages))
             result["chat"] = [
-                {"id": f"{run_id}/{n}" if run_id else None, "text": text, "received": n in received, "answer": answers.get(n)}
+                {"id": f"{run_id}/{n}" if run_id else None, "text": text, "received": n in received, "answer": answers.get(n),
+                 "shot": shot_of(result, args.result, n)}
                 for n, text in enumerate(messages, 1)
             ]
             print(json.dumps(result, ensure_ascii=False, indent=2))

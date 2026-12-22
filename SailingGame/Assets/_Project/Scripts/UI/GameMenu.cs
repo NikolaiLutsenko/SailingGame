@@ -31,7 +31,8 @@ namespace SailingGame.UI
         /// <summary>The corner button's left edge: left of the battle minimap when it shows (M10.5).</summary>
         static float ButtonX => 12f;   // the top left corner (2026-12-11, the user; was the top right, left of the minimap)
 
-        static bool OtherOpen => ShipSelectWindow.IsOpen || StatsWindow.IsOpen || BattleSummaryWindow.IsOpen || ReplayPlayer.ListOpen;
+        static bool OtherOpen => ShipSelectWindow.IsOpen || StatsWindow.IsOpen || BattleSummaryWindow.IsOpen || ReplayPlayer.ListOpen ||
+                                 SnapshotEditor.Busy;
 
         void Update()
         {

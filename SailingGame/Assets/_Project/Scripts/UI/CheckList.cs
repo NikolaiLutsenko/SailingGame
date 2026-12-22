@@ -19,6 +19,7 @@ namespace SailingGame.UI
     public static class CheckList
     {
         const string MessageControl = "checkMessage";
+        const int MessageLimit = 1500;
 
         [Serializable] class Source { public string title; public string[] items; public ControlRequest[] controls; }
         [Serializable] class Item
@@ -32,6 +33,16 @@ namespace SailingGame.UI
             public Item[] items;
             public ControlInfo[] availableControls;
             public List<string> messages = new List<string>();
+            public List<Shot> shots = new List<Shot>();
+        }
+        /// <summary>The picture of message n: its file beside the result, the camera (fov 0: none), the part of the frame it shows.</summary>
+        [Serializable] class Shot
+        {
+            public int n;
+            public string file;
+            public Vector3 position, rotation;
+            public float fov;
+            public int x, y, width, height, frameWidth, frameHeight;
         }
         [Serializable] class ChatEvent { public string runId, text; public int n; public bool received; }
         [Serializable] class ControlRequest { public string runId, id; public int item; }
@@ -103,7 +114,10 @@ namespace SailingGame.UI
         static string draft = "", saveError = "";
         static long answersSize, controlsSize;
         static float nextPoll;
-        static Vector2 scroll;
+        static Vector2 scroll, inputScroll;
+        static int caret = -1;
+        static Snapshot attached;   // waits over the message line until it is sent
+        static bool wantFocus;
         static GUIStyle wrap, button, field, toggle;
 
         public static bool Loaded => result != null;
@@ -117,6 +131,7 @@ namespace SailingGame.UI
             result = null;
             Typing = false;
             scroll = Vector2.zero;
+            Attach(null);
             draft = saveError = "";
             answers.Clear();
             received.Clear();
@@ -173,17 +188,57 @@ namespace SailingGame.UI
 
         static bool Send(string message)
         {
+            int n = result.messages.Count + 1;
+            if (attached != null && !SaveShot(n)) return false;
             result.messages.Add(message);
             if (!Save())
             {
+                result.shots.RemoveAll(s => s.n == n);
                 result.messages.RemoveAt(result.messages.Count - 1);
                 return false;
             }
-            string notification = message.Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ');
+            string notification = MessageText(n - 1).Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ');
             try { File.AppendAllText(messagesPath, $"{DateTime.Now:HH:mm:ss} {notification}\n"); }
             catch (Exception e) { Debug.LogWarning($"[CheckList] {messagesPath} not written: {e.Message}"); }
+            Attach(null);
             scroll.y = float.MaxValue;   // the newest message and the line in sight
             return true;
+        }
+
+        // The picture is on the disk before the result names it: the agent may read it at once
+        static bool SaveShot(int n)
+        {
+            string path = Path.ChangeExtension(resultPath, null);   // <file>.result
+            path = Path.ChangeExtension(path, $".shot{n}.png");
+            try { File.WriteAllBytes(path, attached.image.EncodeToPNG()); }
+            catch (Exception e)
+            {
+                saveError = "Не вдалося зберегти знімок. Спробуй ще раз.";
+                Debug.LogWarning($"[CheckList] {path} not written: {e.Message}");
+                return false;
+            }
+            result.shots.Add(new Shot
+            {
+                n = n, file = Path.GetFileName(path),
+                position = attached.position, rotation = attached.rotation, fov = attached.fov,
+                x = attached.crop.x, y = attached.crop.y, width = attached.crop.width, height = attached.crop.height,
+                frameWidth = attached.frame.x, frameHeight = attached.frame.y
+            });
+            return true;
+        }
+
+        static void Attach(Snapshot shot)
+        {
+            if (attached != null) UnityEngine.Object.Destroy(attached.image);
+            attached = shot;
+            wantFocus = shot != null;
+        }
+
+        static string MessageText(int index)
+        {
+            string message = result.messages[index];
+            if (!result.shots.Exists(s => s.n == index + 1)) return message;
+            return message.Length > 0 ? message + " [знімок]" : "[знімок]";
         }
 
         static void QueueControl(ControlRequest request)
@@ -274,7 +329,7 @@ namespace SailingGame.UI
         {
             wrap ??= new GUIStyle(GUI.skin.label) { wordWrap = true, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
             button ??= new GUIStyle(GUI.skin.button) { padding = new RectOffset(2, 2, 1, 1) };
-            field ??= new GUIStyle(GUI.skin.textArea) { wordWrap = true, alignment = TextAnchor.UpperLeft };
+            field ??= new GUIStyle(GUI.skin.textArea) { wordWrap = true, clipping = TextClipping.Clip, alignment = TextAnchor.UpperLeft };
             toggle ??= new GUIStyle(GUI.skin.toggle);
             wrap.fontSize = button.fontSize = field.fontSize = toggle.fontSize = fontSize;
         }
@@ -288,9 +343,42 @@ namespace SailingGame.UI
             return received.Contains(number) ? "Доставлено агенту · очікує відповіді…" : "Очікує доставки…";
         }
 
-        static float InputHeight(float lh) => lh * 3.3f;
+        // Grows with the text, then scrolls inside
+        static float InputHeight(float width, float lh) =>
+            Mathf.Clamp(TextHeight(width - 4f), lh * 3.3f, lh * 8f);
 
-        static float FooterHeight(float lh) => lh * 3f + InputHeight(lh) + 14f;
+        // With a mark at the end: a line just begun with Shift+Enter counts too
+        static float TextHeight(float width) => field.CalcHeight(new GUIContent(draft + "|"), width);
+
+        /// <summary>The message line. IMGUI's own scroll does not always follow the caret (user 2026-12-22, #298): the text
+        /// stands at its full height in a scroll view that is moved to the caret whenever it moves.</summary>
+        static void DrawInput(Rect input)
+        {
+            const float Bar = 16f;
+            float full = TextHeight(input.width);
+            bool scrolls = full > input.height + 0.5f;
+            float w = input.width;
+            if (scrolls) { w -= Bar; full = TextHeight(w); }
+            var area = new Rect(0f, 0f, w, Mathf.Max(full, input.height));
+            inputScroll = GUI.BeginScrollView(input, inputScroll, area);
+            GUI.SetNextControlName(MessageControl);
+            draft = GUI.TextArea(area, draft, MessageLimit, field);
+            if (wantFocus && Event.current.type == EventType.Repaint) { GUI.FocusControl(MessageControl); wantFocus = false; }
+            Typing = GUI.GetNameOfFocusedControl() == MessageControl && GUIUtility.keyboardControl != 0;
+            GUI.EndScrollView();
+            if (!scrolls) { inputScroll = Vector2.zero; caret = -1; return; }
+            if (!Typing || Event.current.type != EventType.Repaint) return;
+            var editor = (TextEditor)GUIUtility.GetStateObject(typeof(TextEditor), GUIUtility.keyboardControl);
+            if (editor.cursorIndex == caret) return;   // still: the wheel may look elsewhere
+            caret = editor.cursorIndex;
+            float top = field.GetCursorPixelPosition(area, new GUIContent(draft), Mathf.Min(caret, draft.Length)).y;
+            float line = field.lineHeight + field.padding.bottom;
+            inputScroll.y = Mathf.Clamp(inputScroll.y, top + line - input.height, Mathf.Max(0f, top - field.padding.top));
+        }
+
+        static float ShotHeight(float lh) => attached != null ? lh * 4f + 4f : 0f;
+
+        static float FooterHeight(float width, float lh) => lh * 3f + ShotHeight(lh) + InputHeight(width, lh) + 14f;
 
         static float HistoryHeight(float width, float lh)
         {
@@ -298,7 +386,7 @@ namespace SailingGame.UI
             foreach (var item in result.items) h += RowHeight(item, width, lh) + item.controls.Count * (lh * 2f + 4f);
             for (int i = 0; i < result.messages.Count; i++)
             {
-                h += MessageHeight("› " + result.messages[i], width - 4f, lh);
+                h += MessageHeight("› " + MessageText(i), width - 4f, lh);
                 h += MessageHeight(Answer(i + 1), width - 12f, lh) + 4f;
             }
             return h;
@@ -309,14 +397,14 @@ namespace SailingGame.UI
         {
             Poll();
             Styles(fontSize);
-            return HistoryHeight(width, lh) + FooterHeight(lh);
+            return HistoryHeight(width, lh) + FooterHeight(width, lh);
         }
 
-        public static void Draw(Rect view, float lh, int fontSize, float a)
+        public static void Draw(Rect view, float lh, int fontSize, float a, SnapshotEditor snapshots)
         {
             Styles(fontSize);
             float inner = view.width - 18f;
-            var history = new Rect(view.x, view.y, view.width, Mathf.Max(0f, view.height - FooterHeight(lh)));
+            var history = new Rect(view.x, view.y, view.width, Mathf.Max(0f, view.height - FooterHeight(inner, lh)));
             scroll = GUI.BeginScrollView(history, scroll, new Rect(0f, 0f, inner, HistoryHeight(inner, lh)));
             Color keep = GUI.color;
             float y = 0f, bw = ButtonWidth(lh);
@@ -344,7 +432,7 @@ namespace SailingGame.UI
             }
             for (int i = 0; i < result.messages.Count; i++)
             {
-                string message = "› " + result.messages[i];
+                string message = "› " + MessageText(i);
                 float mh = MessageHeight(message, inner - 4f, lh);
                 GUI.color = new Color(0.8f, 0.9f, 1f, a);
                 GUI.Label(new Rect(4f, y, inner - 4f, mh), message, wrap);
@@ -360,21 +448,27 @@ namespace SailingGame.UI
             float footerX = view.x + 4f;
             GUI.color = new Color(1f, 1f, 1f, a * 0.6f);
             GUI.Label(new Rect(footerX, history.yMax + 2f, inner - 4f, lh), saveError.Length > 0 ? saveError : "Enter — надіслати · Shift+Enter — новий рядок", wrap);
-            var input = new Rect(footerX, history.yMax + lh + 4f, inner - 4f, InputHeight(lh));
+            var input = new Rect(footerX, history.yMax + lh + 4f + ShotHeight(lh), inner - 4f, InputHeight(inner, lh));
             GUI.color = new Color(1f, 1f, 1f, a);
+            if (attached != null)
+            {
+                float th = lh * 4f, tw = Mathf.Min(th * attached.image.width / attached.image.height, inner - 8f - lh * 1.5f);
+                var thumb = new Rect(footerX, history.yMax + lh + 4f, tw, th);
+                GUI.DrawTexture(thumb, attached.image, ScaleMode.ScaleToFit, false);
+                if (GUI.Button(new Rect(thumb.xMax + 4f, thumb.y, lh * 1.3f, lh * 1.3f), "×", button)) Attach(null);
+            }
             // Enter sends and keeps the line; Enter on an empty line or a click past it gives the keys back (Esc is the menu's)
             var e = Event.current;
             bool down = Typing && e.type == EventType.KeyDown;
             bool enter = down && !e.shift && (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter);
-            if (enter && draft.Trim().Length > 0) { if (Send(draft.Trim())) draft = ""; e.Use(); }
+            if (enter && (draft.Trim().Length > 0 || attached != null)) { if (Send(draft.Trim())) draft = ""; e.Use(); }
             else if (enter) { Unfocus(); e.Use(); }
             else if (e.type == EventType.MouseDown && !input.Contains(e.mousePosition)) Unfocus();
             // Tab is the game's (the focus on a ship): IMGUI would move the keys into the line with it (user 2026-12-14)
             if (!Typing && e.isKey && (e.keyCode == KeyCode.Tab || e.character == '\t')) e.Use();
-            GUI.SetNextControlName(MessageControl);
-            draft = GUI.TextArea(input, draft, 300, field);
-            Typing = GUI.GetNameOfFocusedControl() == MessageControl && GUIUtility.keyboardControl != 0;
+            DrawInput(input);
             if (GUI.Button(new Rect(footerX, input.yMax + 6f, lh * 6f, lh * 1.3f), "Закрити гру", button)) Application.Quit();
+            if (GUI.Button(new Rect(input.xMax - lh * 6f, input.yMax + 6f, lh * 6f, lh * 1.3f), "Знімок", button)) snapshots.Take(Attach);
             GUI.color = keep;
         }
 
