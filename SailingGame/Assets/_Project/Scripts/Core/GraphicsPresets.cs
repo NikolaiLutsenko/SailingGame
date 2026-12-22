@@ -15,8 +15,8 @@ namespace SailingGame.Core
             number switch
             {
                 Medium => ("Середня", GameSettings.SmaaOnly, 2048, 2, 4, 1, GameSettings.SmokeMirrorShape),
-                AboveMedium => ("Вище середньої", 2, 2048, 4, 4, 2, GameSettings.SmokeMirrorFull),
-                High => ("Висока", 4, 4096, 8, 8, 2, GameSettings.SmokeMirrorFull),
+                AboveMedium => ("Вище середньої", 2, 2048, 4, 4, 2, GameSettings.SmokeMirrorShape),
+                High => ("Висока", 4, 4096, 8, 8, 2, GameSettings.SmokeMirrorShape),
                 Low => ("Низька", 1, 1024, 1, 1, 0, GameSettings.SmokeMirrorOff),
                 _ => throw new ArgumentOutOfRangeException(nameof(number)),
             };

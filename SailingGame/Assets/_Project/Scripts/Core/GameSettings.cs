@@ -43,6 +43,9 @@ namespace SailingGame.Core
         public const int DefaultIslandMirror = 2;
         public static readonly int[] SmokeQualityLevels = { 0, 1, 2 };
         public const int LowSmoke = 0, MediumSmoke = 1, HighSmoke = 2;
+        /// <summary>The powder smoke in the sea's mirror: none or its shape. Full (SSR: a second pass of the smoke's sprites, read
+        /// from the screen) is off in the game (the user, 2026-12-22): only -captureSmokeMirror 2 has it, to compare.</summary>
+        public static readonly int[] SmokeMirrorLevels = { SmokeMirrorOff, SmokeMirrorShape };
         public const int SmokeMirrorOff = 0, SmokeMirrorShape = 1, SmokeMirrorFull = 2;
 
         /// <summary>The sun's shadow (#265): the atlas of the global map and whether the sails take it. 0 low: 1024, the sails take
@@ -74,7 +77,7 @@ namespace SailingGame.Core
         static int islandCoarseness = 1;
         static int forestDensity = 3;
         static int shipMirror = DefaultShipMirror, islandMirror = DefaultIslandMirror;
-        static int smokeQuality = HighSmoke, smokeMirror = SmokeMirrorFull, shadowQuality = DefaultShadowQuality;
+        static int smokeQuality = HighSmoke, smokeMirror = SmokeMirrorShape, shadowQuality = DefaultShadowQuality;
         const string BuildPresetKey = "Settings.BuildGraphicsPreset";
         public static int BuildQuality { get; private set; }
         public static bool AllowsGraphicsPreset(int number) => GraphicsPresets.IsPreset(number) &&
@@ -208,7 +211,7 @@ namespace SailingGame.Core
             get => smokeMirror;
             set
             {
-                smokeMirror = OneOf(ShipMirrorLevels, value, SmokeMirrorFull);
+                smokeMirror = OneOf(SmokeMirrorLevels, value, SmokeMirrorShape);
                 PlayerPrefs.SetInt(SmokeMirrorKey, smokeMirror);
                 if (Combat.GunSmoke.Instance != null) Combat.GunSmoke.Instance.ApplySmokeMirror();
             }
@@ -397,7 +400,7 @@ namespace SailingGame.Core
             islandMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(IslandMirrorKey, DefaultIslandMirror), DefaultIslandMirror);
             smokeQuality = OneOf(SmokeQualityLevels, PlayerPrefs.GetInt(SmokeQualityKey, HighSmoke), HighSmoke);
             shadowQuality = OneOf(ShadowQualityLevels, PlayerPrefs.GetInt(ShadowQualityKey, DefaultShadowQuality), DefaultShadowQuality);
-            smokeMirror = OneOf(ShipMirrorLevels, PlayerPrefs.GetInt(SmokeMirrorKey, shipMirror), SmokeMirrorFull);
+            smokeMirror = OneOf(SmokeMirrorLevels, PlayerPrefs.GetInt(SmokeMirrorKey, shipMirror), SmokeMirrorShape);   // a saved 2 (SSR) reads as the shape
             if (BuildQuality == GraphicsPresets.Free && !PlayerPrefs.HasKey(SmokeMirrorKey))
             {
                 PlayerPrefs.SetInt(SmokeMirrorKey, smokeMirror);
@@ -453,9 +456,10 @@ namespace SailingGame.Core
             if (capture)
             {
                 int at = Array.IndexOf(args, "-captureSmokeMirror");
-                if (at < 0) at = Array.IndexOf(args, "-captureShipMirror");
+                bool own = at >= 0;
+                if (!own) at = Array.IndexOf(args, "-captureShipMirror");
                 if (at >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], out int level))
-                    smokeMirror = OneOf(ShipMirrorLevels, level, SmokeMirrorFull);
+                    smokeMirror = OneOf(own ? ShipMirrorLevels : SmokeMirrorLevels, level, SmokeMirrorShape);
             }
             // #265: -captureMedium — a capture run on the middle settings, not the defaults' highest (those do not fit in the
             // 3.4 GB of video memory of the bench machine): textures 2048, the rest's anisotropy 8x, the ships' and islands'

@@ -28,7 +28,7 @@ namespace SailingGame.UI
         static readonly string[] ShipMirrorNames = { "Вимк", "Силует", "SSR" };
         static readonly string[] SmokeQualityNames = { "Низька", "Середня", "Висока" };
         static readonly string[] ShadowQualityNames = { "Низька (без тіней на вітрилах)", "Середня (2К)", "Висока (4К)" };
-        static readonly string[] SmokeMirrorNames = { "Нема", "Силует", "Повне" };
+        static readonly string[] SmokeMirrorNames = { "Нема", "Силует" };
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.97f);
         static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
 
@@ -314,9 +314,9 @@ namespace SailingGame.UI
             if (pick != at) GameSettings.SmokeQuality = GameSettings.SmokeQualityLevels[pick];
 
             row.y += step;
-            at = System.Array.IndexOf(GameSettings.ShipMirrorLevels, GameSettings.SmokeMirror);
+            at = System.Array.IndexOf(GameSettings.SmokeMirrorLevels, GameSettings.SmokeMirror);
             pick = Choice(row, "Якість відбиття диму", SmokeMirrorNames, at);
-            if (pick != at) GameSettings.SmokeMirror = GameSettings.ShipMirrorLevels[pick];
+            if (pick != at) GameSettings.SmokeMirror = GameSettings.SmokeMirrorLevels[pick];
 
             // #169: the islands in the sea's mirror, the same levels
             row.y += step;
