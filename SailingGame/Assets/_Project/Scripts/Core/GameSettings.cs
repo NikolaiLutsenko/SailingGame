@@ -33,13 +33,14 @@ namespace SailingGame.Core
         public static readonly int[] IslandCoarseness = { 3, 2, 1 };
 
         /// <summary>
-        /// The ships in the sea's mirror (#165): 0 = none (the sky under them, as before), 1 = their shape (hull, masts, the
-        /// sails set — Ship/ShipMirror), 2 = SSR: the real ship read from the screen, the shape where she is off it.
+        /// The ships in the sea's mirror (#165): 0 = none (the sky under them, as before), 2 = SSR: the real ship read from the
+        /// screen, her shape (hull, masts, the sails set — Ship/ShipMirror) where she is off it. 1, the shape alone, is no
+        /// setting since #294 (a saved 1 reads as SSR): only the benches ask for it (<see cref="ApplyShipMirror"/>).
         /// </summary>
-        public static readonly int[] ShipMirrorLevels = { 0, 1, 2 };
+        public static readonly int[] ShipMirrorLevels = { 0, 2 };
         public const int DefaultShipMirror = 2;
-        /// <summary>The islands (and icebergs) in the sea's mirror (#169): the same levels — none (the sky), their shape coloured
-        /// by what is there (sand, grass, wood, rock), SSR: their own colour from the screen, the shape where they are off it.</summary>
+        /// <summary>The islands (and icebergs) in the sea's mirror (#169): the same levels — none (the sky), SSR:
+        /// their own colour from the screen, their shape lit as the land where they are off it.</summary>
         public const int DefaultIslandMirror = 2;
         public static readonly int[] SmokeQualityLevels = { 0, 1, 2 };
         public const int LowSmoke = 0, MediumSmoke = 1, HighSmoke = 2;
@@ -461,12 +462,12 @@ namespace SailingGame.Core
             }
             // #265: -captureMedium — a capture run on the middle settings, not the defaults' highest (those do not fit in the
             // 3.4 GB of video memory of the bench machine): textures 2048, the rest's anisotropy 8x, the ships' and islands'
-            // mirror as their shape, the smoke at medium with its shape mirror. The player's saved settings stay untouched.
+            // mirror SSR (#294: their shape alone is no setting), the smoke at medium with its shape mirror. The player's saved settings stay untouched.
             if (capture && Array.IndexOf(args, "-captureMedium") >= 0)
             {
                 QualitySettings.globalTextureMipmapLimit = 1;
                 restAniso = 8;
-                shipMirror = islandMirror = 1;
+                shipMirror = islandMirror = DefaultShipMirror;
                 smokeQuality = MediumSmoke;
                 smokeMirror = SmokeMirrorShape;
             }
@@ -497,7 +498,7 @@ namespace SailingGame.Core
             ApplyRipple(rippleReach);
             if (ignored)
             {
-                // #165: -captureShipMirror 0|1|2 — a capture run with that level (A/B of the ships in the sea's mirror)
+                // #165: -captureShipMirror 0|2 — a capture run with that level (A/B of the ships in the sea's mirror)
                 var a = Environment.GetCommandLineArgs();
                 int m = Array.IndexOf(a, "-captureShipMirror");
                 if (capture && m >= 0 && m + 1 < a.Length && int.TryParse(a[m + 1], out int level))

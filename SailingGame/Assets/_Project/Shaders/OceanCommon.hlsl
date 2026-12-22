@@ -518,7 +518,7 @@ float4 _OceanMirrorMast[OCEAN_MAX_HULLS * OCEAN_MIRROR_MASTS];       // x, z, fo
 float4 _OceanMirrorSail[OCEAN_MAX_HULLS * OCEAN_MIRROR_MASTS];       // the set square sails: bottom y, top y, half-width there
 float4 _OceanMirrorSailDepth[OCEAN_MAX_HULLS * OCEAN_MIRROR_MASTS];  // x: half-depth fore and aft (bracing, belly)
 float _OceanMirrorHulls;  // a bit for each hull that can be in the mirror of this view at all (ShipMirror.InView)
-float _OceanShipMirror;   // 0 off, 1 shape, 2 SSR (GameSettings.ShipMirror)
+float _OceanShipMirror;   // 0 off, 1 shape (benches only), 2 SSR (GameSettings.ShipMirror)
 float _OceanIslandMirror; // the islands' (and icebergs'), the same levels (#169, GameSettings.IslandMirror)
 float _OceanShipMirrorCalm;    // how far toward up the mirror of the ships and the islands takes the sea's normal (GameSettings.ShipMirrorCalm)
 float _OceanShipMirrorBoost;   // × their Fresnel (GameSettings.ShipMirrorBoost)

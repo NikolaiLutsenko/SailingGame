@@ -25,7 +25,7 @@ namespace SailingGame.UI
         static readonly string[] RippleNames = { "Увімк", "Вимк" };
         static readonly string[] IslandNames = { "Низька", "Середня", "Висока" };
         static readonly string[] ForestNames = { "Немає", "Мало", "Середньо", "Густо" };
-        static readonly string[] ShipMirrorNames = { "Вимк", "Силует", "SSR" };
+        static readonly string[] ShipMirrorNames = { "Вимк", "SSR" };
         static readonly string[] SmokeQualityNames = { "Низька", "Середня", "Висока" };
         static readonly string[] ShadowQualityNames = { "Низька (без тіней на вітрилах)", "Середня (2К)", "Висока (4К)" };
         static readonly string[] SmokeMirrorNames = { "Нема", "Силует" };
