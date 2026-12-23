@@ -101,13 +101,8 @@ namespace SailingGame.World
         int bakes;
 
         /// <summary>The damp air over the far woods: how thick at its thickest (0…1) and its brightness (a share of the sky's
-        /// light). Tuned live from the check's panel (CheckList: far.murk, far.murkLight).</summary>
-        internal static Vector2 Murk
-        {
-            get => murk;
-            set => murk = value;
-        }
-        static Vector2 murk = new Vector2(0.44f, 0.2f);   // the user, by the sliders, 2026-12-23
+        /// light). The user's, 2026-12-23.</summary>
+        const float MurkThick = 0.44f, MurkLight = 0.2f;
         bool noShoals;
         float foggy;   // 0…1, faded as the sea's fog: a pale vapour over all the land instead (WeatherFog.hlsl LandVapour)
         static readonly int VapourId = Shader.PropertyToID("_LandVapour");
@@ -193,7 +188,7 @@ namespace SailingGame.World
             var at = new Vector2(cam.transform.position.x, cam.transform.position.z);
             var fog = Weather.FogEffect.Instance;
             foggy = Mathf.MoveTowards(foggy, fog == null || !fog.On ? 0f : fog.level == Weather.FogLevel.Light ? 0.6f : 1f, Time.unscaledDeltaTime * 0.5f);
-            Shader.SetGlobalVector(MurkId, new Vector4(murk.x * (1f - foggy), murk.y, 0f, 0f));
+            Shader.SetGlobalVector(MurkId, new Vector4(MurkThick * (1f - foggy), MurkLight, 0f, 0f));
             Shader.SetGlobalVector(VapourId, new Vector4(0f, 0f, 0f, SweepNoVapour ? 0f : foggy));
             float eye = Mathf.Max(cam.transform.position.y, 0f);
             Vector3 sun = Sun;
@@ -409,9 +404,9 @@ namespace SailingGame.World
             far.flip ??= new MaterialPropertyBlock();
             far.flip.SetFloat(FlipId, 1f);
             var colour = graph.CreateTexture(new TextureDesc(w, h)
-                { name = "Far islands upside down", format = GraphicsFormat.R16G16B16A16_SFloat, clearBuffer = true, clearColor = Color.clear, msaaSamples = MSAASamples.MSAA4x, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp });
+                { name = "Far islands upside down", format = GraphicsFormat.R16G16B16A16_SFloat, clearBuffer = true, clearColor = Color.clear, msaaSamples = MSAASamples.MSAA2x, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp });
             builder.SetRenderAttachment(colour, 0);
-            builder.SetRenderAttachmentDepth(graph.CreateTexture(new TextureDesc(w, h) { name = "Far islands upside down, depth", format = GraphicsFormat.D32_SFloat, clearBuffer = true, msaaSamples = MSAASamples.MSAA4x }));
+            builder.SetRenderAttachmentDepth(graph.CreateTexture(new TextureDesc(w, h) { name = "Far islands upside down, depth", format = GraphicsFormat.D32_SFloat, clearBuffer = true, msaaSamples = MSAASamples.MSAA2x }));
             builder.UseAllGlobalTextures(true);
             builder.SetGlobalTextureAfterPass(colour, FlippedId);
             builder.AllowPassCulling(false);

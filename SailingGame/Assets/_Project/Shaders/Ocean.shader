@@ -466,6 +466,7 @@ Shader "SailingGame/Ocean"
                 {
                     half4 flipped = FarFlipped(posWS, reflect(-V, normalize(lerp(N, float3(0.0, 1.0, 0.0), lerp(_OceanShipMirrorCalm, 0.955, smoothstep(1200.0, 3500.0, dist))))));
                     flipped.rgb *= _ReflectionStrength;
+                    flipped *= 1.0h - 0.85h * (half)rainMirror;   // the rain between hides them as upright; it is in the mirrored sky already
                     color = OceanLayMirror(color, underwater, flipped, mirFresnel);
                     mirrored = flipped * mirFresnel;
                 }
