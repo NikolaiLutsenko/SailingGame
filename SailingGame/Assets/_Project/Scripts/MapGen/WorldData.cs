@@ -7,6 +7,7 @@ namespace SailingGame.MapGen
     /// The career world (MECHANICS.md M22): where every island and port is. Made from one seed by
     /// <see cref="WorldGenerator"/>. World coordinates everywhere: meters, x east, z north, the origin in the middle.
     /// </summary>
+    [Serializable]
     public sealed class WorldData
     {
         /// <summary>Raise it when the generator changes: the same seed then means another world.</summary>
@@ -31,6 +32,7 @@ namespace SailingGame.MapGen
     /// One island of the world: everything the paper map, the terrain and the far silhouette need to agree on. The
     /// island's shape itself is not stored but made again by <see cref="CreateIsland"/>.
     /// </summary>
+    [Serializable]
     public sealed class IslandPassport
     {
         public int id;
@@ -46,7 +48,8 @@ namespace SailingGame.MapGen
         /// <summary>Index in <see cref="WorldData.archipelagos"/>; −1 = a lone island.</summary>
         public int archipelago = -1;
         /// <summary>The coast: closed rings of world x, z pairs. Land counter-clockwise, water inside it (lakes, an
-        /// atoll's lagoon) clockwise; land lies on the left of the line.</summary>
+        /// atoll's lagoon) clockwise; land lies on the left of the line. JsonUtility skips it: the save
+        /// keeps it apart (Career/CareerSaves).</summary>
         public float[][] outline;
         /// <summary>Places fit for a port, the best first; most stay unused.</summary>
         public PortSite[] sites;
@@ -108,6 +111,7 @@ namespace SailingGame.MapGen
     }
 
     /// <summary>A stretch of coast fit for a port: a low shore, deep water close by, sheltered if possible.</summary>
+    [Serializable]
     public struct PortSite
     {
         /// <summary>On the shore, world m.</summary>
@@ -119,6 +123,7 @@ namespace SailingGame.MapGen
         public float score;
     }
 
+    [Serializable]
     public sealed class Port
     {
         public int id;
@@ -130,6 +135,7 @@ namespace SailingGame.MapGen
         public SailingGame.Ship.Nation firstOwner;
     }
 
+    [Serializable]
     public sealed class Archipelago
     {
         public string name;
