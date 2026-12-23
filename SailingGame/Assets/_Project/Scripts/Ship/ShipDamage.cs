@@ -294,7 +294,7 @@ namespace SailingGame.Ship
         public float GunLoss => Mathf.Clamp01(GunKilled / Mathf.Max(crewMax * (1f - deckCrewShare), 1f));
         /// <summary>HP of her structure left (0..structureHP): at 0 she breaks up and sinks.</summary>
         public float StructureHP { get; private set; }
-        public float StructureMax => StructureHPAll;
+        public float StructureMax => StructureHPAll * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Structure);
         public float StructureHealth => Mathf.Clamp01(StructureHP / StructureMax);
         /// <summary>
         /// HP of shot she can still take through her weaker side before she breaks up: her structure and that side's
@@ -314,7 +314,7 @@ namespace SailingGame.Ship
             get { float s = StructureHP; for (int i = 0; i < PartCount; i++) s += armour[i]; return s; }
         }
         /// <summary>Numbers set for a 1000 HP hull (fire, a magazine's blast, a raking ball's run) against her structure.</summary>
-        float StructureScale => StructureMax / 1000f;
+        float StructureScale => StructureHPAll / 1000f;
         /// <summary>The fewest men that can still work her.</summary>
         public int MinCrew => Mathf.CeilToInt(crewMax * minCrewShare);
         /// <summary>Too few men left to sail and fight her: she is out of the fight.</summary>
@@ -331,7 +331,33 @@ namespace SailingGame.Ship
         readonly float[] armour = new float[PartCount];   // HP left
 
         public float ArmourMax(HullPart p) =>
-            Mathf.Max(hullHPMax * (p == HullPart.Bow ? BowArmour : p == HullPart.Stern ? SternArmour : SideArmour), 1f);
+            Mathf.Max(hullHPMax * (p == HullPart.Bow ? BowArmour : p == HullPart.Stern ? SternArmour : SideArmour) * ArmourTune(p), 1f);
+        static float ArmourTune(HullPart p) => SailingGame.Core.CombatTune.Get(p == HullPart.Bow ? SailingGame.Core.Knob.ArmourBow
+            : p == HullPart.Stern ? SailingGame.Core.Knob.ArmourStern : SailingGame.Core.Knob.ArmourSide);
+
+        // #117: a knob of her HP moved in battle — what is left of each part stays the same share of its new full
+        readonly float[] fullWas = new float[PartCount + 1];
+        void KeepFull()
+        {
+            for (int i = 0; i < PartCount; i++) fullWas[i] = ArmourMax((HullPart)i);
+            fullWas[PartCount] = StructureMax;
+        }
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        static void FollowTheKnobs()
+        {
+            SailingGame.Core.CombatTune.Changed -= RescaleAll;
+            SailingGame.Core.CombatTune.Changed += RescaleAll;
+        }
+        static void RescaleAll()
+        {
+            foreach (var d in All)
+            {
+                if (d == null || d.fullWas[PartCount] <= 0f) continue;
+                for (int i = 0; i < PartCount; i++) d.armour[i] *= d.ArmourMax((HullPart)i) / d.fullWas[i];
+                d.StructureHP *= d.StructureMax / d.fullWas[PartCount];
+                d.KeepFull();
+            }
+        }
         public float ArmourHP(HullPart p) => armour[(int)p];
         /// <summary>0..1: 1 = whole, 0 = shot away.</summary>
         public float ArmourHealth(HullPart p) => Mathf.Clamp01(armour[(int)p] / ArmourMax(p));
@@ -426,6 +452,7 @@ namespace SailingGame.Ship
         {
             StructureHP = StructureMax;
             for (int i = 0; i < PartCount; i++) armour[i] = ArmourMax((HullPart)i);
+            KeepFull();
         }
 
         /// <summary>What the last hit did beyond the plain numbers (read in HitDone: the record, the battle log).</summary>
@@ -468,7 +495,7 @@ namespace SailingGame.Ship
         /// <summary>The pumps are hit: they move only pumpsHitRate of the water until mended.</summary>
         public bool PumpsHit { get; private set; }
         /// <summary>The pumps' rate now, m³/s for the reference crew.</summary>
-        public float PumpRateNow => pumpRate * (PumpsHit ? pumpsHitRate : 1f);
+        public float PumpRateNow => pumpRate * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Pumps) * (PumpsHit ? pumpsHitRate : 1f);
 
         /// <summary>Repairs: the rudder mended up to <paramref name="to"/> (0..1) by <paramref name="amount"/>.</summary>
         public void RepairRudder(float to, float amount)
@@ -579,6 +606,7 @@ namespace SailingGame.Ship
         void UpdateMagazines(float dt)
         {
             if (Exploded || Foundering || hull == null) return;
+            if (!SailingGame.Core.CombatTune.On(SailingGame.Core.Knob.Magazine) || !SailingGame.Core.CombatTune.On(SailingGame.Core.Knob.Harm)) { magazineHeat[0] = magazineHeat[1] = 0f; return; }   // #117: switched off
             bool any = false;
             for (int m = 0; m < 2; m++)
             {
@@ -644,6 +672,7 @@ namespace SailingGame.Ship
         /// <summary>Hurt by another ship's magazine blowing up, k 0..1 by distance.</summary>
         void TakeBlast(float k, Vector3 at, string who)
         {
+            if (!SailingGame.Core.CombatTune.On(SailingGame.Core.Knob.Harm)) return;
             int crew0 = Crew;
             Take(Mathf.RoundToInt(blastCrew * crewMax * k), true);
             DamageHull(blastHP * StructureScale * k / Mathf.Max(hullToughness, 0.1f), "blast of " + who + "'s magazine");
@@ -905,7 +934,7 @@ namespace SailingGame.Ship
             if (fire == null || Foundering || fire.Count >= maxFiresFromHits) return;
             Vector3 local = transform.InverseTransformPoint(h.point);
             if (local.y < hull.waterlineY + 0.3f) return;
-            if (BattleRng.Value(RngShip, BattleRng.Src.Fire, RngChance) > fireChancePerHit * ammo.hullDamage * Mathf.Lerp(0.5f, 1f, energy) * AmmoType.HitScale) return;
+            if (BattleRng.Value(RngShip, BattleRng.Src.Fire, RngChance) > fireChancePerHit * ammo.hullDamage * Mathf.Lerp(0.5f, 1f, energy) * ammo.Punch * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.FireChance)) return;
             // A little inboard of the hole, on the deck it went through
             Vector3 inward = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
             if (h.exit) inward = -inward;
@@ -1038,7 +1067,7 @@ namespace SailingGame.Ship
         {
             UpdateMagazines(Time.deltaTime);
             // Fire eats the timbers, burns the men near it and ruins the guns beside it
-            if (fire != null && fire.Count > 0)
+            if (fire != null && fire.Count > 0 && SailingGame.Core.CombatTune.On(SailingGame.Core.Knob.Harm))
             {
                 float dt = Time.deltaTime, held = 1f - fire.Suppression;
                 DamageHull(fireHPPerSecond * StructureScale * fire.TotalSize * held * dt, "burnt out");
@@ -1107,9 +1136,48 @@ namespace SailingGame.Ship
             return n;
         }
 
+        // ------------------------------------------------------------------ what one hit takes (the battle and F11's reckoning, #117)
+
+        /// <summary>Hull HP a hit of this shot takes at this force (through the side; armour loses ArmourDamage × it).</summary>
+        public float HullHit(AmmoType ammo, float force) => hullHitHP * ammo.hullHPScale * force * ammo.Punch / Mathf.Max(hullToughness, 0.1f);
+
+        /// <summary>Damage to a mast's section (of its sectionHP) from a hit in its spar, a yard or a sail. Chain and grape tear
+        /// set canvas and drag the spars with it; through furled sails they mostly fly clear.</summary>
+        public float RigHit(HitPart part, AmmoType ammo, float rigForce)
+        {
+            float dmg = part switch
+            {
+                HitPart.Mast or HitPart.Bowsprit => mastHitDamage * ammo.mastDamage,
+                HitPart.Yard => yardHitDamage * ammo.yardDamage,
+                _ => sailHitDamage * ammo.sailDamage,
+            } * rigForce * ammo.Punch / Mathf.Max(rigToughness, 0.1f);
+            dmg /= SailingGame.Core.CombatTune.Get(part == HitPart.Sail ? SailingGame.Core.Knob.Canvas : SailingGame.Core.Knob.Spars);
+            return dmg * Mathf.Lerp(ammo.rigDamageSailsFurled, ammo.rigDamageSailsSet, sails != null ? sails.Deployed : 1f);
+        }
+
+        /// <summary>Damage to the rudder (of its 100) from a hit at the stern post.</summary>
+        public float RudderHit(AmmoType ammo, float force) =>
+            rudderHitDamage * ammo.hullHPScale * force * ammo.Punch / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Rudder);
+
+        /// <summary>The share of a hit's HP that goes on into the structure through armour still standing.</summary>
+        public static float ThroughShare => PenetrationToStructure * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Through);
+
+        /// <summary>How far a raking ball runs along her decks, m, from its speed after the planking; and × its hull HP for that run.</summary>
+        public float RakeRun(float speedAfter) => Mathf.Min(hull.Length, rakeRunFull * Mathf.Clamp01(speedAfter / RakeFullSpeed));
+        public float RakeHP(float run) => 1f + RakeHull * run / Mathf.Max(hull.Length, 1f);
+
+        /// <summary>A side's or an end's hold on a ball's speed, as <see cref="PenetrationFactor"/>, for a part as it is now.</summary>
+        public float PenetrationFactor(HullPart p) => Mathf.Max(hullToughness, 0.1f) *
+            (p == HullPart.Stern ? SternToughness : p == HullPart.Bow ? BowToughness : 1f) * (1f - fatiguePenetration * PartDamage(p));
+
         void ApplyHit(CannonballSystem.ShipHit h)
         {
             using var _ = PerfTimer.Measure("Damage");
+            if (!SailingGame.Core.CombatTune.On(SailingGame.Core.Knob.Harm))   // #117: "no damage" — the hit is seen and heard, and that is all
+            {
+                LastHit = new HitInfo { loc = HitLocation.Of(h, transform, hull, cannons, zones), zone = -1 };
+                return;
+            }
             var ammo = h.ammo != null ? h.ammo : defaultAmmo ??= AmmoType.CreateDefault(AmmoKind.Round);
             // The share of its damage the hit still has: by the distance it flew, less only what it lost going through
             // something on the way (M1.1); men, rig and guns each by its own law (grape v3)
@@ -1117,7 +1185,7 @@ namespace SailingGame.Ship
             float energy = Mathf.InverseLerp(0.3f, 1f, force);   // the fire's chance and the modules by the same share
             // A spent ball or pellet kills fewer men: the same 0.3..1 of its force as for the hull
             // Every hit ×AmmoType.HitScale (2026-12-13, M1.1): men, hull HP, rig, guns, rudder, leak, fire
-            float punch = AmmoType.HitScale;
+            float punch = ammo.Punch;
             float killForce = crewForce * punch;
             // One source of "where it struck" for everything below (MECHANICS.md M3.4)
             var loc = HitLocation.Of(h, transform, hull, cannons, zones);
@@ -1165,16 +1233,7 @@ namespace SailingGame.Ship
                 LastHit = info;
                 return;
             }
-            float dmg = h.part switch
-            {
-                HitPart.Hull => hullHitDamage * ammo.hullDamage,
-                HitPart.Mast or HitPart.Bowsprit => mastHitDamage * ammo.mastDamage,
-                HitPart.Yard => yardHitDamage * ammo.yardDamage,
-                _ => sailHitDamage * ammo.sailDamage,
-            } * (h.part == HitPart.Hull ? force : rigForce) * punch / (h.part == HitPart.Hull ? 1f : Mathf.Max(rigToughness, 0.1f));
-            // Chain and grape tear set canvas and drag the spars with it; through furled sails they mostly fly clear
-            if (h.part != HitPart.Hull)
-                dmg *= Mathf.Lerp(ammo.rigDamageSailsFurled, ammo.rigDamageSailsSet, sails != null ? sails.Deployed : 1f);
+            float dmg = h.part == HitPart.Hull ? 0f : RigHit(h.part, ammo, rigForce);
             if (h.part != HitPart.Hull)
             {
                 var key = (h.part, h.index);
@@ -1206,14 +1265,14 @@ namespace SailingGame.Ship
                 BreakMast(mast, h.velocity);
             }
             if (h.part == HitPart.Bowsprit) masts?.DamageBowsprit(dmg, sectionHP, h.velocity);
-            if (h.part == HitPart.Sail && sails != null) sails.AddHole(h.index, h.uv, ammo.sailHoleRadius, ammo.sailHoleStretch, punch);
+            if (h.part == HitPart.Sail && sails != null) sails.AddHole(h.index, h.uv, ammo.sailHoleRadius, ammo.sailHoleStretch, punch / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Canvas));
 
             if (h.part == HitPart.Hull)
             {
                 info.zone = ZoneIndex(loc);
                 var part = info.hullPart = PartAt(loc.local, h.end);
                 float worn = PartDamage(part);   // how shot away her armour was where it struck
-                float hp = hullHitHP * ammo.hullHPScale * force * punch * (h.exit ? 0.33f : 1f) / Mathf.Max(hullToughness, 0.1f);
+                float hp = HullHit(ammo, force) * (h.exit ? 0.33f : 1f);
                 if (h.glance)
                 {
                     // Glanced off the side (MECHANICS.md M3.9): a little of her armour, nothing else
@@ -1238,12 +1297,11 @@ namespace SailingGame.Ship
                     // 2026-12-11 (v27): the run by the speed it kept, in full from RakeFullSpeed 90 m/s (was by its energy
                     // against a muzzle speed of 150: a ball through Victory's stern kept ~65 m/s, ran 8 m of her 69 and
                     // killed ×1.25 — the user raked her from a frigate and "the shot did next to nothing")
-                    float after = Mathf.Clamp01(h.speedAfter / RakeFullSpeed);
-                    info.run = Mathf.Min(hull.Length, rakeRunFull * after);
+                    info.run = RakeRun(h.speedAfter);
                     crew *= Mathf.Min(1f + rakeCrew * info.run / Mathf.Max(hull.Length, 1f), rakeCrewMax);
                     // ...and it wrecks what it meets on the way: so much more HP, taken below as any hit's — by the
                     // armour of that end while it stands (#198; was: straight into her structure, past the armour)
-                    hp *= 1f + RakeHull * info.run / Mathf.Max(hull.Length, 1f);
+                    hp *= RakeHP(info.run);
                     why = "raked from end to end";
                 }
                 // Grape (M3.8): a whole side stops most of it, a shattered one lets it among the men
@@ -1253,7 +1311,7 @@ namespace SailingGame.Ship
                 // The rudder (M3.12): a ball at the stern post, or one in through her stern at the tiller
                 if (entry)
                 {
-                    float rd = rudderHitDamage * ammo.hullHPScale * force * punch;
+                    float rd = RudderHit(ammo, force);
                     if (loc.rudder) { DamageRudder(rd, "a ball at the stern post"); loc.module = "rudder"; }
                     else if (info.pen && h.end < 0 && BattleRng.Value(RngShip, BattleRng.Src.Module, RngTiller) < tillerChance) { DamageRudder(rd, "the tiller"); loc.module = "tiller"; }
                 }
@@ -1268,7 +1326,7 @@ namespace SailingGame.Ship
                     info.suppress = cannons.Suppress(loc.port ? Broadside.Port : Broadside.Starboard, loc.local, info.pen ? 1f : 0.3f);
                 // Her armour there takes it (M3.8): a ball stuck in it does the structure nothing, one that went through
                 // (or came out the far side) a share; with the armour gone all of it is the structure's
-                DamagePart(part, hp, info.pen || h.exit ? PenetrationToStructure : 0f, why);
+                DamagePart(part, hp, info.pen || h.exit ? ThroughShare : 0f, why);
                 info.zoneDmg = PartDamage(part);
                 if (!entry || info.pen) TryIgnite(h, ammo, energy);
                 if (ammo.holeScale > 0f) AddHole(h, ammo.holeScale * Mathf.Sqrt(punch));   // the hole's area (the leak) ×punch
@@ -1387,7 +1445,7 @@ namespace SailingGame.Ship
         /// <summary>Kills from a shot, times the shot's crewKillScale (a fraction rounds up or down at random); on deck or at the guns.</summary>
         void Kill(Vector2Int range, float scale, bool onDeck = false)
         {
-            float n = BattleRng.Range(RngShip, BattleRng.Src.Crew, range.x, range.y + 1, RngKillCount) * scale;
+            float n = BattleRng.Range(RngShip, BattleRng.Src.Crew, range.x, range.y + 1, RngKillCount) * scale * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.CrewKills);
             int whole = Mathf.FloorToInt(n);
             if (BattleRng.Value(RngShip, BattleRng.Src.Crew, RngKillRound) < n - whole) whole++;
             Take(whole, onDeck);
@@ -1437,7 +1495,7 @@ namespace SailingGame.Ship
         void HitGuns(in CannonballSystem.ShipHit h, AmmoType ammo, float run, float gunForce)
         {
             if (cannons == null || ammo.gunDamage <= 0f) return;
-            float gunHit = gunHitDamage * ammo.gunDamage * AmmoType.HitScale;   // 2026-12-13: every hit ×1.2 (M1.1)
+            float gunHit = gunHitDamage * ammo.gunDamage * ammo.Punch / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Guns);   // 2026-12-13: every hit ×1.2 (M1.1)
             // Grape (v3, M1.1): × its guns law by the distance (round and chain: × 1)
             if (gunForce != 1f) gunHit *= gunForce;
             Vector3 dir = h.velocity.sqrMagnitude > 1e-4f ? h.velocity.normalized : -h.normal;
@@ -1520,7 +1578,7 @@ namespace SailingGame.Ship
         {
             float toughness = tough ? Mathf.Max(hullToughness, 0.1f) : 1f;
             var r = new CollisionDamage();
-            if (Foundering || hull == null) return r;
+            if (Foundering || hull == null || !SailingGame.Core.CombatTune.On(SailingGame.Core.Knob.Harm)) return r;
             int crew0 = Crew, guns0 = DestroyedGuns();
             float hp0 = HullPoints;
             Vector3 local = transform.InverseTransformPoint(point);
@@ -1561,14 +1619,14 @@ namespace SailingGame.Ship
                 }
 
             // The stem struck: bowsprit and foremast stays
-            if (rig > 0f) masts?.DamageBowsprit(rig / Mathf.Max(rigToughness, 0.1f), sectionHP, push);
+            if (rig > 0f) masts?.DamageBowsprit(rig / Mathf.Max(rigToughness, 0.1f) / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Spars), sectionHP, push);
             if (rig > 0f && zones != null && sectionDamage.Length > 0)
             {
                 int mast = zones.NearestMast(hull.bowSign > 0f ? hull.zMax : hull.zMin);
                 if (mast >= 0 && mast < sectionDamage.Length && sectionDamage[mast] < 100f)
                 {
                     float before = sectionDamage[mast];
-                    sectionDamage[mast] = Mathf.Min(before + rig / Mathf.Max(rigToughness, 0.1f) * 100f / Mathf.Max(sectionHP, 1f), 100f);
+                    sectionDamage[mast] = Mathf.Min(before + rig / Mathf.Max(rigToughness, 0.1f) / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Spars) * 100f / Mathf.Max(sectionHP, 1f), 100f);
                     r.rig = sectionDamage[mast] - before;
                     UpdateWear(mast);
                     BreakMast(mast, push);
@@ -1637,7 +1695,8 @@ namespace SailingGame.Ship
             float depth = Mathf.Min(WaterVolume / holdArea, hull.deckY - hull.keelY);
             float insideY = transform.TransformPoint(new Vector3(waterCg.x, hull.keelY + depth, waterCg.z)).y;
 
-            // Leaks: flow through each hole from the higher water to the lower one
+            // Leaks: flow through each hole from the higher water to the lower one (#117: the knob is on what comes in)
+            float flood = underwaterLeakBoost * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Flood) * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Harm);
             float inflow = 0f, inPositive = 0f;
             int leaking = 0;
             Vector3 inflowAt = Vector3.zero;
@@ -1652,7 +1711,7 @@ namespace SailingGame.Ship
                 float head = hOut - hIn;
                 if (Mathf.Abs(head) < 1e-4f) continue;
                 float q = Mathf.Sign(head) * DischargeCoefficient * hl.area * Mathf.Sqrt(2f * g * Mathf.Abs(head)) * leakScale;
-                if (q > 0f) q *= underwaterLeakBoost;
+                if (q > 0f) q *= flood;
                 inflow += q;
                 if (q > 0f) { leaking++; inPositive += q; inflowAt += hl.local * q; }
             }
@@ -1753,7 +1812,7 @@ namespace SailingGame.Ship
         {
             // Normal duties: a few holes the carpenters plug by themselves, slowly; more and they are overwhelmed
             if ((crewOrders == null || crewOrders.Duty != CrewDuty.Leaks) && NeedsAllHands) return;
-            float work = plugRate * (crewOrders != null ? crewOrders.PluggingFactor : 1f) * dt;
+            float work = plugRate * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Pumps) * (crewOrders != null ? crewOrders.PluggingFactor : 1f) * dt;
             while (work > 0f && holes.Count > 0)
             {
                 int best = -1;

@@ -1080,7 +1080,8 @@ namespace SailingGame.AI
         /// </summary>
         Vector3 PerHitAt(int k, float dist, float force)
         {
-            Vector3 mine = perHit[k] * force;
+            Vector3 tune = HitTune(k);   // #117: learnt at ×1, used with the knobs
+            Vector3 mine = Vector3.Scale(perHit[k], tune) * force;
             if (target != null && target.Damage != null) mine.y /= Mathf.Max(target.Damage.hullToughness, 0.5f);
             var kd = BotKnowledge.Current;
             if (kd == null || kd.hitSum == null || kd.hitSum.Length < 3 * BotKnowledge.Bins * 4) return mine;
@@ -1088,7 +1089,15 @@ namespace SailingGame.AI
             float hits = kd.hitSum[j];
             if (hits < 20f) return mine;
             var known = new Vector3(kd.hitSum[j + 1], kd.hitSum[j + 2], kd.hitSum[j + 3]) / hits;
+            known = Vector3.Scale(known, tune);
             return Vector3.Lerp(mine, known, Mathf.Clamp01(hits / 200f));
+        }
+
+        /// <summary>The knobs' part (#117, CombatTune) of what a hit does: men, hull HP, guns; (1, 1, 1) in the game as it is.</summary>
+        static Vector3 HitTune(int k)
+        {
+            float d = AmmoType.DamageTune((AmmoKind)k);
+            return new Vector3(d * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.CrewKills), d, d / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Guns));
         }
 
         /// <summary>Every hit of any ship: what that kind of shot did, scaled back to full muzzle force (a slow average).</summary>
@@ -1098,7 +1107,10 @@ namespace SailingGame.AI
             int k = (int)h.ammo.kind;
             if (k < 0 || k >= perHit.Length) return;
             h.ammo.HitForces(h.velocity, CannonballSystem.Flown(h), out float force, out _);   // by the distance flown (M1.1)
-            perHit[k] = Vector3.Lerp(perHit[k], new Vector3(crew, hp * (ship != null ? Mathf.Max(ship.hullToughness, 0.5f) : 1f), guns) / force, 0.01f);
+            var seen = new Vector3(crew, hp * (ship != null ? Mathf.Max(ship.hullToughness, 0.5f) : 1f), guns) / force;
+            Vector3 tune = HitTune(k);
+            if (tune.x <= 0f) { seen.x = perHit[k].x; tune.x = 1f; }   // no men killed at all by the knob: nothing to learn
+            perHit[k] = Vector3.Lerp(perHit[k], new Vector3(seen.x / tune.x, seen.y / tune.y, seen.z / tune.z), 0.01f);
         }
         void OnDisable()
         {
@@ -1368,7 +1380,7 @@ namespace SailingGame.AI
             Vector3 herBow = target.Helm != null ? target.Helm.Bow : target.transform.forward;
             float off = Vector3.Angle(herBow, Flat(transform.position - target.transform.position));
             if (Mathf.Abs(off - 90f) > 25f) return 0f;   // her guns do not bear: silence tells nothing
-            return (Time.time - s.firedAt) / Mathf.Max(c.reloadTime * Mathf.Max(shot.reloadMultiplier, 0.1f), 1f);
+            return (Time.time - s.firedAt) / Mathf.Max(c.ReloadTime * Mathf.Max(shot.reloadMultiplier, 0.1f), 1f);
         }
 
         /// <summary>A broadside of another ship, seen: that side is empty now; and if it is our enemy's at us — her habits.</summary>
@@ -1377,7 +1389,7 @@ namespace SailingGame.AI
             if (who == null || a == null || side == Broadside.Other) return;
             var s = Seen(who, side);
             s.firedAt = Time.time; s.guns = guns; s.kind = Mathf.Clamp((int)a.kind, 0, 2);
-            s.readyAt = Time.time + who.reloadTime * Mathf.Max(a.reloadMultiplier, 0.1f) * Mathf.Clamp(1f + Gauss(BattleRng.Src.Perception, KHerReload) * difficulty.judgeError, 0.5f, 1.6f);
+            s.readyAt = Time.time + who.ReloadTime * Mathf.Max(a.reloadMultiplier, 0.1f) * Mathf.Clamp(1f + Gauss(BattleRng.Src.Perception, KHerReload) * difficulty.judgeError, 0.5f, 1.6f);
             if (target == null || target.Helm == null || target.Helm.Cannons != who || SideFacing(who, transform.position) != side) return;
             float d = Flat(target.transform.position - transform.position).magnitude;
             herVolleys++;
@@ -2847,7 +2859,7 @@ namespace SailingGame.AI
             int guns = SeenGuns(theirs, facing);
             float first = SeenWait(theirs, facing);
             if (guns <= 0 || first >= t) return 0f;
-            float cycle = Mathf.Max(theirs.reloadTime * 1.1f + 2f, 4f);
+            float cycle = Mathf.Max(theirs.ReloadTime * 1.1f + 2f, 4f);
             int volleys = 1 + Mathf.FloorToInt((t - first) / cycle);
             // × herFireComes (2026-12-11): rams decided in arena run "knipel" reckoned 476 HP on the way in and lost 125
             return volleys * guns * ramRakeHitShare * BallHP * HerFireComes(theirs, facing);
@@ -2880,7 +2892,7 @@ namespace SailingGame.AI
             float first = SeenWait(theirs, facing);
             if (turnsToBear) first = Mathf.Max(first, HerTimeToBear());
             if (first >= t) return 0f;
-            float cycle = Mathf.Max(theirs.reloadTime * (shot != null ? Mathf.Max(shot.reloadMultiplier, 0.1f) : 1f) * 1.1f + 2f, 4f);
+            float cycle = Mathf.Max(theirs.ReloadTime * (shot != null ? Mathf.Max(shot.reloadMultiplier, 0.1f) : 1f) * 1.1f + 2f, 4f);
             int volleys = 1 + Mathf.FloorToInt((t - first) / cycle);
             float share = Mathf.Lerp(0.8f, 0.15f, Mathf.InverseLerp(50f, reach, dist));
             float hp = volleys * guns * share * BallHP * exposure * HerFireComes(theirs, facing);
@@ -2910,7 +2922,7 @@ namespace SailingGame.AI
             var s = Seen(theirs, side);
             if (s.firedAt < 0f) return herFireComesQuiet;
             var shot = theirs.Ammo(s.kind);
-            float usual = Mathf.Max(theirs.reloadTime * (shot != null ? Mathf.Max(shot.reloadMultiplier, 0.1f) : 1f), 1f);
+            float usual = Mathf.Max(theirs.ReloadTime * (shot != null ? Mathf.Max(shot.reloadMultiplier, 0.1f) : 1f), 1f);
             return Mathf.Lerp(herFireComes, herFireComesQuiet, Mathf.InverseLerp(1.2f, 2f, (Time.time - s.firedAt) / usual));
         }
 
@@ -3526,7 +3538,7 @@ namespace SailingGame.AI
                 float dk = AheadDist(k, dist, -opening);   // M6.4: the range when this shot's reload ends (closing; else dist)
                 if (a == null || dk > worthRange[k] || !Lookup(k, dk, out _, out _, out _)) continue;
                 // Another shot takes a reload to be in the guns: no use if she will be out of its reach by then (2026-12-10)
-                if ((AmmoKind)k != ammo && dk + Mathf.Max(opening, 0f) * cannons.reloadTime * Mathf.Max(a.reloadMultiplier, 0.1f) > worthRange[k]) continue;
+                if ((AmmoKind)k != ammo && dk + Mathf.Max(opening, 0f) * cannons.ReloadTime * Mathf.Max(a.reloadMultiplier, 0.1f) > worthRange[k]) continue;
                 float hits = ourGuns * Mathf.Max(a.pellets, 1) * HitChance(k, a, dk, sinA);
                 float force = a.CrewForce(dk);   // the distance law (M1.1)
                 Vector3 e = PerHitAt(k, dk, force) * hits;
@@ -3552,11 +3564,11 @@ namespace SailingGame.AI
                 // through her rig's toughness, of all her masts' HP) × what her whole rig is worth to this captain (RigWorth)
                 if ((AmmoKind)k == AmmoKind.Chain)
                 {
-                    float rigHP = Mathf.Max(d.rigToughness, 0.1f) * Mathf.Max(d.sectionHP, 1f) * Mathf.Max(d.MastCount, 1);
-                    v[k] += Mathf.Min(hits * 30f * AmmoType.HitScale * force / rigHP, d.RigHealth) * RigWorth(speedEdge, opening);
+                    float rigHP = Mathf.Max(d.rigToughness, 0.1f) * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Spars) * Mathf.Max(d.sectionHP, 1f) * Mathf.Max(d.MastCount, 1);
+                    v[k] += Mathf.Min(hits * 30f * a.Punch * force / rigHP, d.RigHealth) * RigWorth(speedEdge, opening);
                 }
                 // Per minute, not per broadside: a shot that loads faster fires more often (its reloadMultiplier × the base reload)
-                v[k] *= 60f / Mathf.Max(cannons.reloadTime * Mathf.Max(a.reloadMultiplier, 0.1f), 1f);
+                v[k] *= 60f / Mathf.Max(cannons.ReloadTime * Mathf.Max(a.reloadMultiplier, 0.1f), 1f);
                 // 2026-12-10 (M4.1): she is faster — grape among her sail handlers slows her sail work (worth +30% while
                 // she still has them)
                 if ((AmmoKind)k == AmmoKind.Grape && speedEdge > 0.5f)
@@ -3661,7 +3673,7 @@ namespace SailingGame.AI
         {
             if (cannons == null) return 10f;
             var a = cannons.Ammo((int)AmmoKind.Grape);
-            return cannons.reloadTime * (a != null ? Mathf.Max(a.reloadMultiplier, 0.1f) : 1f) * Mathf.Max(cannons.ReloadScale, 0.1f);
+            return cannons.ReloadTime * (a != null ? Mathf.Max(a.reloadMultiplier, 0.1f) : 1f) * Mathf.Max(cannons.ReloadScale, 0.1f);
         }
 
         /// <summary>v40 (M6.4): closing on her, and at this pace he is at grapeNear sooner than a grape reload takes.</summary>
@@ -3854,6 +3866,7 @@ namespace SailingGame.AI
 
         readonly float[] bestReach = new float[3];
 
+        int tuneVersion;
         void UpdateRanges()
         {
             if (cannons == null || Time.time - rangeTime < 2f) return;
@@ -3861,6 +3874,14 @@ namespace SailingGame.AI
             Cannon port = MiddleGun(Broadside.Port), stbd = MiddleGun(Broadside.Starboard);
             Cannon any = port ?? stbd;
             if (any == null) return;
+            // #117: the combat knobs moved — another flight and another spread: the tables and the ranges anew
+            if (tuneVersion != SailingGame.Core.CombatTune.Version)
+            {
+                tuneVersion = SailingGame.Core.CombatTune.Version;
+                System.Array.Clear(tables, 0, tables.Length);
+                System.Array.Clear(bestReach, 0, bestReach.Length);
+                tableTarget = null;
+            }
             for (int k = 0; k < 3 && k < cannons.ammoTypes.Length; k++)
             {
                 var a = cannons.Ammo(k);
@@ -4231,7 +4252,7 @@ namespace SailingGame.AI
             float aimDeg = AimError * BearingScale(dist);
             // The guns' spread (M5.6): the shot's own at this distance x how converged the side is (lay; < 0 = as he plans)
             float gunDeg = a.SpreadSigmaDeg(dist) * (lay > 0f ? lay : PlanLay);
-            float sx = Mathf.Sqrt(Mathf.Pow(gunDeg + 0.5f * a.pelletSpread, 2f) + aimDeg * aimDeg);
+            float sx = Mathf.Sqrt(Mathf.Pow(gunDeg + 0.5f * a.PelletCone, 2f) + aimDeg * aimDeg);
             // The lead mistake moves the aim along her course: across our line of fire when she is broadside on
             float lead = LeadSigma(dist, tofAt);
             float sigmaX = Mathf.Max(Mathf.Sqrt(Mathf.Pow(dist * Mathf.Tan(sx * Mathf.Deg2Rad), 2f) + Mathf.Pow(lead * sinA, 2f)), 0.05f) * spread;
@@ -4980,7 +5001,7 @@ namespace SailingGame.AI
         {
             float a = helm.SailSet, v = Mathf.Max(helm.Speed, 0f), done = 0f, t = 0f;
             var sl = helm.Sails;
-            float over = sl != null ? (areaTo < a ? sl.furlTime : sl.setTime) : 1f;
+            float over = sl != null ? (areaTo < a ? sl.furlTime : sl.setTime) / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.SailWork) : 1f;
             float aRate = Mathf.Abs(areaTo - a) / Mathf.Max(over, 0.1f);
             float damp = rb.linearDamping;
             const float dt = 0.5f;
@@ -6859,7 +6880,7 @@ namespace SailingGame.AI
         {
             if (closing <= 0.3f || cannons == null) return dist;
             var a = cannons.Ammo(k);
-            float reload = cannons.reloadTime * (a != null ? Mathf.Max(a.reloadMultiplier, 0.1f) : 1f) * Mathf.Max(cannons.ReloadScale, 0.1f);
+            float reload = cannons.ReloadTime * (a != null ? Mathf.Max(a.reloadMultiplier, 0.1f) : 1f) * Mathf.Max(cannons.ReloadScale, 0.1f);
             return Mathf.Max(dist - closing * reload, Mathf.Min(dist, idealSeen));
         }
 
@@ -7046,7 +7067,7 @@ namespace SailingGame.AI
                 worthDrawn[s] = true;
                 worthWaited[s] = 0f;
             }
-            float reload = Mathf.Max(cannons.reloadTime * Mathf.Max(a.reloadMultiplier, 0.1f) * 1.1f, 2f);
+            float reload = Mathf.Max(cannons.ReloadTime * Mathf.Max(a.reloadMultiplier, 0.1f) * 1.1f, 2f);
             float price = (1.4f - 0.8f * Cap[Axis.FireDiscipline]) * (1f + 0.5f * Anger) * worthSeen[s] * (1f + worthWaited[s] / 4f);
             bool holding = Time.time < holdTurnUntil;
             float best = BestLater(gun, side, a, chance, reload / price, 12f, holding, out float c, out float at);

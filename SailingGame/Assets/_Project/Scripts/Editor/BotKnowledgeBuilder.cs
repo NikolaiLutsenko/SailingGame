@@ -143,6 +143,10 @@ namespace SailingGame.EditorTools
                             b.weather = Str(line, "weather");
                             b.cloudiness = Str(line, "cloudiness");
                             b.rain = Str(line, "rain");
+                            b.tune = Str(line, "tune");
+                            break;
+                        case "tune":   // the combat knobs moved in the battle (F11, #117)
+                            b.tune = Str(line, "tune");
                             break;
                         case "weather":   // changed by hand in the battle (overlay F11)
                             b.weatherEdited = true;

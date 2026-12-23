@@ -41,6 +41,8 @@ namespace SailingGame.Combat
         public Cannon[] cannons = Array.Empty<Cannon>();
         [Tooltip("Seconds to reload a broadside after its last gun fired")]
         public float reloadTime = 12.5f;   // 2026-12-13 (the user: reload 25% slower): 10 -> 12.5 (MECHANICS.md M5.1)
+        /// <summary><see cref="reloadTime"/> with the reload's knob (#117): what everyone reckons with.</summary>
+        public float ReloadTime => reloadTime / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Reload);
 
         [Header("Broadside ripple")]
         [Tooltip("Average time between one gun and the next, s")]
@@ -272,8 +274,10 @@ namespace SailingGame.Combat
             get => reloadScale;
             set
             {
-                float was = Mathf.Max(reloadScale, 0.1f), now = Mathf.Max(value, 0.1f);
+                float tune = SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Reload);   // #117: moved under way, it rescales the rest too
+                float was = Mathf.Max(reloadScale, 0.1f) / reloadTune, now = Mathf.Max(value, 0.1f) / tune;
                 reloadScale = value;
+                reloadTune = tune;
                 if (Mathf.Approximately(was, now)) return;
                 float t = Time.time;
                 for (int s = 0; s < 2; s++)
@@ -284,7 +288,7 @@ namespace SailingGame.Combat
                 }
             }
         }
-        float reloadScale = 1f;
+        float reloadScale = 1f, reloadTune = 1f;
 
         [Header("Reload knocked back by hits (MECHANICS.md M5.7)")]
         [Tooltip("A hit this close along the side (m) to a gun of the side reloading...")]
@@ -332,7 +336,7 @@ namespace SailingGame.Combat
                 if (Mathf.Abs(g.z - localPoint.z) <= suppressRadius && Mathf.Abs(g.y - localPoint.y) <= suppressDeck) n++;
             }
             if (n == 0) return 0f;
-            float delay = reloadTime * suppressK * Mathf.Clamp01(strength) * n / N;
+            float delay = ReloadTime * suppressK * Mathf.Clamp01(strength) * n / N;
             float cap = suppressCap * ReloadSeconds(LoadedAmmo(side));
             delay = Mathf.Min(delay, Mathf.Max(0f, cap - suppressed[s]));
             if (delay <= 0.01f) return 0f;
@@ -363,7 +367,7 @@ namespace SailingGame.Combat
         public bool CanSwitchFree(Broadside side) =>
             side != Broadside.Other && Time.time < readyAt[(int)side] && Time.time - reloadStart[(int)side] <= freeSwitchWindow;
 
-        float ReloadSeconds(AmmoType a) => reloadTime * (a != null ? a.reloadMultiplier : 1f) * Mathf.Max(ReloadScale, 0.1f);
+        float ReloadSeconds(AmmoType a) => ReloadTime * (a != null ? a.reloadMultiplier : 1f) * Mathf.Max(ReloadScale, 0.1f);
         readonly float[] sideElevation = { float.NaN, float.NaN };
         readonly Vector3[] sideAim = { new Vector3(float.NaN, 0f, 0f), new Vector3(float.NaN, 0f, 0f) };
         readonly Transform[] sideAimTarget = new Transform[2];
@@ -702,7 +706,7 @@ namespace SailingGame.Combat
         public float Convergence(Broadside side) => 1f - Bloom(side);
         /// <summary>A side's spread now, x its fully converged spread (1..unconvergedSpread).</summary>
         public float SpreadScale(Broadside side) => SpreadScaleAt(Bloom(side));
-        public float SpreadScaleAt(float b) => 1f + (Mathf.Max(unconvergedSpread, 1f) - 1f) * Mathf.Clamp01(b);
+        public float SpreadScaleAt(float b) => 1f + (Mathf.Max(unconvergedSpread * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Unconverged), 1f) - 1f) * Mathf.Clamp01(b);
         /// <summary>The spread scale the broadside now going off (or the last one) was ordered with.</summary>
         public float FiringSpread(Broadside side) => side == Broadside.Other ? 1f : firingSpread[(int)side];
         /// <summary>Seconds for a side to converge from one bloom to another, now (its gun crew as it is), nothing disturbing it.</summary>
@@ -711,8 +715,9 @@ namespace SailingGame.Combat
         /// <summary>How fast a side spreads at this swing of its aim (degrees a second): bloom a second.</summary>
         public float BloomGrowth(float rate)
         {
-            float x = (rate - bloomRateAllowed) / Mathf.Max(bloomReferenceRate - bloomRateAllowed, 0.1f);
-            return x <= 0f ? 0f : Mathf.Min(bloomGrowth * Mathf.Pow(x, bloomRateExponent), maxBloomGrowth);
+            float x = (rate - bloomRateAllowed * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.AimFreeRate)) / Mathf.Max(bloomReferenceRate - bloomRateAllowed, 0.1f);
+            return x <= 0f ? 0f : Mathf.Min(bloomGrowth * Mathf.Pow(x, bloomRateExponent), maxBloomGrowth) *
+                                   SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.AimLoss);
         }
 
         /// <summary>A side's bloom after this many seconds with nothing disturbing it.</summary>
@@ -745,7 +750,7 @@ namespace SailingGame.Combat
         float ConvergeSeconds(Broadside side)
         {
             float share = count[(int)side] > 0 ? (float)MannedCount(side) / count[(int)side] : 1f;
-            return Mathf.Max(convergeTime, 0.1f) * (1f + shortCrewSlowdown * (1f - Mathf.Clamp01(share)));
+            return Mathf.Max(convergeTime * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.ConvergeTime), 0.1f) * (1f + shortCrewSlowdown * (1f - Mathf.Clamp01(share)));
         }
 
         /// <summary>
@@ -1023,7 +1028,7 @@ namespace SailingGame.Combat
             float dragK = ammo.DragK, sea = g.sea;
             Vector3 vel = g.Direction(elevationDeg, yaw) * ammo.muzzleSpeed + g.shipVelocity, line = g.FireLine(yaw);
             float mx = g.muzzle.x, my = g.muzzle.y, mz = g.muzzle.z, x = mx, y = my, z = mz;
-            float vx = vel.x, vy = vel.y, vz = vel.z, gx = g.gravity.x, gy = g.gravity.y, gz = g.gravity.z;
+            float vx = vel.x, vy = vel.y, vz = vel.z, pull = 1f / ammo.RangeTune, gx = g.gravity.x * pull, gy = g.gravity.y * pull, gz = g.gravity.z * pull;
             float lx = line.x, ly = line.y, lz = line.z, along = 0f, t = 0f;
             bool down = false;
             f = default;
@@ -1109,7 +1114,7 @@ namespace SailingGame.Combat
         {
             const float Step = 0.02f, MaxTime = 12f;
             float dragK = ammo.DragK;
-            Vector3 g = BallGravity;
+            Vector3 g = BallGravity / ammo.RangeTune;
             Vector3 muzzle = c.MuzzlePosition, pos = muzzle;
             Vector3 vel = ShotVelocity(c, ammo, elevationDeg, 0f, yaw);
             Vector3 line = FireLine(c, yaw);
@@ -1146,7 +1151,7 @@ namespace SailingGame.Combat
             const float Step = 0.02f, MaxTime = 12f;
             float sea = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
             float dragK = ammo.DragK;
-            Vector3 g = BallGravity;
+            Vector3 g = BallGravity / ammo.RangeTune;
             Vector3 pos = c.MuzzlePosition, muzzle = pos;
             Vector3 vel = ShotVelocity(c, ammo, elevationDeg, pitch, yaw);
             Vector3 line = FireLine(c, yaw);
@@ -1760,7 +1765,7 @@ namespace SailingGame.Combat
             // Grapeshot: the bag bursts at the muzzle, the pellets spread in a cone
             for (int p = 0; p < ammo.pellets; p++)
             {
-                Vector2 cone = p == 0 && ammo.pellets == 1 ? Vector2.zero : PelletCone(ship, key, i, p) * ammo.pelletSpread;
+                Vector2 cone = p == 0 && ammo.pellets == 1 ? Vector2.zero : PelletCone(ship, key, i, p) * ammo.PelletCone;
                 CannonballSystem.Instance?.Launch(muzzle, ShotVelocity(c, ammo, elev, pitch + cone.y, turn + cone.x), this, ammo, p == 0, shotVolley[i],
                                                   ship, key, i * 1024 + p);
             }

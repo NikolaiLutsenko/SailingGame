@@ -198,6 +198,7 @@ namespace SailingGame.Ship
         /// <summary>Lights a fire at a point on the ship (world space). Strength 0..1 sets its size.</summary>
         public void Ignite(Vector3 worldPoint, float size = 1f, float burnTime = -1f)
         {
+            if (!SailingGame.Core.CombatTune.On(SailingGame.Core.Knob.Harm)) return;   // #117: "no damage" — no new fires
             Build();
             HitchLog.Event("fire");
             fires.Add(new Fire
@@ -464,7 +465,7 @@ namespace SailingGame.Ship
                 var f = fires[i];
                 float age = now - f.start;
                 // Left alone it grows; the hands at it beat it down, and at 0.2 it is out (M3.3)
-                f.size = Mathf.Clamp(f.size + (fireGrowth * (1f - Suppression) - fireFightRate * Suppression) * dt, 0f, fireMaxSize);
+                f.size = Mathf.Clamp(f.size + (fireGrowth * (1f - Suppression) - fireFightRate * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.FireFight) * Suppression) * dt, 0f, fireMaxSize);
                 if (f.size <= 0.2f && Suppression > 0f) { FireOut(f); fires.RemoveAt(i); continue; }
                 // Catches over a few seconds, burns; a small one dies down over the last 10 s of its time, a big one burns on
                 bool small = f.size < 1f;

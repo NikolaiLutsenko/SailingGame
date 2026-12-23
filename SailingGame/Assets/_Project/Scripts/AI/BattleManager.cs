@@ -815,7 +815,7 @@ namespace SailingGame.AI
             float right = Screen.width - 20f - SailingGame.UI.BattleMinimap.ReservedWidth;   // left of the minimap (M10.5)
             var white = new Color(1f, 1f, 1f, 0.85f);
             SailingGame.UI.Toolkit.Ui.Place(headLabel, new Rect(right - 600f, 52f, 600f, 22f));
-            SailingGame.UI.Toolkit.Ui.Set(headLabel, headText, white);
+            SailingGame.UI.Toolkit.Ui.Set(headLabel, headText + TuneMark(), white);
             SailingGame.UI.Toolkit.Ui.Place(keysLabel, new Rect(right - 600f, 74f, 600f, 22f));
             SailingGame.UI.Toolkit.Ui.Set(keysLabel, "F4 new battle · F5 target · F9 difficulty · F10 stats · F11 weather · Space pause · V camera · M map", white);
 
@@ -825,6 +825,19 @@ namespace SailingGame.AI
             string text = outcome == 1 ? "VICTORY" : outcome == -1 ? "DEFEAT" : outcome == 2 ? "ENEMY ESCAPED" : outcome == 3 ? "TIME OUT" : outcome == 4 ? "BROKE OFF" : "YOU ESCAPED";
             SailingGame.UI.Toolkit.Ui.Place(outcomeLabel, new Rect(0f, Screen.height * 0.22f, Screen.width, 60f));
             SailingGame.UI.Toolkit.Ui.Set(outcomeLabel, text, outcome == 1 ? new Color(1f, 0.85f, 0.4f) : outcome == -1 ? new Color(1f, 0.4f, 0.3f) : new Color(0.8f, 0.85f, 0.9f));
+        }
+
+        int tuneMarkOf = -1;
+        string tuneMark = "", tuneMarkPreset;
+        /// <summary>#117: the combat knobs (F11) are off ×1 — said on the battle's line, with the preset's name.</summary>
+        string TuneMark()
+        {
+            int now = SailingGame.Core.CombatTune.Version;
+            string preset = SailingGame.Core.CombatTune.PresetName;
+            if (now == tuneMarkOf && ReferenceEquals(preset, tuneMarkPreset)) return tuneMark;
+            tuneMarkOf = now;
+            tuneMarkPreset = preset;
+            return tuneMark = SailingGame.Core.CombatTune.IsDefault ? "" : preset.Length > 0 ? $" · ручки: {preset}" : " · ручки змінено";
         }
 
         /// <summary>Which ships have been switched on once (their components have woken up and can be repaired).</summary>

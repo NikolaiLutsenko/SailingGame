@@ -495,7 +495,7 @@ namespace SailingGame.Combat
             // The circle fully converged (2 standard deviations, M5.6); grapeshot: the pellets' cone too. How far short and
             // long it reaches on the water is worked out for it once and scaled as the side converges
             circleDeg = 2f * ammo.SpreadSigmaDeg(Mathf.Max(range, 1f));
-            coneDeg = ammo.pelletSpread;
+            coneDeg = ammo.PelletCone;
             float probe = Mathf.Max(circleDeg + coneDeg, 0.01f);
             if (onShip) farPerDeg = nearPerDeg = 0f;
             else

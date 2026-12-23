@@ -30,11 +30,12 @@ namespace SailingGame.Ship
         {
             get
             {
-                if (classSpeed >= 0f) return classSpeed;
+                float tune = SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Speed);
+                if (classSpeed >= 0f) return classSpeed * tune;
                 int guns = cannons != null ? cannons.GunCount(Broadside.Port) + cannons.GunCount(Broadside.Starboard) : 0;
-                if (guns <= 0) return 1f;   // the guns are not set up yet
+                if (guns <= 0) return tune;   // the guns are not set up yet
                 classSpeed = guns >= lineShipGuns ? lineShipSpeed : frigateSpeed;
-                return classSpeed;
+                return classSpeed * tune;
             }
         }
 
@@ -212,7 +213,7 @@ namespace SailingGame.Ship
         {
             float bySail = Vector2.Lerp(noSailTurn, fullSailTurn, sailSet).x;
             float bySpeed = Mathf.Lerp(slowTurnRadius, fastTurnRadius, Mathf.InverseLerp(slowTurnSpeed, fastTurnSpeed, Mathf.Abs(speed)));
-            return turnRadius * bySail * bySpeed;
+            return turnRadius * bySail * bySpeed * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.TurnRadius);
         }
 
         /// <summary>
@@ -257,7 +258,7 @@ namespace SailingGame.Ship
         {
             float steerSpeed = Mathf.Max(Mathf.Abs(speed), minSteerSpeed);
             Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, sailSet);
-            float rate = Mathf.Min(steerSpeed / Mathf.Max(TurnRadiusAt(speed, sailSet), 1f), maxTurnRate * sailTurn.y * Mathf.Deg2Rad) *
+            float rate = Mathf.Min(steerSpeed / Mathf.Max(TurnRadiusAt(speed, sailSet), 1f), maxTurnRate * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.TurnRate) * sailTurn.y * Mathf.Deg2Rad) *
                          crewTurn * damageTurn * shoalTurnNow;
             return rate * Mathf.Rad2Deg;
         }
@@ -421,14 +422,15 @@ namespace SailingGame.Ship
             // The push (as before 2026-12-13) against the drag a physics step really takes: zero at her old top speed
             float net = (target > 0f ? Mathf.Max(0f, target * drag + extra) : 0f) - take * speed;
             if (speed <= 0f) return net;
-            if (net > 0f) return net / GainSlower;
-            return carry ? net / CoastSlower : net;
+            float tune = SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Acceleration);
+            if (net > 0f) return net * tune / GainSlower;
+            return carry ? net * tune / CoastSlower : net;
         }
 
         // ------------------------------------------------------------------ the heavy hull's helm (MECHANICS.md M8.9)
 
         /// <summary>Seconds to move the rudder from centre to hard over: RealSea.RudderTime (5.5), over the scene's rudderTime (1.5).</summary>
-        public float RudderTime => SailingGame.Core.RealSea.RudderTime;
+        public float RudderTime => SailingGame.Core.RealSea.RudderTime / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Helm);
         /// <summary>The keel's resistance to sideways drift, 1/s: RealSea.LateralDrag (0.7), over the scene's lateralDrag (1.5).</summary>
         public float LateralDrag => SailingGame.Core.RealSea.LateralDrag;
         float HullLength => hull != null ? hull.Length : SailingGame.Core.RealSea.YawLength;

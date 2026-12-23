@@ -425,7 +425,7 @@ namespace SailingGame.AI
                     captainDetails = manager != null ? manager.CaptainDetails() : new List<string>(),
                     windSpeed = w0 != null ? w0.baseSpeed : 0f, outcome = "unfinished",
                     windFrom = w0 != null ? WindFrom(w0) : 0f,
-                    arena = arena,
+                    arena = arena, tune = SailingGame.Core.CombatTune.Describe(),
                     // M20.11: the game's fixes on trial (the key's or the settings'), kept out of the AI's knowledge too
                     fixes = !arena && ShipAI.DefaultFixes != ShipAI.Fix.None ? ShipAI.FixNames(ShipAI.DefaultFixes) : "",
                 };
@@ -456,8 +456,23 @@ namespace SailingGame.AI
             var isl = SailingGame.World.IslandMap.Instance;
             if (isl != null && isl.Map != null) { Int("mapSeed", isl.lastSeed); Str("mapTheme", isl.Map.theme.ToString()); }
             Bool("arena", !string.IsNullOrEmpty(ArenaDir));
+            if (!string.IsNullOrEmpty(summary.tune)) Str("tune", summary.tune);
             End();
             if (string.IsNullOrEmpty(ArenaDir)) ReplayRecorder.Instance?.BeginBattle(manager, summary.id, started);
+        }
+
+        /// <summary>
+        /// The combat knobs were moved in the battle (F11, #117): a "tune" event with them all, and the summary is marked for
+        /// good — part of the battle was fought by other numbers, even if they are back at x1 by its end.
+        /// </summary>
+        public void TuneEdited()
+        {
+            if (file == null || summary == null) return;
+            string now = SailingGame.Core.CombatTune.Describe();
+            summary.tune = now.Length > 0 ? now : "back to x1";
+            Begin("tune");
+            Str("tune", summary.tune);
+            End();
         }
 
         /// <summary>
@@ -687,7 +702,7 @@ namespace SailingGame.AI
                 var row = new BotKnowledge.VolleyRow
                 {
                     player = IsPlayer(ship), difficulty = LevelOf(ship, summary.difficulty), ammo = ammo != null ? (int)ammo.kind : 0, gunsFired = guns,
-                    reload = cannons.reloadTime * (ammo != null ? ammo.reloadMultiplier : 1f) * Mathf.Max(cannons.ReloadScale, 0.1f),
+                    reload = cannons.ReloadTime * (ammo != null ? ammo.reloadMultiplier : 1f) * Mathf.Max(cannons.ReloadScale, 0.1f),
                     speed = ship.Helm != null ? ship.Helm.Speed : 0f, loadedFor = cannons.LoadedFor(side), lay = cannons.FiringSpread(side),
                 };
                 if (foe != null)

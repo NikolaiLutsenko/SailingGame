@@ -2179,7 +2179,7 @@ namespace SailingGame.Combat
         {
             var ammo = cannons.LoadedAmmo(side);
             if (ammo == null) return 1f;
-            float deg = 2f * ammo.SpreadSigmaDeg(Mathf.Max(range, 1f)) + ammo.pelletSpread;
+            float deg = 2f * ammo.SpreadSigmaDeg(Mathf.Max(range, 1f)) + ammo.PelletCone;
             return Mathf.Max(0.3f, range * Mathf.Tan(deg * Mathf.Deg2Rad));
         }
 

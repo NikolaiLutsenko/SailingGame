@@ -21,19 +21,22 @@ namespace SailingGame.UI
         /// <summary>The window on the screen (GUI coordinates, after the scale).</summary>
         static Rect window;
 
+        readonly CombatOverlay combat = new CombatOverlay();
         readonly WeatherDials dials = new WeatherDials();
         WeatherSky sky;
         sealed class SettingsPage
         {
             public readonly string Name;
             public readonly System.Func<float, float, float, float> Draw;
+            public readonly float Width;
             public Vector2 Scroll;
             public float Height;
 
-            public SettingsPage(string name, System.Func<float, float, float, float> draw)
+            public SettingsPage(string name, System.Func<float, float, float, float> draw, float width = 894f)
             {
                 Name = name;
                 Draw = draw;
+                Width = width;
             }
         }
 
@@ -54,7 +57,9 @@ namespace SailingGame.UI
         readonly FrameTiming[] timing = new FrameTiming[1];
         float gpuMs;
 
-        const float Width = 894f, SidebarWidth = 150f, Pad = 12f, Lh = 22f, LabelW = 96f, ValueW = 90f;
+        const float SidebarWidth = 150f, Pad = 12f, Lh = 22f, LabelW = 96f, ValueW = 90f;
+        /// <summary>The window's width: a page may ask for more than the usual.</summary>
+        float Width => pages[selectedPage].Width;
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.9f), Gold = new Color(1f, 0.85f, 0.45f),
                               Dim = new Color(0.55f, 0.6f, 0.66f), PanelBack = new Color(0.10f, 0.11f, 0.14f, 1f);
 
@@ -77,6 +82,7 @@ namespace SailingGame.UI
             pages = new[]
             {
                 new SettingsPage("Збережені сцени", DrawScenes),
+                new SettingsPage("Бій", (x, y, width) => combat.Draw(x, y, width, pages[selectedPage].Scroll.y), CombatOverlay.PageWidth),
                 new SettingsPage("Погода", DrawWeather),
                 new SettingsPage("Хмари", DrawClouds),
                 new SettingsPage("Море", DrawSea),
@@ -96,6 +102,7 @@ namespace SailingGame.UI
                          !BattleSummaryWindow.IsOpen && !ReplayPlayer.ListOpen)
                     Open();
             }
+            CombatOverlay.Tick();
             if (w == null) return;
             float now = Time.unscaledTime;
             if (now - lastApply >= Step)

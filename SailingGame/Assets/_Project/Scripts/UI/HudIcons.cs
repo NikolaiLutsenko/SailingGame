@@ -9,7 +9,7 @@ namespace SailingGame.UI
     /// </summary>
     public static class HudIcons
     {
-        static Texture2D gun, round, chain, grape, white, crew, flame, hammer, leak, drop;
+        static Texture2D gun, round, chain, grape, white, crew, flame, hammer, leak, drop, trash;
 
         public static Texture2D White => white != null ? white : white = Texture2D.whiteTexture;
 
@@ -122,6 +122,14 @@ namespace SailingGame.UI
         });
 
         public static Texture2D Ammo(int kind) => kind switch { 1 => ChainShot, 2 => Grapeshot, _ => RoundShot };
+
+        /// <summary>A dustbin (white: tint it with GUI.color): delete.</summary>
+        public static Texture2D Trash => trash != null ? trash : trash = Make(64, 64, (x, y) =>
+        {
+            float can = Box(x, y, 32f, 25f, 17f, 21f, 4f), lid = Box(x, y, 32f, 51f, 24f, 3f, 2f), grip = Box(x, y, 32f, 57f, 8f, 3f, 2f);
+            float ribs = Min(Box(x, y, 24f, 25f, 2f, 14f, 1f), Box(x, y, 32f, 25f, 2f, 14f, 1f), Box(x, y, 40f, 25f, 2f, 14f, 1f));
+            return new Color(1f, 1f, 1f, Mathf.Max(Cover(Mathf.Min(lid, grip)), Cover(can) * (1f - Cover(ribs))));
+        });
 
         // ------------------------------------------------------------------ drawing
 

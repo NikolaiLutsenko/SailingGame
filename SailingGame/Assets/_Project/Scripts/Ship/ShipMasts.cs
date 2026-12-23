@@ -707,7 +707,7 @@ namespace SailingGame.Ship
             }
         }
 
-        float PartRaiseTime(int part) => part == PartTopmast ? topmastRaiseTime : topgallantRaiseTime;
+        float PartRaiseTime(int part) => (part == PartTopmast ? topmastRaiseTime : topgallantRaiseTime) / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Repair);
 
         /// <summary>
         /// What carries the point of mast i at height <paramref name="y"/> along it (the mast pivot's space): the topgallant

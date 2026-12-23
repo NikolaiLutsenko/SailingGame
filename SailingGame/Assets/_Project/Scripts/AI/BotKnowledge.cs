@@ -165,6 +165,7 @@ namespace SailingGame.AI
             public string rain;                                     // the rain layer (from 2026-12-09; empty before = none)
             public bool weatherEdited;  // the weather was changed by hand in the battle (overlay F11): not learnt from
             public bool arena;          // bot against bot, nobody playing (MECHANICS.md M20): kept apart, in Logs/arena
+            public string tune;         // the combat knobs off x1 in the battle (F11, #117), "" = none: not learnt from
             public string fixes;        // a game battle's bots had fixes on trial ("A, B": -botFix or the settings, M20.11): not learnt from
             public int converter;   // made from a full record by this version of the converter (0: written by the game)
             public List<VolleyRow> volleys = new List<VolleyRow>();
@@ -346,7 +347,7 @@ namespace SailingGame.AI
             foreach (var b in battles)
             {
                 // Older than MinVersion: another gunnery (LongGuns the law, #143); any fix on trial: another bot (M20.11)
-                if (b == null || b.volleys == null || b.version < MinVersion || b.weatherEdited || !string.IsNullOrEmpty(b.fixes)) continue;
+                if (b == null || b.volleys == null || b.version < MinVersion || b.weatherEdited || !string.IsNullOrEmpty(b.fixes) || !string.IsNullOrEmpty(b.tune)) continue;
                 float w = b.version == MechanicsVersion ? 1f : 0.25f;
                 d.battles++;
                 if (b.positions != null)

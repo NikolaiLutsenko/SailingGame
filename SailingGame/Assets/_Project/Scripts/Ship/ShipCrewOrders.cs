@@ -165,7 +165,9 @@ namespace SailingGame.Ship
                 if (holes == 0 && masts < 0.01f && fallen == 0 && zones < 0.02f && rudderNeed < 0.02f && !damage.PumpsHit &&
                     damage.Flooding <= repairDoneWater) return 0f;
                 float speed = Workforce * Mathf.Max(jobSpeed, 0.1f) * Mathf.Max(repairSpeed, 0.1f);
-                plannedHoles = (repairBaseTime + repairPerHole * holes) / speed;
+                // #117: the knobs — the holes and the pumps by theirs, the rudder and the masts by the repairs'
+                plannedHoles = (repairBaseTime + repairPerHole * holes) / speed / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Pumps);
+                speed *= SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Repair);
                 plannedRudder = rudderNeed >= 0.02f ? rudderRepairTime * rudderNeed / Mathf.Max(rudderRepairTo, 0.1f) / speed : 0f;
                 plannedZones = zones >= 0.02f ? zones / Mathf.Max(ZoneRate, 1e-4f) : 0f;
                 plannedFish = masts >= 0.01f ? repairPerMast * masts / Mathf.Max(mastRepairTo, 0.1f) / FishSpeed : 0f;
@@ -182,7 +184,7 @@ namespace SailingGame.Ship
                 if (fire.Count == 0) return 0f;
                 work = fireBaseTime + firePerFire * size;
                 // Only so many men fit round a fire with buckets and hoses: more hands help, but far from in proportion
-                return work / Mathf.Sqrt(Workforce) / Mathf.Max(jobSpeed, 0.1f);
+                return work / Mathf.Sqrt(Workforce) / Mathf.Max(jobSpeed, 0.1f) / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.FireFight);
             }
             if (work <= 0f) return 0f;
             return work / Workforce / Mathf.Max(jobSpeed, 0.1f);
@@ -240,10 +242,10 @@ namespace SailingGame.Ship
         float ZoneRate => zoneRepairRate * Workforce * Mathf.Max(repairSpeed, 0.1f);
 
         /// <summary>Fishing the masts: only so many men aloft — not faster with a big crew, slower with a small one.</summary>
-        float FishSpeed => Mathf.Min(Workforce, 1f) * Mathf.Max(jobSpeed, 0.1f) * Mathf.Max(repairSpeed, 0.1f);
+        float FishSpeed => SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Repair) * Mathf.Min(Workforce, 1f) * Mathf.Max(jobSpeed, 0.1f) * Mathf.Max(repairSpeed, 0.1f);
 
         /// <summary>Seconds to haul up one mast: not faster with a big crew, slower with a small one.</summary>
-        float RaiseTime => repairPerFallenMast / Mathf.Min(Workforce, 1f) / Mathf.Max(repairSpeed, 0.1f);
+        float RaiseTime => repairPerFallenMast / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Repair) / Mathf.Min(Workforce, 1f) / Mathf.Max(repairSpeed, 0.1f);
 
         /// <summary>All hands at the pumps, m³/s (boosted: no hole left and every mast standing).</summary>
         float AllHandsPumps(bool boosted) =>
@@ -255,11 +257,12 @@ namespace SailingGame.Ship
             ? damage.WaterVolume * (1f - repairDoneWater / Mathf.Max(damage.Flooding, 1e-4f)) : 0f;
 
         float PumpTime(float water, bool boosted) =>
-            water > 0.01f ? Mathf.Min(water / Mathf.Max(AllHandsPumps(boosted), 1e-3f), maxPumpTime) : 0f;
+            water > 0.01f ? Mathf.Min(water / Mathf.Max(AllHandsPumps(boosted), 1e-3f), MaxPumpTime) : 0f;
 
         /// <summary>The pumps at the end of the repairs, m³/s: all hands, and harder if that would take longer than maxPumpTime.</summary>
         float FinalPumps => Mathf.Max(AllHandsPumps(Dry), pumpMinRate);
         float pumpMinRate;
+        float MaxPumpTime => maxPumpTime / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Pumps);
 
         /// <summary>Holes and masts done: the pumps get the boost.</summary>
         bool Dry => damage != null && damage.UnderwaterHoles == 0 && damage.FallenMasts == 0 && !damage.RaisingMast;
@@ -305,7 +308,7 @@ namespace SailingGame.Ship
             bool allHands = Busy;
             float deckLoss = damage != null ? damage.DeckLoss : 0f, gunLoss = damage != null ? damage.GunLoss : 0f;
             float shock = damage != null ? damage.Shock : 0f;   // M4.4: men just lost
-            if (sails != null) sails.CrewTimeScale = (allHands ? allHandsSailSlowdown : 1f) * (1f + sailLossSlow * deckLoss) * (1f + shock);
+            if (sails != null) sails.CrewTimeScale = (allHands ? allHandsSailSlowdown : 1f) * (1f + sailLossSlow * deckLoss) * (1f + shock) / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.SailWork);
             if (cannons != null) cannons.ReloadScale = (allHands ? AllHandsReloadSlowdown : 1f) * (1f + floodedReloadPenalty * Flooding) *
                                                        (1f + gunLossSlow * gunLoss) * (1f + shock);
         }
@@ -343,7 +346,7 @@ namespace SailingGame.Ship
                 // The sails mended all through the job (the big holes down to small ones)
                 if (sails != null)
                 {
-                    float rate = Mathf.Min(Workforce, 1f) * Mathf.Max(repairSpeed, 0.1f);
+                    float rate = Mathf.Min(Workforce, 1f) * Mathf.Max(repairSpeed, 0.1f) * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Repair);
                     sails.Mend(sailMendSpeed * rate * dt, rate * dt / Mathf.Max(sailMendTime, 1f));
                 }
                 // 5. Pump her dry
@@ -353,7 +356,7 @@ namespace SailingGame.Ship
                     pumpPhase = true;
                     pumpStart = t;
                     float water = WaterToPump;
-                    pumpMinRate = water > 0.01f ? water / Mathf.Max(maxPumpTime, 1f) : 0f;
+                    pumpMinRate = water > 0.01f ? water / Mathf.Max(MaxPumpTime, 1f) : 0f;
                     pumpPlanned = water > 0.01f ? water / FinalPumps : 0f;
                     Debug.Log($"[Crew] {name}: holes and masts done — pumping the hold out ({damage.Flooding * 100f:F0}% water, " +
                               $"down to {repairDoneWater * 100f:F0}%, ~{pumpPlanned:F0} s)");

@@ -522,6 +522,8 @@ namespace SailingGame.Ship
             // The heavier ship takes less of it, the lighter more
             shareStruck *= MassFactor(struck.rb.mass, striker.rb.mass);
             shareStriker *= MassFactor(striker.rb.mass, struck.rb.mass);
+            // #117: the ram's knob, on what the blow does (the wreckage and the log keep the blow's own energy)
+            float ram = SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Ram);
             imp.striker = striker.ship;
             imp.struck = struck.ship;
             imp.normal = striker == a ? n : -n;   // from the struck toward the striker
@@ -529,15 +531,15 @@ namespace SailingGame.Ship
             string how = imp.kind == Kind.Ram ? $"rammed by {striker.ship.name}" : imp.kind == Kind.HeadOn ? "head-on collision" : "collision";
             // The struck ship: planking stove in below the water (not where two sides only grind: only a ram or head on)
             if (struck.damage != null)
-                imp.toStruck = struck.damage.TakeCollision(p, imp.normal, -imp.normal, hullHPPerMJ * energy * shareStruck,
-                    imp.kind == Kind.Sides ? 0f : holeAreaPerMJ * energy * shareStruck, holeEach, maxHoles,
-                    crewPerMJ * energy * shareStruck, gunDamagePerMJ * energy * shareStruck, gunRadius, 0f, how);
+                imp.toStruck = struck.damage.TakeCollision(p, imp.normal, -imp.normal, hullHPPerMJ * ram * energy * shareStruck,
+                    imp.kind == Kind.Sides ? 0f : holeAreaPerMJ * ram * energy * shareStruck, holeEach, maxHoles,
+                    crewPerMJ * ram * energy * shareStruck, gunDamagePerMJ * ram * energy * shareStruck, gunRadius, 0f, how);
             // The striker: her stem is the strongest part of her (no holes), but the bowsprit and the foremast stays go
             if (striker.damage != null)
-                imp.toStriker = striker.damage.TakeCollision(p, -imp.normal, imp.normal, hullHPPerMJ * energy * shareStriker,
-                    imp.kind == Kind.HeadOn ? holeAreaPerMJ * energy * shareStriker : 0f, holeEach, maxHoles,
-                    crewPerMJ * energy * shareStriker, imp.kind == Kind.Ram ? 0f : gunDamagePerMJ * energy * shareStriker, gunRadius,
-                    imp.kind == Kind.Sides ? 0f : bowRigPerMJ * energy, imp.kind == Kind.Ram ? $"rammed {struck.ship.name}" : how);
+                imp.toStriker = striker.damage.TakeCollision(p, -imp.normal, imp.normal, hullHPPerMJ * ram * energy * shareStriker,
+                    imp.kind == Kind.HeadOn ? holeAreaPerMJ * ram * energy * shareStriker : 0f, holeEach, maxHoles,
+                    crewPerMJ * ram * energy * shareStriker, imp.kind == Kind.Ram ? 0f : gunDamagePerMJ * ram * energy * shareStriker, gunRadius,
+                    imp.kind == Kind.Sides ? 0f : bowRigPerMJ * ram * energy, imp.kind == Kind.Ram ? $"rammed {struck.ship.name}" : how);
 
             Wreckage(struck, p, imp.normal, energy * shareStruck, striker.rb.GetPointVelocity(p), imp.kind, imp.kind == Kind.HeadOn);
             Wreckage(striker, p, -imp.normal, energy * shareStriker, struck.rb.GetPointVelocity(p), imp.kind, imp.kind != Kind.Sides);
@@ -837,7 +839,7 @@ namespace SailingGame.Ship
             if (striker == null || struck == null || striker.Body == null || struck.Body == null || closing < minDamageSpeed) return;
             float ma = striker.Body.mass, mb = struck.Body.mass;
             float mu = ma * mb / Mathf.Max(ma + mb, 1f);
-            float e = 0.5f * mu * closing * closing * (1f - restitution * restitution) * 1e-6f;
+            float e = 0.5f * mu * closing * closing * (1f - restitution * restitution) * 1e-6f * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Ram);
             float tStruck = struck.Damage != null ? Mathf.Max(struck.Damage.hullToughness, 0.1f) : 1f;
             float tStriker = striker.Damage != null ? Mathf.Max(striker.Damage.hullToughness, 0.1f) : 1f;
             float fStruck = MassFactor(mb, ma), fStriker = MassFactor(ma, mb);

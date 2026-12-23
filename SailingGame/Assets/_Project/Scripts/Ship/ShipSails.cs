@@ -1222,7 +1222,7 @@ namespace SailingGame.Ship
             if (TrimSlack > 0f)
                 targetBrace = Mathf.Abs(ideal) > TrimSlack ? ideal - Mathf.Sign(ideal) * TrimSlack : ideal + (ideal >= 0f ? TrimSlack : -TrimSlack);
             braceTarget = targetBrace;
-            brace = instant ? targetBrace : Mathf.MoveTowardsAngle(brace, targetBrace, braceSpeed * Mathf.Max(BraceSpeedScale, 0.1f) * Time.deltaTime);
+            brace = instant ? targetBrace : Mathf.MoveTowardsAngle(brace, targetBrace, braceSpeed * Mathf.Max(BraceSpeedScale, 0.1f) * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.SailWork) * Time.deltaTime);
             float err = Mathf.Min(Mathf.Abs(Mathf.DeltaAngle(brace, ideal)), 80f);
             // at most 30% lost: the yards swung across the deck after a tack still drive her somewhat (head to wind they don't anyway)
             TrimFactor = wind != null ? Mathf.Max(Mathf.Pow(Mathf.Cos(err * Mathf.Deg2Rad), Mathf.Max(trimLossPower, 0f)), 0.7f) : 1f;

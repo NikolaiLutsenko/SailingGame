@@ -112,6 +112,7 @@ namespace SailingGame.Combat
             public Vector3 pos, vel;
             public AmmoType ammo;       // null = the system's own round shot
             public float dragK;
+            public float rangeTune;     // #117: the reach's knob when it was fired: its gravity and drag ÷ this
             public bool primary;        // the one pellet of a grapeshot bag that reports where it fell (aim rings)
             public ShipHitZones deckShip;   // the ship whose open deck it already swept
             public bool underwater;
@@ -358,7 +359,7 @@ namespace SailingGame.Combat
             balls.Add(new Ball
             {
                 pos = position, vel = velocity, owner = owner, ownerShip = (owner as Component)?.gameObject, sail = -1,
-                ammo = ammo, dragK = ammo != null ? ammo.DragK : DragK, primary = primary, id = ++lastBallId, volley = volley,
+                ammo = ammo, dragK = ammo != null ? ammo.DragK : DragK, rangeTune = ammo != null ? ammo.RangeTune : 1f, primary = primary, id = ++lastBallId, volley = volley,
                 rngShip = rngShip, rngBroadside = rngBroadside, rngShot = rngShot, origin = position,
             });
         }
@@ -450,8 +451,8 @@ namespace SailingGame.Combat
                 Vector3 prev = b.pos;
                 if (ships) NearFromSync(b, i, dt);
                 // Under water: heavy drag, and it sinks slowly (iron is ~7.6 times as dense as water)
-                if (b.underwater) Step(ref b.pos, ref b.vel, b.dragK * underwaterDragScale, gravity * 0.87f, dt);
-                else Step(ref b.pos, ref b.vel, b.dragK, gravity, dt);
+                if (b.underwater) Step(ref b.pos, ref b.vel, b.dragK * b.rangeTune * underwaterDragScale, gravity * 0.87f, dt);
+                else Step(ref b.pos, ref b.vel, b.dragK, gravity / b.rangeTune, dt);
                 float speed;
                 b.age += dt;
                 if (ships && !TraceShips(ref b, prev, ocean)) { BallGone(b); balls.RemoveAt(i); continue; }
@@ -520,7 +521,7 @@ namespace SailingGame.Combat
                         continue;
                     }
                 }
-                if (b.age > maxLifetime) { ReportWater(b, b.underwater ? b.plungeAt : (Vector3?)null); BallGone(b); balls.RemoveAt(i); continue; }
+                if (b.age > maxLifetime * Mathf.Max(b.rangeTune, 1f)) { ReportWater(b, b.underwater ? b.plungeAt : (Vector3?)null); BallGone(b); balls.RemoveAt(i); continue; }
 
                 if (Looks.Off) { balls[i] = b; continue; }
 

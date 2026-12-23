@@ -1,3 +1,4 @@
+using SailingGame.Core;
 using UnityEngine;
 
 namespace SailingGame.Combat
@@ -19,6 +20,16 @@ namespace SailingGame.Combat
         /// (MECHANICS.md M1.1). One number here rather than in every asset (Data/Ammo) and every default below.
         /// </summary>
         public const float HitScale = 1.2f;
+
+        // ------------------------------------------------------------------ the combat's knobs (#117, CombatTune; ×1 = nothing)
+        /// <summary>This kind's damage by the knobs alone, × the balance.</summary>
+        public static float DamageTune(AmmoKind k) => CombatTune.Get(Knob.Damage) * CombatTune.Get(Knob.RoundDamage, k);
+        /// <summary>× every hit of this shot: <see cref="HitScale"/> and the knobs.</summary>
+        public float Punch => HitScale * DamageTune(kind);
+        /// <summary>× the shot's reach: the same arc at the same speeds, that much longer (gravity and drag both ÷ this).</summary>
+        public float RangeTune => CombatTune.Get(Knob.RoundRange, kind);
+        /// <summary>Half-angle of the pellets' cone, with the spread's knob, degrees.</summary>
+        public float PelletCone => pelletSpread * CombatTune.Get(Knob.RoundSpread, kind);
 
         public AmmoKind kind;
         public string displayName = "Round shot";
@@ -110,8 +121,8 @@ namespace SailingGame.Combat
             float e = Mathf.Max(effectiveShare, 0.05f);
             float f = Mathf.Max(dist, 0f) / Mathf.Max(spreadRange, 1f) / e;   // 1 = the effective range
             // Past the effective range the circle grows faster than the distance (M5.6, the distance profile)
-            float d = spreadHeight * spreadAtEffective * (f < 1f ? Mathf.Pow(f, spreadCloseExponent) : Mathf.Pow(f, FarSpreadExponent));
-            return Mathf.Max(d, spreadMin);
+            float d = spreadHeight * spreadAtEffective * (f < 1f ? Mathf.Pow(f, spreadCloseExponent) : Mathf.Pow(f, FarSpreadExponent * CombatTune.Get(Knob.RoundSpreadGrowth, kind)));
+            return Mathf.Max(d * CombatTune.Get(Knob.RoundSpread, kind), spreadMin);
         }
 
         // ------------------------------------------------------------------ each shot's distance profile (MECHANICS.md M1.1, M5.6)
@@ -172,19 +183,28 @@ namespace SailingGame.Combat
         /// 0.9 at 120 m, 0.9 to 250 m, linear to 0.72 at 420 m. Grape (hull HP, the rudder; v4): 3/7 to 25 m, smoothly to 1
         /// at 50 m, 1 to 150 m, linear to 0.5 at 300 m.
         /// </summary>
-        public float DistanceForce(float flown)
+        public float DistanceForce(float flown) =>
+            ForceLaw(flown / CombatTune.Get(Knob.RoundStretch, kind), CombatTune.Get(Knob.RoundFall, kind));
+
+        /// <summary>The law of the balance, without the knobs (the graph in F11).</summary>
+        public float DistanceForcePlain(float flown) => ForceLaw(flown, 1f);
+
+        float ForceLaw(float flown, float fall)
         {
             switch (kind)
             {
                 case AmmoKind.Chain:
                     if (flown <= 120f) return ChainScale * Smooth(flown, 50f, 120f, 0.4f, 1f);
-                    return ChainScale * Mathf.Lerp(1f, 0.8f, Mathf.InverseLerp(250f, 420f, flown));
+                    return ChainScale * Fallen(Mathf.Lerp(1f, 0.8f, Mathf.InverseLerp(250f, 420f, flown)), fall);
                 case AmmoKind.Grape:
-                    return GrapeLaw(flown, 3f / 7f, 1f);
+                    return GrapeShape(flown, 3f / 7f, 1f, fall);
                 default:
-                    return Mathf.Max(1f - 0.5f * flown / 600f, 0.5f);
+                    return Fallen(Mathf.Max(1f - 0.5f * flown / 600f, 0.5f), fall);
             }
         }
+
+        /// <summary>#117: what is lost past the peak × <paramref name="fall"/> (0 = nothing lost, 1 = the law), never under 5%.</summary>
+        static float Fallen(float law, float fall) => fall == 1f ? law : Mathf.Max(1f - (1f - law) * fall, 0.05f);
 
         /// <summary>Men killed × this by the distance flown. Grape (v3, 2026-12-13): ×1.35 to 25 m (no time to spread: the
         /// pellets go in together; the old speed law's ×2.03 there / 1.5), smoothly to the full ×2.4 at 50 m, ×2.4 to 150 m
@@ -208,8 +228,14 @@ namespace SailingGame.Combat
         /// <summary>Grape's shape for every law: <paramref name="near"/> to 25 m, smoothly to <paramref name="peak"/> at
         /// 50 m, the peak to <see cref="GrapeFullTo"/>, linear to <see cref="GrapeFar"/> of it at 300 m.</summary>
         static float GrapeLaw(float flown, float near, float peak) =>
-            flown <= 50f ? Smooth(flown, 25f, 50f, near, peak)
-                         : Mathf.Lerp(peak, peak * GrapeFar, Mathf.InverseLerp(GrapeFullTo, 300f, flown));
+            GrapeShape(flown / CombatTune.Get(Knob.GrapeStretch), near, peak, CombatTune.Get(Knob.GrapeFall));
+
+        static float GrapeShape(float flown, float near, float peak, float fall)
+        {
+            if (flown <= 50f) return Smooth(flown, 25f, 50f, near, peak);
+            float t = Mathf.InverseLerp(GrapeFullTo, 300f, flown);
+            return fall == 1f ? Mathf.Lerp(peak, peak * GrapeFar, t) : peak * Fallen(Mathf.Lerp(1f, GrapeFar, t), fall);
+        }
 
         // v2 (2026-12-13, #104, run v46_main / v46_long: losers struck with no men left 337 → 646 of 1000, grape kills per
         // gun at 50–200 m 3.5–5.2 → 5.6–6.9; the user: ×1–1.5 of today at the best distances, a shorter full band):
@@ -238,6 +264,7 @@ namespace SailingGame.Combat
         // is weaker than its distance law only by what it lost going through something on the way (a side, a sail, a skip
         // off the water) — HitForces takes that share from its speed against this one
         float[] airSpeed;
+        float airSpeedRange;   // the reach's knob it was reckoned for (#117)
         const float AirStep = 10f;
 
         /// <summary>The speed a ball of this shot has after <paramref name="flown"/> m of air (the game's own flight, sea level
@@ -256,9 +283,11 @@ namespace SailingGame.Combat
 
         void BuildAirSpeed()
         {
-            if (airSpeed != null) return;
+            if (airSpeed != null && airSpeedRange == RangeTune) return;
+            airSpeedRange = RangeTune;
             const float Dt = 0.02f;
             Vector3 g = CannonballSystem.Instance != null ? CannonballSystem.Instance.BallGravity : CannonballSystem.DefaultBallGravity;
+            g /= RangeTune;
             float k = DragK, top = MaxElevation;
             var speeds = new System.Collections.Generic.List<float> { muzzleSpeed };
             levelReach = 0f;
@@ -289,7 +318,7 @@ namespace SailingGame.Combat
             Mathf.Atan(SpreadCircle(dist) * 0.25f / Mathf.Max(dist, 1f)) * Mathf.Rad2Deg;
 
         /// <summary>Air drag: a = k v², k = 0.5 ρ Cd A / m.</summary>
-        public float DragK => 0.5f * 1.225f * 0.47f * (Mathf.PI * diameter * diameter * 0.25f) / Mathf.Max(mass, 0.01f) * dragScale;
+        public float DragK => 0.5f * 1.225f * 0.47f * (Mathf.PI * diameter * diameter * 0.25f) / Mathf.Max(mass, 0.01f) * dragScale / RangeTune;
 
         public static AmmoType CreateDefault(AmmoKind kind)
         {
