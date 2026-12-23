@@ -69,13 +69,70 @@ half3 WeatherFogColor(float3 viewDirWS)
 // green silhouette in the haze; the sea and the sky keep the full warm haze. Set globally (World/IslandMap); unset (0)
 // = the plain weather fog
 float4 _LandHaze;
-half3 LandFog(half3 color, float3 viewDirWS, float fogCoord)
+// #307 (the user: against the sun a slope came out light grey and the mountain behind it black): toward a low sun the haze
+// before the land is in the land's own shade. As bright as the sky behind it and greyed, it lit the slope up: there it is
+// darker by this share, and keeps more of its colour
+#define LAND_BACKLIT 0.6h
+// far (0…1): how far past the real land it lies. By day the greying goes there: over 10–20 km the grey haze, not the woods, made
+// the colour, a pale brown (the user, 2026-12-23). With a low sun it stays: without it the land turns yellow (M19.18)
+half3 LandFogColor(float3 viewDirWS, half far)
 {
     half3 fogC = WeatherFogColor(viewDirWS);
-    fogC = lerp(fogC, dot(fogC, half3(0.2126h, 0.7152h, 0.0722h)).xxx, (half)_LandHaze.x);
+    half low = (half)(saturate(1.0 - 2.5 * _WeatherSunDir.y) * saturate((_WeatherSunDir.y + 0.2) * 10.0));
+    half toSun = (half)saturate(dot(-viewDirWS.xz, _WeatherSunDir.xz) / max(length(viewDirWS.xz) * length(_WeatherSunDir.xz), 1e-4));
+    fogC = lerp(fogC, dot(fogC, half3(0.2126h, 0.7152h, 0.0722h)).xxx, (half)_LandHaze.x * (1.0h - 0.6h * low) * (1.0h - 0.75h * far * (1.0h - low)));
+    return fogC * (1.0h - LAND_BACKLIT * low * toSun * toSun);
+}
+
+half3 LandFogColor(float3 viewDirWS) { return LandFogColor(viewDirWS, 0.0h); }
+
+half3 LandFog(half3 color, float3 viewDirWS, float fogCoord)
+{
+    half3 fogC = LandFogColor(viewDirWS);
     half k = ComputeFogIntensity(fogCoord);
     return lerp(fogC, color, lerp(k, 1.0h, (half)_LandHaze.y));
 }
+
+// The sea fog's map (Weather/FogEffect, set globally): where it lies thick; the vapour over the land lies there too
+TEXTURE2D(_FogMap);       // each spread evenly over 0..1 — r: a zone's thickness; g: its height; b: puffs' thickness; a: theirs of height
+float4 _FogMapAt;         // xy: the map's shift, m; z: 1 / its side, m; w: its texel, m
+float4 _FogShape;         // of the map's r: thin fog from x, whole at y; thick from z, whole at w
+float _FogThin;           // thin fog's share of the thickest
+
+// How thick the fog is by its map, 0…1.35; soft: its banks' edges wider by this share of the map
+float FogDensity(float4 m, float soft)
+{
+    float4 s = _FogShape + float4(-soft, soft, -soft, soft);
+    return lerp(_FogThin * smoothstep(s.x, s.y, m.r), 1.0, smoothstep(s.z, s.w, m.r)) * lerp(0.55, 1.35, m.b);
+}
+
+// The vapour over the land in foggy weather (the user, 2026-12-23): the sea's fog gone ashore — by its map, moving with it, in
+// its colour (its own patches lay where the water was clear, and the sun made it pink) — thinner with the height. One field for
+// the terrain, its plants and rocks and for the far islands (M22.10). None right by the camera. Before LandFog.
+// Set globally by World/FarIslands: a how foggy; 0 = none
+float4 _LandVapour;
+TEXTURE2D(_LandHollow);    // FarLand.Hollows: 0 a ridge, 0.5 a plain, 1 a valley; it gathers there and lies higher up in it
+float4 _LandHollowRect;    // xy: the corner, world xz; z: 1 / the side
+#define LAND_VAPOUR 0.7h   // at its thickest
+
+// even: no patches (a silhouette: its columns lie at distances that jump, the patches came out as stripes)
+half3 LandVapour(half3 color, float3 positionWS, bool even)
+{
+    [branch] if (_LandVapour.a > 0.003)
+    {
+        float3 to = positionWS - _WorldSpaceCameraPos;
+        float way = max(length(to), 1.0);
+        // (on a slope a bank's narrow edge stood up as a curtain)
+        float dens = even ? 0.5 : FogDensity(SAMPLE_TEXTURE2D_LOD(_FogMap, sampler_LinearRepeat, (positionWS.xz + _FogMapAt.xy) * _FogMapAt.z, 1), 0.16);
+        float low = even ? 0.5 : SAMPLE_TEXTURE2D_LOD(_LandHollow, sampler_LinearClamp, (positionWS.xz - _LandHollowRect.xy) * _LandHollowRect.z, 0).r;
+        half mist = (half)(dens * lerp(0.2, 1.8, low) * exp(-max(positionWS.y, 0.0) / lerp(60.0, 260.0, low)) * smoothstep(120.0, 700.0, way) * (1.5 - abs(to.y) / way));
+        half3 c = lerp(WeatherFogColor(-normalize(float3(to.x, 0.02 * way, to.z))), unity_FogColor.rgb, 0.35h);   // as SeaFog.shader
+        c = lerp(c, dot(c, half3(0.2126h, 0.7152h, 0.0722h)).xxx, 0.3h);
+        color = lerp(color, c, min(mist * LAND_VAPOUR * (half)_LandVapour.a, 0.9h));
+    }
+    return color;
+}
+half3 LandVapour(half3 color, float3 positionWS) { return LandVapour(color, positionWS, false); }
 
 // The sun's light on white particles (smoke, spray), its colour greyed toward its brightness: saturation 1 = as is.
 // The low sun's full orange on them, next to the blue sky light, read as pink

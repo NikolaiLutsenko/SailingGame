@@ -124,16 +124,17 @@ namespace SailingGame.Weather
             if (!On || amount <= 0f || cam != Camera.main) return;
             var data = cam.GetUniversalAdditionalCameraData();
             if (data == null || data.scriptableRenderer == null) return;
-            if (map == null) { map = MakeMap(); material.SetTexture(MapId, map); }
+            if (map == null) { map = MakeMap(); Shader.SetGlobalTexture(MapId, map); }
             var look = level == FogLevel.Heavy ? heavy : thin;
             // Each battle's own place of the map
             int seed = WeatherSystem.Instance != null ? WeatherSystem.Instance.Seed : 0;
             var start = new Vector2((float)(seed * 0.6180339887 % 1.0), (float)(seed * 0.7548776662 % 1.0)) * Tile;
             float sigma = 2.9f / Mathf.Max(look.sees, 10f) * Mathf.SmoothStep(0f, 1f, amount);
-            material.SetVector(MapAtId, new Vector4(start.x - moved.x, start.y - moved.y, 1f / Tile, Tile / MapSize));
+            // the map globally: the vapour over the land lies by it too (WeatherFog.hlsl LandVapour)
+            Shader.SetGlobalVector(MapAtId, new Vector4(start.x - moved.x, start.y - moved.y, 1f / Tile, Tile / MapSize));
             material.SetVector(LookId, new Vector4(Mathf.Max(sigma, 1e-5f), look.top.x, look.top.y, clearRound));
-            material.SetVector(ShapeId, look.shares);
-            material.SetFloat(ThinId, look.thin);
+            Shader.SetGlobalVector(ShapeId, look.shares);
+            Shader.SetGlobalFloat(ThinId, look.thin);
             if ((player == null || !player.gameObject.activeInHierarchy) && Time.unscaledTime > nextSearch)
             {
                 nextSearch = Time.unscaledTime + 0.5f;

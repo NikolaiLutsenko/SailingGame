@@ -15,11 +15,7 @@ Shader "Hidden/SailingGame/SeaFog"
     #include "../DepthEdge.hlsl"
     #include "../WeatherFog.hlsl"
 
-    TEXTURE2D(_FogMap);       // each spread evenly over 0..1 — r: a zone's thickness; g: its height; b: puffs' thickness; a: theirs of height
-    float4 _FogMapAt;         // xy: the map's shift, m; z: 1 / its side, m; w: its texel, m
     float4 _FogLook;          // x: the thickest extinction, 1/m; y, z: the top, m: from … to; w: no fog right by the camera, m
-    float4 _FogShape;         // of the map's r: thin fog from x, whole at y; thick from z, whole at w
-    float _FogThin;           // thin fog's share of the thickest
     float4 _FogShip;          // xy: the player's ship, m; z: 1 — there is one; w: this much fog before a thing hides it, m
     float4 _FogSize;          // xy: the march's pixels; zw: 1 / pixels
     TEXTURE2D(_FogTex);       // rgb: the fog's light; a: how much of what lies behind is seen
@@ -66,11 +62,11 @@ Shader "Hidden/SailingGame/SeaFog"
     {
         float lod = clamp(log2(max(dt * 0.5 / _FogMapAt.w, 1.0)), 0.0, 4.0);
         float4 m = SAMPLE_TEXTURE2D_LOD(_FogMap, fog_trilinear_repeat_sampler, (p.xz + _FogMapAt.xy) * _FogMapAt.z, lod);
-        float dens = lerp(_FogThin * smoothstep(_FogShape.x, _FogShape.y, m.r), 1.0, smoothstep(_FogShape.z, _FogShape.w, m.r));
+        float puff = FogDensity(m, 0.0), dens = puff / lerp(0.55, 1.35, m.b);
         float top = lerp(_FogLook.y, _FogLook.z, saturate(0.65 * m.g + 0.35 * m.a)) * lerp(0.55, 1.0, dens);
         float f = max(p.y, 0.0) / top;
         up = saturate(f);
-        return dens * lerp(0.55, 1.35, m.b) * (1.0 - smoothstep(0.55, 1.0, f)) * smoothstep(0.0, max(_FogLook.w, 1.0), t);
+        return puff * (1.0 - smoothstep(0.55, 1.0, f)) * smoothstep(0.0, max(_FogLook.w, 1.0), t);
     }
 
     // The air from the camera to tEnd: what is seen through it; lit — how light the fog is on the way, 1 on average

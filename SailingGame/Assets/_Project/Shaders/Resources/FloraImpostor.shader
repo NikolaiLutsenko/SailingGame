@@ -246,7 +246,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
                 half through = (half)_FoliageParams.x * (toSun * toSun * toSun * toSun * 0.8h + 0.05h * saturate(-dot(n, sun.direction)));
                 col += diffuse * sunC * half3(1.0h, 1.05h, 0.55h) * (through * onSun * 0.65h);
                 if (_ImpDebug > 0.5) return half4(_ImpDebug < 1.5 ? albedo : _ImpDebug < 2.5 ? n * 0.5h + 0.5h : saturate(dot(n, sun.direction)).xxx, 1.0h);
-                col = LandFog(col, GetWorldSpaceNormalizeViewDir(i.positionWS), InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor));   // M19.18: the land's haze, as the terrain under it
+                col = LandFog(LandVapour(col, i.positionWS), GetWorldSpaceNormalizeViewDir(i.positionWS), InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor));   // M19.18: the land's haze, as the terrain under it
                 return half4(col, 1.0h);
             }
             ENDHLSL

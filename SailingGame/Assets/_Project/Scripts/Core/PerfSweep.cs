@@ -1369,6 +1369,8 @@ namespace SailingGame.Core
             Far("farIslesOff", v => SailingGame.World.FarIslands.SweepHidden = SailingGame.World.FarIslands.SweepNoShade = v);
             Far("farIslesModelsOff", v => SailingGame.World.FarIslands.SweepNoModels = v);
             Far("farIslesMirrorOff", v => SailingGame.World.FarIslands.SweepNoMirror = v);
+            Far("farIslesVapourOff", v => SailingGame.World.FarIslands.SweepNoVapour = v);
+            Far("farIslesPlane8km", v => SailingGame.World.FarIslands.SweepNearPlane = v);
             // #294: all three mirrors off at once, their buffer's passes too
             int smokeMirror = GameSettings.SmokeMirror;
             list.Add(new Step

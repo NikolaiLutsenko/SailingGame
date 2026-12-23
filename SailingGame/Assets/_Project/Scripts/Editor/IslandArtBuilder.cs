@@ -404,6 +404,37 @@ namespace SailingGame.EditorTools
             AssetDatabase.SaveAssets();
         }
 
+        /// <summary>The far islands' woods (World/FarWoods): the photographs kept as PNGs packed into two arrays in Resources —
+        /// colour × cover, and shape (normal x, z, height). Made again if missing or older than a PNG. Called before every build.</summary>
+        public static void EnsureFarWoods()
+        {
+            const int size = FarWoods.Size;
+            foreach (bool shape in new[] { false, true })
+            {
+                string path = "Assets/_Project/Shaders/Resources/" + (shape ? "FarWoodsShape.asset" : "FarWoodsColor.asset");
+                var png = System.Array.ConvertAll(FarWoods.Names, s => Tex + "FarWoods_" + s + (shape ? "_shape.png" : "_baseColor.png"));
+                if (System.Array.Exists(png, f => !System.IO.File.Exists(f))) { Debug.LogWarning("[Islands] no FarWoods PNGs: run the game with -bakeFarWoods"); return; }
+                if (System.IO.File.Exists(path) && System.Array.TrueForAll(png, f => System.IO.File.GetLastWriteTimeUtc(f) < System.IO.File.GetLastWriteTimeUtc(path))) continue;
+                var arr = new Texture2DArray(size, size, png.Length, TextureFormat.BC7, true, shape) { name = shape ? "FarWoodsShape" : "FarWoodsColor", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
+                for (int s = 0; s < png.Length; s++)
+                {
+                    var tex = new Texture2D(size, size, TextureFormat.RGBA32, true, shape);
+                    var src = new Texture2D(2, 2, TextureFormat.RGBA32, false, shape);
+                    src.LoadImage(System.IO.File.ReadAllBytes(png[s]));
+                    tex.SetPixels32(src.GetPixels32());
+                    tex.Apply(true, false);
+                    EditorUtility.CompressTexture(tex, TextureFormat.BC7, TextureCompressionQuality.Normal);
+                    for (int m = 0; m < tex.mipmapCount; m++) arr.SetPixelData(tex.GetPixelData<byte>(m), m, s);
+                    Object.DestroyImmediate(tex);
+                    Object.DestroyImmediate(src);
+                }
+                arr.Apply(false, true);
+                AssetDatabase.DeleteAsset(path);
+                GeneratedAssets.Save(arr, path);
+                Debug.Log("[Islands] made " + path);
+            }
+        }
+
         static void WrapBlur(float[] src, float[] dst, int n, int r, bool alongX)
         {
             float inv = 1f / (2 * r + 1);

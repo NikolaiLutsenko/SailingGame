@@ -307,28 +307,89 @@ namespace SailingGame.World
         }
 
         /// <summary>
-        /// #307. -captureIslands -voyageSeed n [-voyageHour 17.2] [-voyageAt big|port] [-sweepOnly farIsles]: a career of its own
+        /// #307. -captureIslands -voyageSeed n [-voyageHour 17.2] [-voyageAt big|port] [-voyageFog Light|Heavy] [-sweepOnly farIsles]: a career of its own
         /// (no save slot is read or written) at the world's biggest island, cut by the terrain's edge, or at the first port;
         /// the frame and the far islands' cost along the cut island, toward the sun, and toward the most islands far off.
         /// </summary>
+        static IEnumerator Shots(string[] lines, Vector3 ship, float land, string dir)
+        {
+            Directory.CreateDirectory(dir);
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            var cam = Camera.main;
+            foreach (var b in FindObjectsByType<SailingGame.CameraControl.ShipCamera>(FindObjectsSortMode.None)) b.enabled = false;
+            var weather = WeatherSystem.Instance;
+            foreach (string line in lines)
+            {
+                var f = line.Split(';');
+                if (f.Length < 7 || line.StartsWith("#")) continue;
+                float[] N(string s) => System.Array.ConvertAll(s.Trim().Split(' '), v => float.Parse(v, inv));
+                // "+" before the place: from the ship, the bearing from that of the island's middle
+                bool there = f[1].Trim().StartsWith("+");
+                float[] at = N(f[1].Replace("+", "")), turn = N(f[2]);
+                if (there) { at[0] += ship.x; at[2] += ship.z; turn[1] += land; }
+                var sel = weather.Selection;
+                sel.time = Find(weather.database.times, f[4].Trim()) ?? sel.time;
+                sel.state = Find(weather.database.states, f[5].Trim()) ?? sel.state;
+                sel.cloudiness = Find(weather.database.cloudiness, f[6].Trim()) ?? sel.cloudiness;
+                weather.Apply(sel, weather.Seed);
+                weather.TuneClouds(weather.Snapshot.clouds);
+                // a ninth field: the sea's fog (None, Light, Heavy)
+                if (FogEffect.Instance != null)
+                    FogEffect.Instance.level = f.Length > 8 && System.Enum.TryParse(f[8].Trim(), out FogLevel mist) ? mist : FogLevel.None;
+                cam.fieldOfView = N(f[3])[0];
+                // an eighth field, "x y z": first from that far off, then here at once: name_moved is a few frames after the jump
+                // (what comes late shows against the picture taken when all has settled)
+                float[] off = f.Length > 7 && f[7].Trim() != "" ? N(f[7]) : null;
+                IEnumerator Stay(Vector3 by, float seconds, int frames)
+                {
+                    for (float until = Time.realtimeSinceStartup + seconds; Time.realtimeSinceStartup < until || frames-- > 0;)
+                    {
+                        cam.transform.SetPositionAndRotation(new Vector3(at[0], at[1], at[2]) + by, Quaternion.Euler(turn[0], turn[1], 0f));
+                        yield return null;
+                    }
+                    yield return new WaitForEndOfFrame();
+                }
+                void Write(string name)
+                {
+                    var shot = ScreenCapture.CaptureScreenshotAsTexture();
+                    File.WriteAllBytes(Path.Combine(dir, name + ".png"), shot.EncodeToPNG());
+                    Destroy(shot);
+                }
+                if (off != null)
+                {
+                    yield return Stay(new Vector3(off[0], off[1], off[2]), 2.5f, 0);
+                    yield return Stay(Vector3.zero, 0f, 3);
+                    Write(f[0].Trim() + "_moved");
+                }
+                // the horizon is baked for the new sun and place meanwhile, and the exposure settles
+                yield return Stay(Vector3.zero, 2.5f, 0);
+                Write(f[0].Trim());
+                Debug.Log("[Capture] " + f[0].Trim());
+            }
+        }
+
         IEnumerator VoyageBench(int seed)
         {
             Application.runInBackground = true;   // the user works in another window meanwhile
             while (IslandMap.Instance == null || UI.BattleSession.Loading) yield return null;
-            var world = SailingGame.MapGen.WorldGenerator.Generate(seed, new SailingGame.MapGen.WorldSettings());
-            var career = SailingGame.Career.CareerState.New("bench", world);
+            // -voyageSave <slot>: the player's own career, read only (it is not begun, so nothing is written back)
+            bool own = int.TryParse(Arg("-voyageSave", ""), out int slot);
+            var career = own ? SailingGame.Career.CareerSaves.Read(slot).career
+                             : SailingGame.Career.CareerState.New("bench", SailingGame.MapGen.WorldGenerator.Generate(seed, new SailingGame.MapGen.WorldSettings()));
+            if (career == null || (own && career.Place.island < 0)) { Debug.LogWarning("[Capture] no career at an island in slot " + slot); yield break; }
+            var world = career.world;
             if (float.TryParse(Arg("-voyageHour", "17.2"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float hour)) career.time = hour / 24.0;
             var st = IslandMap.Instance.settings;
-            int island = SailingGame.MapGen.WorldTerrain.Nearest(world, (float)career.x, (float)career.z, 1e6f);
-            if (Arg("-voyageAt", "big") == "big")
+            int island = own ? career.Place.island : SailingGame.MapGen.WorldTerrain.Nearest(world, (float)career.x, (float)career.z, 1e6f);
+            if (!own && Arg("-voyageAt", "big") == "big")
             {
                 for (int i = 0; i < world.islands.Count; i++) if (world.islands[i].radius > world.islands[island].radius) island = i;
                 var p = world.islands[island];
                 career.x = p.x - p.radius * 0.8f;
                 career.z = p.z - p.radius * 0.8f;
             }
-            career.Place = SailingGame.MapGen.WorldTerrain.PlaceFor(world, island, (float)career.x, (float)career.z, st);
-            career.weatherSeed = int.TryParse(Arg("-voyageWeather", "7"), out int w) ? w : 7;
+            if (!own) career.Place = SailingGame.MapGen.WorldTerrain.PlaceFor(world, island, (float)career.x, (float)career.z, st);
+            if (!own) career.weatherSeed = int.TryParse(Arg("-voyageWeather", "7"), out int w) ? w : 7;
             var big = world.islands[island];
             IslandMap.Instance.StartPlace(world, career.Place);
             bool failed = false;
@@ -339,6 +400,8 @@ namespace SailingGame.World
             var sweep = FindFirstObjectByType<SailingGame.Core.PerfSweep>();
             if (failed || ship == null || sweep == null) { Debug.LogWarning("[Capture] no voyage"); yield break; }
             GameTime.Hold(this);
+            // -voyageFog Light|Heavy: the sea's fog and the land's vapour
+            if (FogEffect.Instance != null && System.Enum.TryParse(Arg("-voyageFog", ""), out FogLevel thick)) FogEffect.Instance.level = thick;
             Vector3 at = ship.position;
             at.y = 22f;
             float mx = SailingGame.MapGen.WorldTerrain.X(career.Place, st), mz = SailingGame.MapGen.WorldTerrain.Z(career.Place, st);
@@ -367,23 +430,13 @@ namespace SailingGame.World
             View("far_above", bestYaw, 620f);
             string shots = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "far", $"{seed}_{Arg("-voyageAt", "big")}_{hour:0}h"));
             Directory.CreateDirectory(shots);
-            if (Arg("-farDebug", "") != "")   // DEBUG307
+            // -voyageShots <file>: only pictures, a line each: name; x y z; pitch yaw; fov; time; state; clouds (asset names of
+            // Data/Weather, empty: as it is). The numbers of a shot from the check chat go in as they are
+            string list = Arg("-voyageShots", "");
+            if (list != "")
             {
-                var c = Camera.main;
-                foreach (var b in FindObjectsByType<SailingGame.CameraControl.ShipCamera>(FindObjectsSortMode.None)) b.enabled = false;
-                foreach (var (tag, pose) in views)
-                    for (int m = 0; m < 3; m++)
-                    {
-                        FarIslands.SweepNoModels = m == 1; FarIslands.SweepHidden = m == 2;
-                        for (int f = 0; f < 6; f++) { c.transform.SetPositionAndRotation(pose.position, pose.rotation); yield return null; }
-                        yield return new WaitForEndOfFrame();
-                        var shot = ScreenCapture.CaptureScreenshotAsTexture();
-                        File.WriteAllBytes(Path.Combine(shots, $"debug_{tag}_{m}.png"), shot.EncodeToPNG());
-                        Destroy(shot);
-                    }
-                FarIslands.SweepHidden = false;
-                if (Arg("-farDebug", "") == "only") yield break;
-                foreach (var b in FindObjectsByType<SailingGame.CameraControl.ShipCamera>(FindObjectsSortMode.None)) b.enabled = true;
+                yield return Shots(File.ReadAllLines(list), ship.position, land, Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "voyage", Arg("-captureTag", "shots"))));
+                yield break;
             }
             yield return sweep.ViewBench(views, shots);
             GameTime.Release(this);

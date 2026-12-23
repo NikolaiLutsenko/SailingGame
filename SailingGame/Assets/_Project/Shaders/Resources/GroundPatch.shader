@@ -151,7 +151,7 @@ Shader "SailingGame/GroundPatch"
                 d.shadowMask = half4(1, 1, 1, 1);
 
                 half4 color = TerrainFragmentPBR(d, sd);
-                color.rgb = LandFog(color.rgb, d.viewDirectionWS, d.fogCoord);   // M19.18: the land's haze (WeatherFog.hlsl)
+                color.rgb = LandFog(LandVapour(color.rgb, d.positionWS), d.viewDirectionWS, d.fogCoord);   // M19.18: the land's haze (WeatherFog.hlsl)
                 if (_GroundPatchDebug > 2.5) return half4(color.rgb, 1.0h);
                 if (_GroundPatchDebug > 1.5) return half4(albedo, 1.0h);
                 if (_GroundPatchDebug > 0.5) return half4(1, 0, 1, alpha);

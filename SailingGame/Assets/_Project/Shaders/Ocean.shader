@@ -365,6 +365,9 @@ Shader "SailingGame/Ocean"
                 // light inside the water: it shows where the bottom itself is already lost (deeper than ~3 m)
                 float floorDepth = max(0.0, -isle.x);
                 half shallow = exp(-floorDepth / max(_ShallowFade, 0.1)) * _ShallowStrength * lerp(0.35h, 1.0h, (half)isle.z);
+                float2 farShoal = FarShoal(posWS.xz);   // past the terrain (M22.10)
+                shallow = lerp(shallow, exp(-farShoal.y / max(_ShallowFade, 0.1)) * _ShallowStrength * 0.6h, (half)farShoal.x);
+                floorDepth += 10.0 * farShoal.x;   // no reef's foam there
                 scatter += _ShallowColor.rgb * (ambient + lightColor * saturate(L.y) * lerp(0.35h, 1.0h, shadow)) * shallow;
 
                 // --- Sun specular (GGX): sparkles near the camera, broad glitter far away
@@ -451,6 +454,7 @@ Shader "SailingGame/Ocean"
                     // M19.26: the last 1 % of the floor's light goes out smoothly over the last 30 % of that length — a
                     // sunlit floor is bright, and even 0.2 % of it showed on dark water as an edge where the terrain stops
                     transmittance *= _SeabedCut.x > 0.0 ? 1.0 - smoothstep(_SeabedCut.x * 0.7, _SeabedCut.x, thickness) : 1.0;
+                    transmittance *= 1.0 - farShoal.x;   // the floor itself goes out before the terrain's edge
                     underwater = OceanSceneColorLod(refractUV) * transmittance + scatter * (1.0 - transmittance);
                 }
 

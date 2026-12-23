@@ -159,7 +159,7 @@ Shader "SailingGame/Foliage"
                     half through = (half)_FoliageParams.x * (toSun * toSun * toSun * toSun * 0.8h + 0.05h * saturate(-dot(n, sun.direction)));
                     col += tex.rgb * sunC * half3(1.0h, 1.05h, 0.55h) * (through * onSun * (0.3h + 0.7h * shade));
                 }
-                col = LandFog(col, d.viewDirectionWS, InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor));   // M19.18
+                col = LandFog(LandVapour(col, i.positionWS), d.viewDirectionWS, InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor));   // M19.18
                 return half4(col, alpha);
             }
             ENDHLSL

@@ -159,6 +159,7 @@ namespace SailingGame.EditorTools
             {
                 // the terrain's texture arrays are not in git (~110 MB): made from the PNGs if missing or stale
                 IslandArtBuilder.EnsureFloraExtras();
+                IslandArtBuilder.EnsureFarWoods();
                 IslandArtBuilder.EnsureSliceMeans();    // the beds of another rock: mean colours read once   // M19.24: new trees' leaves, grass tufts
                 if (IslandArtBuilder.EnsureTerrainArrays(false) == null) Debug.LogWarning("Build Game: no terrain texture arrays — the islands fall back to URP Terrain/Lit");
 

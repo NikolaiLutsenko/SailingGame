@@ -285,6 +285,7 @@ namespace MapGenPreview
                     case "--routes": return ChartPreview.Routes(int.Parse(Next()), int.Parse(Next()));
                     case "--places": return PlacePreview.Places(int.Parse(Next()), int.Parse(Next()));
                     case "--far": return FarPreview.Horizons(int.Parse(Next()), int.Parse(Next()));
+                    case "--farmirror": return FarPreview.Mirror(int.Parse(Next()), int.Parse(Next()), int.Parse(Next()), int.Parse(Next()));
                     case "--farcolumns":
                     {
                         // seed, the place (island, node x, node z), the camera in the scene, two bearings

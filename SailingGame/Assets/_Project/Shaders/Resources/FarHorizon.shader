@@ -55,7 +55,17 @@ Shader "Hidden/SailingGame/FarHorizon"
                     [branch] if (cover > 0.004)
                     {
                         float3 at = _WorldSpaceCameraPos + float3(dir.x, 0.0, dir.y) * t;
-                        half3 c = FarHaze(FarLit(FarFace, (half)v.z, CloudShadow(at)), normalize(-float3(dir.x, slope, dir.y)), t);
+                        half shade = CloudShadow(at);
+                        // up the slope from the shore (0) to the top (1)
+                        float foot = -eye / shore, high = (v.x * d - eye) / t, tall = max(high - foot, 1e-4), up = saturate((slope - foot) / tall);
+                        // a beach of 65 m, by its share of the pixel where it is thinner
+                        float deep = max(t - shore, 200.0);
+                        half sand = (half)saturate((65.0 - up * deep) / max(px / tall * deep, 30.0));
+                        half3 c = FarLit(FarFace(at.xz, up * (v.x * d + d * d / 12720000.0), sand), (half)v.z, shade);
+                        // its foot in the murk, as the models' (FarIsland.shader)
+                        half mist = 0.6h * (half)_FarMurk.x * (1.0h - sand) * (half)(1.0 - smoothstep(0.0, 0.7, up));
+                        c = LandVapour(lerp(c, FarMurk(), saturate(mist)), float3(at.x, up * (v.x * d + d * d / 12720000.0), at.z), true);
+                        c = FarHaze(c, normalize(-float3(dir.x, slope, dir.y)), t);
                         if (o.a < 0.01) first = min(first, shore);
                         o += float4(c, 1.0) * (cover * (1.0 - o.a));
                         if (o.a > 0.99) break;

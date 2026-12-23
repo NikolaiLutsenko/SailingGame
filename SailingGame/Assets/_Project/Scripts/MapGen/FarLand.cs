@@ -19,8 +19,7 @@ namespace SailingGame.MapGen
         public const float ModelReach = 6000f;
         /// <summary>Bearings round the horizon, ridges one behind another at a bearing, floats a texel.</summary>
         public const int Columns = 8192, Ridges = 6, Channels = 4;
-        /// <summary>Rows of the horizon: the ridges and, last, all of them as one for the sea's mirror.</summary>
-        public const int Rows = Ridges + 1;
+        public const int Rows = Ridges;
         /// <summary>The shadow's map: texels a side, the side, m.</summary>
         public const int ShadeSize = 512;
         public const float ShadeSide = 60000f;
@@ -30,9 +29,9 @@ namespace SailingGame.MapGen
         /// <summary>Where one layer of the horizon ends and the next begins, m (as FarLayers in FarIslands.hlsl). By distance, not
         /// by turn: a column's third ridge may be 20 km off and its neighbour's 35, and what is between them came out as a comb.</summary>
         static readonly float[] Layers = { 14000f, 18000f, 23000f, 29000f, 36000f };
-        const float MirrorFrom = 4000f;   // m
         static readonly float[] Hollow = { 100f, 320f }, HollowDeep = { 14f, 38f };   // the valleys darkened: the ground round, and how deep under it is whole, m
         const float Crowns = 9f;     // the woods on the ground, m
+        const float Broken = 0.5f;   // how deep the saddles of a low top are cut
         const float Eroded = 0.8f;   // the heights erosion leaves of a mountain's, against the terrain made whole
 
         /// <summary>The square of the world, m, where the terrain shows the land.</summary>
@@ -58,6 +57,9 @@ namespace SailingGame.MapGen
             internal int res;
             internal float[] h;             // m; under 0: water
             internal byte[] rock, sand, grass;   // 0…255, the rest is woods
+            internal byte[] wet;                 // how wet, as MapMoisture: 0 dry … 255
+            /// <summary>Its rock, as the terrain takes it (<see cref="RockRelief"/>).</summary>
+            public byte kind;
 
             internal float At(float px, float pz)
             {
@@ -80,7 +82,7 @@ namespace SailingGame.MapGen
 
             /// <summary>The whole island as triangles about its middle: x, y, z and normal x, y, z per vertex, its cover
             /// (rock, sand, grass, the light left in the valleys) and the indices.</summary>
-            public void Model(out float[] vertices, out byte[] cover, out int[] indices)
+            public void Model(out float[] vertices, out byte[] cover, out float[] moist, out int[] indices)
             {
                 var at = new int[res * res];
                 var list = new List<int>();
@@ -97,6 +99,7 @@ namespace SailingGame.MapGen
                     }
                 vertices = new float[list.Count * 6];
                 cover = new byte[list.Count * 4];
+                moist = new float[list.Count];
                 for (int n = 0; n < list.Count; n++)
                 {
                     int k = list[n], i = k % res, j = k / res;
@@ -106,6 +109,7 @@ namespace SailingGame.MapGen
                     int q = n * 6;
                     vertices[q] = x0 + i * cell - x; vertices[q + 1] = h[k]; vertices[q + 2] = z0 + j * cell - z;
                     vertices[q + 3] = -gx * up; vertices[q + 4] = up; vertices[q + 5] = -gz * up;
+                    moist[n] = wet[k] / 255f;
                     cover[n * 4] = rock[k]; cover[n * 4 + 1] = sand[k]; cover[n * 4 + 2] = grass[k]; 
                     float shut = 0f;   // how far it lies below the ground round it
                     for (int ring = 0; ring < 2; ring++)
@@ -181,6 +185,7 @@ namespace SailingGame.MapGen
             float most = 0f;
             for (int q = 0; q < n; q++) most = Math.Max(most, inland[q] * cell / k);
             var isle = New(index, p.x - r * cell, p.z - r * cell, cell, res);
+            float climate = MapMoisture.Climate * (2f * ((MapHash.Hash(isl.noiseSeed, 0xEC0UL) & 0xFFFF) / 65535f) - 1f);
             for (int j = 0; j < res; j++)
                 for (int i = 0; i < res; i++)
                 {
@@ -189,6 +194,10 @@ namespace SailingGame.MapGen
                     float v = k * isl.LandHeight((i - r) * cell / k, (j - r) * cell / k, Math.Max(0f, (inland[q] - 0.5f) * cell / k), most, cliff[q]);
                     if (v > s.peakKnee) v = s.peakKnee + (v - s.peakKnee) * s.peakSoften;   // as the terrain (ScaleUp)
                     if (v > 60f) v = 60f + (v - 60f) * Eroded;
+                    // the heads and saddles the terrain cuts into a low top: bare, it is a table against the sky
+                    float fx = p.x + (i - r) * cell, fz = p.z + (j - r) * cell;
+                    v *= 1f - Broken * MapMath.Smoothstep(12f, 50f, v) * (1f - MapMath.Smoothstep(250f, 500f, v))
+                         * MapMath.Saturate(0.5f + 0.9f * Noise2D.Fbm(p.seed + 21, fx / 700f, fz / 700f, 3));
                     isle.h[q] = v;
                 }
             for (int j = 1; j < res - 1; j++)
@@ -198,8 +207,16 @@ namespace SailingGame.MapGen
                     float v = isle.h[q];
                     if (v <= 0f) continue;
                     float gx = (isle.h[q + 1] - isle.h[q - 1]) / (2f * cell), gz = (isle.h[q + res] - isle.h[q - res]) / (2f * cell);
-                    isle.rock[q] = (byte)(255f * MapMath.Smoothstep(0.6f, 1.1f, (float)Math.Sqrt(gx * gx + gz * gz)));
+                    isle.rock[q] = (byte)(255f * MapMath.Smoothstep(0.8f, 1.3f, (float)Math.Sqrt(gx * gx + gz * gz)));
                     isle.sand[q] = (byte)(255f * (1f - MapMath.Smoothstep(2f, 5f, v)) * (1f - cliff[q]));
+                    // grass and woods by the terrain's rule (MapBiomes), its places by a noise of the island's own
+                    float px = isle.x0 + i * cell, pz = isle.z0 + j * cell;
+                    // how wet, as MapMoisture without the clouds on the tops
+                    float side2 = Math.Max(-1f, Math.Min(1f, ((px - p.x) * (float)Math.Cos(p.windAng) + (pz - p.z) * (float)Math.Sin(p.windAng)) / (p.radius * 0.6f)));
+                    float wet = MapMath.Saturate(0.5f + climate + MapMoisture.RainShadow * isl.exposure * MapMath.Smoothstep(MapMoisture.LowTop, MapMoisture.HighTop, p.peak) * side2);
+                    float veg = 0.5f + 0.5f * Noise2D.Fbm(p.seed, px / 260f, pz / 260f, 3);
+                    isle.grass[q] = (byte)(255f * Math.Max(MapMath.Smoothstep(isl.forest - 0.05f, isl.forest + 0.05f, veg), Open(Glade(p.seed, px, pz), wet)));
+                    isle.wet[q] = (byte)(255f * wet);
                 }
             for (int q = 0; q < n; q++) isle.h[q] += Crowns * MapMath.Smoothstep(2f, 8f, isle.h[q]) * (1f - isle.rock[q] / 255f);
             return isle;
@@ -216,6 +233,7 @@ namespace SailingGame.MapGen
             float mx = (float)Math.Round(p.x / own) * own, mz = (float)Math.Round(p.z / own) * own;   // as WorldTerrain lays it
             var isle = New(index, mx + map.origin, mz + map.origin, cell, res);
             isle.real = true;
+            var wet = map.Moisture;
             for (int j = 0; j < res; j++)
                 for (int i = 0; i < res; i++)
                 {
@@ -224,11 +242,205 @@ namespace SailingGame.MapGen
                     var b = (Biome)map.biome[from];
                     if (v > 0f && b == Biome.Forest) v += Crowns;
                     isle.h[q] = v;
-                    if (b == Biome.Rock || b == Biome.Cliff) isle.rock[q] = 255;
-                    else if (b == Biome.Grass) isle.grass[q] = 255;
-                    else if (b != Biome.Forest) isle.sand[q] = 255;
+                    // the shares of what is on the cells round it, the near ones more: by its own cell alone the edge of a wood
+                    // went in steps of 48 m
+                    float all = 0f, rocky = 0f, sandy = 0f, grassy = 0f;
+                    for (int w = -step; w <= step; w++)
+                        for (int u = -step; u <= step; u++)
+                        {
+                            int mi = i * step + u, mj = j * step + w;
+                            if (mi < 0 || mj < 0 || mi >= map.resolution || mj >= map.resolution) continue;
+                            int m = mj * map.resolution + mi;
+                            if (map.height[m] <= 0f) continue;
+                            float share = (step + 1 - Math.Abs(u)) * (step + 1 - Math.Abs(w));
+                            var on = (Biome)map.biome[m];
+                            all += share;
+                            if (on == Biome.Rock || on == Biome.Cliff) rocky += share;
+                            else if (on == Biome.Grass) grassy += share;
+                            else if (on != Biome.Forest) sandy += share;
+                        }
+                    if (all <= 0f) { sandy = all = 1f; }   // the sea floor by the shore
+                    isle.rock[q] = (byte)(255f * rocky / all);
+                    isle.sand[q] = (byte)(255f * sandy / all);
+                    float open = Open(Glade(p.seed, isle.x0 + i * cell, isle.z0 + j * cell), wet != null ? wet[from] : 0.5f);
+                    isle.grass[q] = (byte)(255f * Math.Max(grassy / all, open * (1f - (rocky + sandy) / all)));
+                    isle.wet[q] = (byte)(255f * (wet != null ? wet[from] : 0.5f));
                 }
             isles[index] = isle;
+        }
+
+        /// <summary>How open the woods are at a place, 0…≈0.7 (as IslandFlora.ForestCover: glades of 90…320 m).</summary>
+        static float Glade(ulong seed, float x, float z)
+        {
+            float n = 0.6f * Noise2D.Fbm(seed + 11, x / 320f, z / 320f, 2) + 0.3f * Noise2D.Fbm(seed + 12, x / 90f, z / 90f, 2);
+            return 0.7f * (1f - MapMath.Smoothstep(-0.3f, -0.12f, n));
+        }
+
+        /// <summary>A tree past the hole's rim: world x, z, the ground there, m, and where it grows (0 woods, 1 grass, 2 sand).</summary>
+        public struct FringeTree { public float x, z, y; public byte on; public uint dice; }
+        const float FringeWide = 700f, FringeStep = 8f;
+
+        /// <summary>The terrain's trees going on past its edge, fewer and fewer: without them the woods end in a straight line,
+        /// models on one side and their picture on the other.</summary>
+        public List<FringeTree> Fringe(Hole hole)
+        {
+            var list = new List<FringeTree>();
+            foreach (var isle in isles.Values)
+            {
+                if (isle.From(hole) > FringeWide || isle.Inside(hole)) continue;
+                float wide = (isle.res - 1) * isle.cell, reach = hole.half + FringeWide;
+                int i0 = (int)Math.Ceiling(Math.Max(isle.x0, hole.x - reach) / FringeStep), i1 = (int)(Math.Min(isle.x0 + wide, hole.x + reach) / FringeStep);
+                int j0 = (int)Math.Ceiling(Math.Max(isle.z0, hole.z - reach) / FringeStep), j1 = (int)(Math.Min(isle.z0 + wide, hole.z + reach) / FringeStep);
+                for (int j = j0; j < j1; j++)
+                    for (int i = i0; i < i1; i++)
+                    {
+                        float past = Math.Max(Math.Abs(i * FringeStep - hole.x), Math.Abs(j * FringeStep - hole.z)) - hole.half;
+                        if (past < 8f || past > FringeWide) continue;
+                        ulong hash = MapHash.Hash(0x307UL, ((ulong)(uint)i << 32) | (uint)j);
+                        float a = (hash & 0xFFFF) / 65535f, b = ((hash >> 16) & 0xFFFF) / 65535f, c = ((hash >> 32) & 0xFFFF) / 65535f;
+                        float keep = 1f - past / FringeWide;
+                        keep = (float)Math.Pow(keep, 1.5);
+                        if (c > keep) continue;
+                        float x = (i + a) * FringeStep, z = (j + b) * FringeStep, h = isle.At(x, z);
+                        if (h < 1.5f) continue;
+                        int q = (int)((z - isle.z0) / isle.cell + 0.5f) * isle.res + (int)((x - isle.x0) / isle.cell + 0.5f);
+                        if (isle.rock[q] > 128) continue;
+                        byte on = isle.sand[q] > 128 ? (byte)2 : isle.grass[q] > 115 ? (byte)1 : (byte)0;
+                        if (c > keep * (on == 0 ? 1f : on == 1 ? 0.25f : 0.1f)) continue;
+                        if (on == 0) h -= Crowns * MapMath.Smoothstep(2f, 8f, h);
+                        list.Add(new FringeTree { x = x, z = z, y = h, on = on, dice = (uint)(hash >> 40) });
+                    }
+            }
+            return list;
+        }
+
+        /// <summary>The woods' openness with their glades and their dryness (MapMoisture.Cover: down to 0.3 of the trees).</summary>
+        static float Open(float glade, float wet) => 1f - (1f - glade) * Math.Min(1f, MapMoisture.Cover(wet));
+
+        /// <summary>The map of the land that has models: texels a side, its side, m (about the hole's middle).</summary>
+        public const int LandSize = 1024;
+        public static float LandSide(Hole hole) => 2f * (hole.half + ModelReach);
+        /// <summary>The side of the wide map, all the land of the horizon, m.</summary>
+        public const float WideSide = 88000f;
+
+        /// <summary>The land round the hole for the sea's mirror and the models' own shadow: height and distance to the nearest
+        /// land, m, by rows of z. In the hole only the islands taken from their terrain, the same as it. It stands in the world:
+        /// nothing in it depends on the camera.</summary>
+        /// <param name="wide">the wide map, made before; null: this is the wide one</param>
+        public float[] LandMap(Hole hole, float[] wide, out float highest)
+        {
+            const int n = LandSize;
+            float side = wide != null ? LandSide(hole) : WideSide, texel = side / n, x0 = hole.x - side * 0.5f + texel * 0.5f, z0 = hole.z - side * 0.5f + texel * 0.5f;
+            var h = new float[n * n];
+            foreach (var isle in isles.Values)
+            {
+                if (!isle.real && isle.Inside(hole)) continue;
+                float across = (isle.res - 1) * isle.cell;
+                int i0 = Math.Max(0, (int)((isle.x0 - x0) / texel)), i1 = Math.Min(n - 1, (int)((isle.x0 + across - x0) / texel) + 1);
+                int j0 = Math.Max(0, (int)((isle.z0 - z0) / texel)), j1 = Math.Min(n - 1, (int)((isle.z0 + across - z0) / texel) + 1);
+                if (i0 > i1 || j0 > j1) continue;
+                Parallel.For(j0, j1 + 1, MapThreads.Options, j =>
+                {
+                    for (int i = i0; i <= i1; i++)
+                    {
+                        float px = x0 + i * texel, pz = z0 + j * texel;
+                        if (!isle.real && hole.Has(px, pz)) continue;
+                        h[j * n + i] = Math.Max(h[j * n + i], isle.At(px, pz));
+                    }
+                });
+            }
+            var land = new bool[n * n];
+            highest = 0f;
+            for (int k = 0; k < land.Length; k++) { land[k] = h[k] > 0f; highest = Math.Max(highest, h[k]); }
+            var o = new float[n * n * 2];
+            var away = new float[n * n];
+            if (highest > 0f) DistanceField.Compute(land, n, away, new int[n * n]);
+            for (int k = 0; k < land.Length; k++) { o[k * 2] = h[k]; o[k * 2 + 1] = highest > 0f ? away[k] * texel : side; }
+            // the nearest land may lie past this map's edge: a ray must not jump over it
+            if (wide != null)
+            {
+                float big = WideSide / n;
+                for (int k = 0; k < land.Length; k++)
+                {
+                    int i = Math.Max(0, Math.Min(n - 1, (int)((x0 + k % n * texel - hole.x) / big + n * 0.5f))), j = Math.Max(0, Math.Min(n - 1, (int)((z0 + k / n * texel - hole.z) / big + n * 0.5f)));
+                    // only where that edge is nearer than the land on the map: the wide map's distances are coarse
+                    int ki = k % n, kj = k / n;
+                    float rim = Math.Min(Math.Min(ki, n - 1 - ki), Math.Min(kj, n - 1 - kj)) * texel;
+                    if (o[k * 2 + 1] > rim) o[k * 2 + 1] = Math.Min(o[k * 2 + 1], Math.Max(rim, wide[(j * n + i) * 2 + 1] - 1.5f * big));
+                }
+            }
+            return o;
+        }
+
+        /// <summary>Where the fog gathers on land: how far a place lies below the ground 300 m round it, 0 on a ridge, 128 on a
+        /// plain, 255 in a valley. The size and place of the near <see cref="LandMap"/>; in the hole by the terrain itself.</summary>
+        /// <param name="near">the near land map</param>
+        /// <param name="terrain">the terrain's heights, null: none</param>
+        public static byte[] Hollows(Hole hole, float[] near, MapData terrain)
+        {
+            const int n = LandSize, reach = 7;   // two passes of a box: ≈ 300 m round
+            float side = LandSide(hole), texel = side / n, low = -side * 0.5f + texel * 0.5f;
+            var h = new float[n * n];
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++)
+                {
+                    float x = low + i * texel, z = low + j * texel, high = near[(j * n + i) * 2];
+                    if (terrain != null && Math.Abs(x) < hole.half && Math.Abs(z) < hole.half)
+                    {
+                        int a = (int)((x - terrain.origin) / terrain.cellSize + 0.5f), b = (int)((z - terrain.origin) / terrain.cellSize + 0.5f);
+                        if (a >= 0 && b >= 0 && a < terrain.resolution && b < terrain.resolution)
+                        {
+                            // over the last 300 m to the models' heights (their woods raised by the crowns): no step at the edge
+                            float inside = (hole.half - Math.Max(Math.Abs(x), Math.Abs(z))) / 300f, own = terrain.height[b * terrain.resolution + a];
+                            high = high > 0f ? high + (own - high) * Math.Min(1f, inside) : own;
+                        }
+                    }
+                    h[j * n + i] = Math.Max(0f, high);
+                }
+            var mean = (float[])h.Clone();
+            var line = new float[n * n];
+            for (int pass = 0; pass < 4; pass++)   // along x, along z, twice
+            {
+                bool across = (pass & 1) == 0;
+                var from = mean; var to = line;
+                Parallel.For(0, n, MapThreads.Options, r =>
+                {
+                    int At(int c) => across ? r * n + c : c * n + r;
+                    float sum = from[At(0)] * (reach + 1);
+                    for (int c = 1; c <= reach; c++) sum += from[At(c)];
+                    for (int c = 0; c < n; c++)
+                    {
+                        to[At(c)] = sum / (2 * reach + 1);
+                        sum += from[At(Math.Min(n - 1, c + reach + 1))] - from[At(Math.Max(0, c - reach))];
+                    }
+                });
+                mean = to; line = from;
+            }
+            var o = new byte[n * n];
+            for (int k = 0; k < o.Length; k++) o[k] = (byte)(255f * Math.Max(0f, Math.Min(1f, 0.5f + (mean[k] - h[k]) / 70f)));
+            return o;
+        }
+
+        /// <summary>The levels of a <see cref="LandMap"/> for the mirror's march: the highest ground and the nearest land of the
+        /// four below, not their means — a ray read from afar walked through an island's thin top (a tenth of the rays
+        /// missed: the pale stripes in the mirror).</summary>
+        public static List<float[]> Levels(float[] map)
+        {
+            var all = new List<float[]> { map };
+            for (int k = LandSize / 2; k >= 1; k /= 2)
+            {
+                var from = all[all.Count - 1];
+                var to = new float[k * k * 2];
+                for (int j = 0; j < k; j++)
+                    for (int i = 0; i < k; i++)
+                    {
+                        int a = (j * 4 * k + i * 2) * 2, b = a + 2, c = a + 4 * k, d = c + 2, q = (j * k + i) * 2;
+                        to[q] = Math.Max(Math.Max(from[a], from[b]), Math.Max(from[c], from[d]));
+                        to[q + 1] = Math.Min(Math.Min(from[a + 1], from[b + 1]), Math.Min(from[c + 1], from[d + 1]));
+                    }
+                all.Add(to);
+            }
+            return all;
         }
 
         Isle New(int index, float x0, float z0, float cell, int res)
@@ -236,8 +448,9 @@ namespace SailingGame.MapGen
             var p = world.islands[index];
             return new Isle
             {
+                kind = !RockRelief.Rocky(p.type) ? RockRelief.Limestone : p.volcano ? RockRelief.Basalt : RockRelief.Geology((int)(p.seed ^ (p.seed >> 32)), p.theme, 0),
                 index = index, x = p.x, z = p.z, radius = p.radius, x0 = x0, z0 = z0, cell = cell, res = res,
-                h = new float[res * res], rock = new byte[res * res], sand = new byte[res * res], grass = new byte[res * res],
+                h = new float[res * res], wet = new byte[res * res], rock = new byte[res * res], sand = new byte[res * res], grass = new byte[res * res],
             };
         }
 
@@ -248,7 +461,8 @@ namespace SailingGame.MapGen
         /// the distance of the shore before it, km. An island that has a model (nearer the hole than <see cref="ModelReach"/>) is in
         /// the last row only. <paramref name="top"/>, <paramref name="ridgeTop"/>: the highest slope of all and of the ridges.
         /// </summary>
-        public float[] Bake(float ox, float oz, Hole hole, float sunX, float sunY, float sunZ, out float top, out float ridgeTop)
+        /// <param name="eye">the camera's height, m: what stands highest against the sky is another place from above than from the sea</param>
+        public float[] Bake(float ox, float oz, float eye, Hole hole, float sunX, float sunY, float sunZ, out float top, out float ridgeTop)
         {
             var o = new float[Rows * Columns * Channels];
             var seen = new List<Isle>();
@@ -270,9 +484,10 @@ namespace SailingGame.MapGen
             Parallel.For(0, Columns, MapThreads.Options, c =>
             {
                 float az = ((c + 0.5f) / Columns - 0.5f) * 2f * (float)Math.PI, dx = (float)Math.Sin(az), dz = (float)Math.Cos(az);
-                // the layers, then the mirror's row
-                const int all = Ridges + 1;
-                float high = Nothing, score = 0f;
+                const int all = Ridges;
+                float high = Nothing;
+                Span<float> bestSeen = stackalloc float[Ridges];
+                bestSeen.Fill(-10f);
                 Span<float> best = stackalloc float[all], at = stackalloc float[all], shore = stackalloc float[all], sumW = stackalloc float[all], sumLit = stackalloc float[all];
                 for (int r = 0; r < all; r++) { best[r] = Nothing; at[r] = shore[r] = 20000f; sumW[r] = sumLit[r] = 0f; }
                 for (int n = 0; n < near.Length; n++)
@@ -282,39 +497,31 @@ namespace SailingGame.MapGen
                     float to = (isle.res - 1) * isle.cell, t0 = 0f, t1 = 1e9f;
                     Clip(isle.x0 - ox, isle.x0 + to - ox, dx, ref t0, ref t1);
                     Clip(isle.z0 - oz, isle.z0 + to - oz, dz, ref t0, ref t1);
-                    float shoreAt = 0f, land = -1e9f, step = isle.cell * 0.5f;
+                    float shoreAt = 0f, step = isle.cell * 0.5f;
                     for (float d = Math.Max(t0, 200f); d < t1; d += step)
                     {
                         float px = ox + dx * d, pz = oz + dz * d, h = isle.At(px, pz);
                         if (h <= 0f || hole.Has(px, pz)) continue;
-                        if (d - land > isle.cell * 1.5f) shoreAt = d;
-                        land = d;
+                        if (shoreAt == 0f) shoreAt = d;   // its first: a bay behind it is no gap in the silhouette
                         float t = (h - d * d / (2f * EarthR)) / d;
                         int layer = 0;
                         while (layer < Ridges - 1 && d > Layers[layer]) layer++;
                         high = Math.Max(high, t);
-                        bool own = !modelled[n] && t > best[layer];
-                        // the mirror holds one island a column: the highest as the water MirrorFrom before us sees it. By the
-                        // height from here a low near one gave way to a far one behind it, and its mirror had holes there
-                        float seenFrom = (t - Nothing) * d / Math.Max(d - MirrorFrom, 500f);
-                        if (!own && seenFrom <= score) continue;
+                        float seen2 = t - eye / d;
+                        bool own = !modelled[n] && t > Nothing && seen2 > bestSeen[layer];
+                        if (!own) continue;
                         float e = isle.cell, gx = (isle.At(px + e, pz) - isle.At(px - e, pz)) / (2f * e), gz = (isle.At(px, pz + e) - isle.At(px, pz - e)) / (2f * e);
                         float lit = Math.Max(0f, (sunY - gx * sunX - gz * sunZ) / (float)Math.Sqrt(1f + gx * gx + gz * gz));
-                        for (int k = 0; k < 2; k++)
-                        {
-                            int r = k == 0 ? layer : Ridges;
-                            if (k == 0 ? !own : seenFrom <= score) continue;
-                            float w = k == 0 ? t - best[r] : seenFrom - score;
-                            if (k == 1) score = seenFrom;
-                            sumW[r] += w; sumLit[r] += w * lit;
-                            best[r] = t; at[r] = d; shore[r] = shoreAt;
-                        }
+                        float w = Math.Min(0.003f, seen2 - bestSeen[layer]);
+                        bestSeen[layer] = seen2;
+                        sumW[layer] += w; sumLit[layer] += w * lit;
+                        best[layer] = t; at[layer] = d; shore[layer] = shoreAt;
                     }
                 }
                 tops[c] = high;
                 ridges[c] = Nothing;
                 for (int r = 0; r < Ridges; r++) ridges[c] = Math.Max(ridges[c], best[r]);
-                for (int r = 0; r <= Ridges; r++)
+                for (int r = 0; r < Ridges; r++)
                 {
                     int q = (r * Columns + c) * Channels;
                     o[q] = best[r]; o[q + 1] = at[r] * 0.001f; o[q + 2] = sumW[r] > 0f ? sumLit[r] / sumW[r] : 0f; o[q + 3] = shore[r] * 0.001f;
@@ -323,94 +530,6 @@ namespace SailingGame.MapGen
             top = ridgeTop = Nothing;
             foreach (float t in tops) top = Math.Max(top, t);
             foreach (float t in ridges) ridgeTop = Math.Max(ridgeTop, t);
-            return o;
-        }
-
-        public const int CrownsSize = 512;
-        const float CrownsSide = 256f;   // m, as in FarIsland.shader
-
-        /// <summary>The woods from above, a tile of <see cref="CrownsSide"/>: r the light (128 = the mean), g, b the crowns'
-        /// slope (128 = none), a how dry the crown is. Crowns of 7…14 m as domes, dark between them, in thicker and thinner groups.</summary>
-        public static byte[] CrownsTile()
-        {
-            const int n = CrownsSize, across = 40;
-            const float texel = CrownsSide / n, step = (float)n / across;
-            var h = new float[n * n];
-            var dry = new byte[n * n];
-            var rnd = new Random(307);
-            for (int cj = 0; cj < across; cj++)
-                for (int ci = 0; ci < across; ci++)
-                {
-                    float x = (ci + (float)rnd.NextDouble()) * step, z = (cj + (float)rnd.NextDouble()) * step;
-                    float r = (3.5f + 3.5f * (float)rnd.NextDouble()) / texel, top = 0.55f + 0.45f * (float)rnd.NextDouble();
-                    byte tone = (byte)rnd.Next(256);
-                    for (int j = (int)(z - r); j <= z + r; j++)
-                        for (int i = (int)(x - r); i <= x + r; i++)
-                        {
-                            float d = ((i - x) * (i - x) + (j - z) * (j - z)) / (r * r);
-                            if (d >= 1f) continue;
-                            int k = ((j + n) % n) * n + (i + n) % n;
-                            float v = top - 0.55f * d;
-                            if (v > h[k]) { h[k] = v; dry[k] = tone; }
-                        }
-                }
-            var light = new float[n * n];
-            double sum = 0;
-            for (int j = 0; j < n; j++)
-                for (int i = 0; i < n; i++)
-                {
-                    float u = i * 2f * (float)Math.PI / n, v = j * 2f * (float)Math.PI / n;
-                    float group = (float)(Math.Sin(3 * u + 2 * v + 1.3) + Math.Sin(-2 * u + 5 * v + 4.1) + Math.Sin(6 * u - v + 2.2) + Math.Sin(4 * u + 7 * v)) * 0.25f;
-                    sum += light[j * n + i] = (0.06f + (float)Math.Pow(h[j * n + i], 1.6)) * (1f + 0.35f * group);
-                }
-            float mean = (float)(sum / (n * n));
-            var o = new byte[n * n * 4];
-            byte B(float v) => (byte)Math.Max(0f, Math.Min(255f, v));
-            for (int j = 0; j < n; j++)
-                for (int i = 0; i < n; i++)
-                {
-                    int k = j * n + i;
-                    o[k * 4] = B(128f * light[k] / mean);
-                    o[k * 4 + 1] = B(128f + 400f * (h[j * n + (i + n - 1) % n] - h[j * n + (i + 1) % n]));
-                    o[k * 4 + 2] = B(128f + 400f * (h[(j + n - 1) % n * n + i] - h[(j + 1) % n * n + i]));
-                    o[k * 4 + 3] = dry[k];
-                }
-            return o;
-        }
-
-        public const int Sectors = 64;
-        const float SectorNear = 12000f, SeaRound = 3000f;   // as FarInMirror takes it; the sea round the point that finds all it mirrors, m
-
-        /// <summary>0…63 round the horizon, as FarSector in FarIslands.hlsl.</summary>
-        static int Sector(float x, float z)
-        {
-            float p = x / (Math.Abs(x) + Math.Abs(z) + 1e-6f);
-            return Math.Min((int)((z < 0f ? (p <= 0f ? -p : 4f - p) : 2f + p) * (Sectors / 4)), Sectors - 1);
-        }
-
-        /// <summary>The highest slope the sea may mirror an island at, by sectors of the horizon baked: where there is none
-        /// the sea's shader reads nothing.</summary>
-        public static float[] Mirrored(float[] baked)
-        {
-            var o = new float[Sectors];
-            for (int n = 0; n < Sectors; n++) o[n] = -1f;
-            const double turn = 2.0 * Math.PI / Columns;
-            int step = Columns / Sectors / 4;
-            for (int c = 0; c < Columns; c++)
-            {
-                int q = (Ridges * Columns + c) * Channels;
-                if (baked[q] <= -0.0035f) continue;
-                float d = Math.Max(baked[q + 1] * 1000f, SeaRound);
-                // nearer than SectorNear an island is seen aside of where it was baked, farther too
-                int wide = (int)(SeaRound * Math.Abs(1f / d - 1f / SectorNear) / turn) + step;
-                float v = baked[q] * d / Math.Max(d - SeaRound, d * 0.5f) + 0.008f;
-                for (int k = -wide; k < wide + step; k += step)
-                {
-                    double a = ((c + Math.Min(k, wide) + 0.5) / Columns - 0.5) * 2.0 * Math.PI;
-                    int n = Sector((float)Math.Sin(a), (float)Math.Cos(a));
-                    if (o[n] < v) o[n] = v;
-                }
-            }
             return o;
         }
 

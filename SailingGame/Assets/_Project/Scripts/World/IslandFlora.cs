@@ -1224,6 +1224,11 @@ namespace SailingGame.World
                 }
                 else { imp.Dispose(); imp = null; }
             }
+            if (FarWoods.Asked)
+            {
+                FarWoods.Bake(p => protos[p].lods[0], p => protos[p].mats, System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "Screenshots", "farwoods")));
+                Application.Quit();
+            }
         }
 
         FloraImpostors imp;
@@ -1530,8 +1535,27 @@ namespace SailingGame.World
                 System.Array.Copy(world, run.start, buf, n0, run.count);
                 counts[b] = n0 + run.count;
             }
+            // the woods going on past the terrain (FarIslands): impostors only, one by one — a few thousand
+            if (imp != null && Beyond != null && Core.GameSettings.ForestDensity > 0)
+                for (int q = 0; q < Beyond.Length; q++)
+                {
+                    ref var it = ref Beyond[q];
+                    float dx = it.x - cp.x, dy = it.y - cp.y, dz = it.z - cp.z, d2 = dx * dx + dy * dy + dz * dz;
+                    if (d2 > treeLod.z * treeLod.z) continue;
+                    var at = new Vector3(it.x, it.y + 6f, it.z);
+                    bool seen = true;
+                    for (int p = 0; p < 4 && seen; p++) seen = planes[p].GetDistanceToPoint(at) > -15f;
+                    // set into the ground by its bare trunk: they stand apart, and from afar a trunk is thinner than a pixel —
+                    // the crown was left floating in the sky. Thinned without growing: no closed canopy to keep here
+                    if (seen && FarKeep(q, Mathf.Sqrt(d2), it.proto, out _))
+                        imp.Add(it.x, it.y - BeyondSunk * protos[it.proto].lods[0].bounds.max.y * it.scale, it.z, it.scale, it.yaw, impSlice[it.proto]);
+                }
             imp?.Upload();
         }
+
+        /// <summary>Trees past the terrain's edge, scene coordinates (FarIslands); null: none.</summary>
+        internal static Instance[] Beyond;
+        const float BeyondSunk = 0.4f;   // of the height
 
         /// <summary>#295, distance thinning (Far Cry 5, Horizon Zero Dawn: far vegetation drawn sparser, each kept plant
         /// bigger so the crowns cover the same ground): a tree impostor beyond <see cref="ThinFrom"/> is kept with the share

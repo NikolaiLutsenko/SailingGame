@@ -87,6 +87,12 @@ namespace SailingGame.UI
             new Binding("clouds.show", "Показувати хмари", "toggle", 0f, 1f,
                 () => WeatherClouds.Instance != null ? (WeatherClouds.Instance.show ? 1f : 0f) : (float?)null,
                 v => WeatherClouds.Instance.show = v > 0.5f),
+            new Binding("far.murk", "Мряка на далеких островах: сила, %", "slider", 0f, 100f,
+                () => World.FarIslands.Shown ? World.FarIslands.Murk.x * 100f : (float?)null,
+                v => World.FarIslands.Murk = new Vector2(v * 0.01f, World.FarIslands.Murk.y)),
+            new Binding("far.murkLight", "Мряка на далеких островах: яскравість, %", "slider", 0f, 60f,
+                () => World.FarIslands.Shown ? World.FarIslands.Murk.y * 100f : (float?)null,
+                v => World.FarIslands.Murk = new Vector2(World.FarIslands.Murk.x, v * 0.01f)),
             new Binding("wind.speed", "Швидкість вітру, м/с", "slider", 0f, 25f, ReadWindSpeed, ApplyWindSpeed)
         }.ToArray();
 
