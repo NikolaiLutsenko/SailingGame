@@ -76,6 +76,7 @@ namespace SailingGame.Core
         static bool prepareNextMap = true, showCrew = true;
         static int islandCoarseness = 1;
         static int forestDensity = 3;
+        static int? forestOverride;
         static int shipMirror = DefaultShipMirror, islandMirror = DefaultIslandMirror;
         static int smokeQuality = HighSmoke, smokeMirror = SmokeMirrorShape, shadowQuality = DefaultShadowQuality;
         const string BuildPresetKey = "Settings.BuildGraphicsPreset";
@@ -222,7 +223,18 @@ namespace SailingGame.Core
         public static int ForestDensity
         {
             get => forestDensity;
-            set { forestDensity = Mathf.Clamp(value, 0, 3); PlayerPrefs.SetInt(ForestKey, forestDensity); }
+            set
+            {
+                SetForestDensity(Mathf.Clamp(value, 0, 3));
+                PlayerPrefs.SetInt(ForestKey, forestDensity);
+            }
+        }
+
+        static void SetForestDensity(int density)
+        {
+            if (forestDensity == density) return;
+            forestDensity = density;
+            World.IslandMap.Instance?.RefreshNextForest();
         }
 
         /// <summary>The islands' mesh: IslandMap.pixelError × this. At once on the terrain there is.</summary>
@@ -276,6 +288,7 @@ namespace SailingGame.Core
                         restAniso == preset.OtherAniso && shadowQuality == preset.Shadows && smokeMirror == preset.SmokeReflection &&
                         rippleReach == 300f && shipMirror == mirror && islandMirror == mirror &&
                         smokeQuality == (low ? LowSmoke : HighSmoke) && showCrew == !low &&
+                        forestDensity == (forestOverride ?? preset.Forest) &&
                         islandCoarseness == (number == GraphicsPresets.Medium || low ? 3 : 1))
                         return number;
                 }
@@ -299,6 +312,7 @@ namespace SailingGame.Core
                 PlayerPrefs.SetInt(ShipMirrorKey, shipMirror);
                 PlayerPrefs.SetInt(IslandMirrorKey, islandMirror);
                 PlayerPrefs.SetInt(IslandKey, islandCoarseness);
+                PlayerPrefs.SetInt(ForestKey, forestDensity);
                 PlayerPrefs.SetInt(ShowCrewKey, showCrew ? 1 : 0);
                 PlayerPrefs.SetFloat(RippleKey, rippleReach);
             }
@@ -327,6 +341,7 @@ namespace SailingGame.Core
             smokeMirror = preset.SmokeReflection;
             islandCoarseness = number == GraphicsPresets.Medium || low ? 3 : 1;
             showCrew = !low;
+            SetForestDensity(forestOverride ?? preset.Forest);
         }
 
         static int InitialBuildPreset()
@@ -345,7 +360,7 @@ namespace SailingGame.Core
                           $" | aniso sea {seaAniso}x rest {restAniso}x | ripples {(rippleReach == 0f ? "all" : rippleReach < 0f ? "off" : rippleReach.ToString("F0") + " m")}" +
                           $" | mirror ships {MirrorName(shipMirror)} islands {MirrorName(islandMirror)}" +
                           $" | ship panel {shipPanelScale * 100f:F0}% enemy panel {enemyPanelScale * 100f:F0}% minimap {minimapScale * 100f:F0}%" +
-                          $" | smoke {smokeQuality} mirror {MirrorName(smokeMirror)} | crew {(showCrew ? "on" : "off")}";
+                          $" | smoke {smokeQuality} mirror {MirrorName(smokeMirror)} | crew {(showCrew ? "on" : "off")} | forest {forestDensity}";
             Debug.Log(line);
             HitchLog.Write?.Invoke(line);
         }
@@ -374,8 +389,9 @@ namespace SailingGame.Core
 #endif
             capture = Array.Exists(args, a => a.StartsWith("-capture"));
             int fa = Array.IndexOf(args, "-forest");
-            bool forestArg = fa >= 0 && fa + 1 < args.Length && int.TryParse(args[fa + 1], out forestDensity);
-            forestDensity = forestArg ? Mathf.Clamp(forestDensity, 0, 3) : 3;
+            forestOverride = fa >= 0 && fa + 1 < args.Length && int.TryParse(args[fa + 1], out int density)
+                ? Mathf.Clamp(density, 0, 3) : (int?)null;
+            forestDensity = forestOverride ?? 3;
             ignored = capture || Array.Exists(args, a => a == "-arena");
             if (ignored)
             {
@@ -391,7 +407,7 @@ namespace SailingGame.Core
             prepareNextMap = PlayerPrefs.GetInt(PrepareMapKey, 1) != 0;
             showCrew = PlayerPrefs.GetInt(ShowCrewKey, 1) != 0;
             islandCoarseness = OneOf(IslandCoarseness, PlayerPrefs.GetInt(IslandKey, 1), 1);
-            if (!forestArg) forestDensity = Mathf.Clamp(PlayerPrefs.GetInt(ForestKey, 3), 0, 3);
+            forestDensity = forestOverride ?? Mathf.Clamp(PlayerPrefs.GetInt(ForestKey, 3), 0, 3);
             seaAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(SeaAnisoKey, 4), 4);
             restAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(RestAnisoKey, 16), 16);
             rippleReach = PlayerPrefs.GetFloat(RippleKey, 300f);
