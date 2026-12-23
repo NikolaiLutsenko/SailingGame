@@ -3,7 +3,7 @@
 #   .\lock.ps1 status
 #   .\lock.ps1 watch [-Once]                     live tables for the user: who holds, the queue, the games; redrawn on a change (Ctrl+C ends)
 #   Every acquire / run / launch / arena start: -Purpose "#N what" is shown there.
-#   Limits, minutes: run / acquire / series need -Minutes (1..30), counted from the moment the lock is taken; a run still
+#   Limits, minutes: run / acquire / series need -Minutes (1..30, a build 1..60), counted from the moment the lock is taken; a run still
 #   going then is killed (exit code 124), the lock is dropped. Waiting in the queue: -MaxWaitMin, at most 60.
 #   .\lock.ps1 run -Kind build|perf -Minutes <n> [-Series <id>] [-Wait] -Exe <program> [-Arguments "..."]   holds the lock while the program runs; its exit code passes through
 #   .\lock.ps1 acquire -Kind build|visual|perf|arena|series [-Minutes <n>] [-Series <id>] [-Wait] [-MaxWaitMin 60]   prints the lock id; holds until release or -Minutes
@@ -38,19 +38,19 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $copy = Split-Path $root -Leaf
-$buildsDir = Join-Path $root 'SailingGame\Builds'
 $dir = if ($env:SAILING_LOCK_DIR) { $env:SAILING_LOCK_DIR } else { Join-Path $env:LOCALAPPDATA 'SailingGame\locks' }
 $heldDir = Join-Path $dir 'held'
 $queueDir = Join-Path $dir 'queue'
 New-Item -ItemType Directory -Force $heldDir, $queueDir | Out-Null
-$limitMin = @{ wait = 60; run = 30; series = 30 }
+$limitMin = @{ wait = 60; build = 60; run = 30; series = 30 }
 $prio = @{ visual = 0; build = 1; perf = 2; arena = 2; series = 2 }
 # Lock without a process and without -Minutes: alive until release, at most this long from the take. Visual needs a process within 10 s (launch attaches it at once).
 $maxAgeSec = @{ visual = 10; arena = 60 }
 
+# UTF8 named: PowerShell 7 writes it without a BOM, and 5.1 (the watch window) would read that as ANSI.
 # PowerShell 7 reads ISO dates as DateTime, 5.1 as text. Always text here: a live lock is known by its exact procStart, or status drops it as dead.
 function Get-Json([string]$path) {
-    $o = Get-Content $path -Raw | ConvertFrom-Json
+    $o = Get-Content $path -Raw -Encoding UTF8 | ConvertFrom-Json
     foreach ($p in $o.PSObject.Properties) { if ($p.Value -is [datetime]) { $p.Value = $p.Value.ToString('o') } }
     $o
 }
@@ -103,7 +103,7 @@ function Get-Waiters {
     , $list
 }
 
-# Matrix: perf and arena conflict with everything; build and visual conflict only within one copy.
+# Matrix: perf and arena conflict with everything; build with any other build; build and visual only within one copy.
 # series: blocks perf, arena, build (any copy) and other series; visual passes between its runs; the owner's own perf and build\n# (they pass -Series <id>) go through, or a series that builds would wait for itself.
 function Test-Conflict($a, $b) {
     if ($b.kind -eq 'series') {
@@ -113,6 +113,7 @@ function Test-Conflict($a, $b) {
     }
     if ($a.kind -eq 'series') { return $b.kind -in 'perf', 'arena', 'series', 'build' }
     if ($a.kind -in 'perf', 'arena' -or $b.kind -in 'perf', 'arena') { return $true }
+    if ($a.kind -eq 'build' -and $b.kind -eq 'build') { return $true }
     return $a.copy -eq $b.copy
 }
 
@@ -133,13 +134,21 @@ function Get-Untracked($c, $held) {
         -not (Get-GameLock $_ $held) -and -not ($arenaHeld -and $_.CommandLine -match '\s-arena(\s|$)')
     })
     if ($c.kind -in 'perf', 'arena', 'series') { return $games }
-    return @($games | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($buildsDir, [StringComparison]::OrdinalIgnoreCase) })
+    $builds = Join-Path (Split-Path $root -Parent) "$($c.copy)\SailingGame\Builds\"
+    return @($games | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($builds, [StringComparison]::OrdinalIgnoreCase) })
+}
+
+# Who asks: Claude's session by its first 4 characters, Codex's thread as cx- and the last 4 (its ids start with the time, so the first ones repeat).
+function Get-Agent {
+    $codex = if ($env:CODEX_THREAD_ID) { $env:CODEX_THREAD_ID } else { $env:CODEX_SESSION_ID }
+    if ($codex) { return 'cx-' + ($codex -replace '^.*(.{4})$', '$1') }
+    "$env:CLAUDE_CODE_SESSION_ID" -replace '^(.{0,4}).*$', '$1'
 }
 
 function New-Entry([string]$kind, [string]$series, [string]$profile, [string]$purpose) {
     [pscustomobject]@{
         id = [guid]::NewGuid().ToString('N').Substring(0, 8)
-        agent = "$env:CLAUDE_CODE_SESSION_ID" -replace '^(.{0,4}).*$', '$1'
+        agent = Get-Agent
         kind = $kind; copy = $copy; series = $series; profile = $profile; purpose = $purpose
         prio = $prio[$kind]; waitPid = $PID; created = (Get-Date).ToString('o')
         proc = $null; procStart = $null; takenAt = $null; waitUntil = $null; reservedUntil = $null
@@ -156,6 +165,14 @@ function Get-Blockers($c, $held, $waiters) {
     # candidate's own series keeps out: it waits for the series to end, the series would wait for it (deadlock)
     $own = $held | Where-Object { $_.kind -eq 'series' -and $c.series -and $_.id -eq $c.series } | Select-Object -First 1
     $waiters = @($waiters | Where-Object { -not ($own -and (Test-Conflict $_ $own)) })
+    # a build of another copy that its own copy's game holds up does not hold up the rest
+    if ($c.kind -eq 'build') {
+        $waiters = @($waiters | Where-Object {
+            $w = $_
+            $w.kind -ne 'build' -or $w.copy -eq $c.copy -or
+                -not (@($held | Where-Object { Test-Conflict $w $_ }).Count -or @(Get-Untracked $w $held).Count)
+        })
+    }
     $blockers += @($waiters | Where-Object {
         $_.id -ne $c.id -and (Test-Conflict $c $_) -and ($_.prio -lt $c.prio -or ($_.prio -eq $c.prio -and $_.created -lt $c.created))
     } | ForEach-Object { "queued $($_.kind) $($_.copy) $($_.id)" })
@@ -220,7 +237,7 @@ function Test-Ours([int]$id) {
 
 # run, acquire and series-start must say how long they need.
 function Assert-Minutes([string]$kind) {
-    $max = if ($kind -eq 'series') { $limitMin.series } else { $limitMin.run }
+    $max = if ($limitMin.ContainsKey($kind)) { $limitMin[$kind] } else { $limitMin.run }
     if ($Minutes -lt 1 -or $Minutes -gt $max) { throw "set -Minutes 1..$max (how long this $kind needs once it has the lock)" }
 }
 
@@ -257,6 +274,12 @@ function Remove-Held([string]$id) {
     finally { Exit-Guard }
 }
 
+# How long the lock is held: m:ss, from an hour h:mm:ss.
+function Get-Elapsed($h) {
+    $t = (Get-Date) - [datetime]$h.takenAt
+    if ($t.TotalHours -ge 1) { '{0}:{1:mm\:ss}' -f [math]::Floor($t.TotalHours), $t } else { '{0}:{1:00}' -f $t.Minutes, $t.Seconds }
+}
+
 function Show-Status {
     Enter-Guard
     try {
@@ -267,7 +290,7 @@ function Show-Status {
     finally { Exit-Guard }
     if (-not $held.Count) { Write-Host 'no locks held' }
     foreach ($h in $held) {
-        $state = if ($h.proc) { "pid $($h.proc)" } else { "until released, since $($h.created)" }
+        $state = "for $(Get-Elapsed $h), " + $(if ($h.proc) { "pid $($h.proc)" } else { "until released, since $($h.created)" })
         Write-Host ("{0} {1} {2} {3} {4} {5}" -f $h.id, $h.kind, $h.copy, $(if ($h.series) { "series=$($h.series)" } else { '' }), $(if ($h.profile) { "profile=$($h.profile)" } else { '' }), $state)
     }
     foreach ($w in $waiters) { Write-Host ("queued {0} {1} {2} since {3}" -f $w.id, $w.kind, $w.copy, $w.created) }
@@ -326,12 +349,12 @@ function Add-BuildSeconds([string]$key, [int]$seconds) {
     $last = @(@(Get-BuildSeconds $key) + $seconds | Select-Object -Last 5)
     Set-Content (Join-Path $timesDir "$key.txt") $last
 }
-# "~45%" of the median build; without history yet, the time gone (m:ss).
+# "~45%" of the median build; nothing without history yet.
 function Get-Progress($h) {
     if (-not ($h.buildKey -and $h.proc)) { return '' }
     $gone = ((Get-Date) - [datetime]$h.takenAt).TotalSeconds
     $past = @(Get-BuildSeconds $h.buildKey | Sort-Object)
-    if (-not $past.Count) { return '{0}:{1:00}' -f [math]::Floor($gone / 60), [math]::Floor($gone % 60) }
+    if (-not $past.Count) { return '' }
     '~{0}%' -f [math]::Min(99, [math]::Floor(100 * $gone / [math]::Max(1, $past[[math]::Floor($past.Count / 2)])))
 }
 
@@ -369,14 +392,14 @@ function Get-View([int]$width) {
     Enter-Guard
     try { $held = Get-Held; $waiters = Get-Waiters }
     finally { Exit-Guard }
-    # a running build's percent moves with no file change
-    $script:redrawSec = if ($held | Where-Object { $_.buildKey -and $_.proc }) { 5 } else { 60 }
+    # the time held and a build's percent move with no file change
+    $script:redrawSec = if ($held.Count) { 5 } else { 60 }
     $lines = @('ЗАРАЗ ТРИМАЮТЬ')
     if ($held.Count) {
         $rows = @($held | Sort-Object takenAt, created | ForEach-Object {
-            , @("$($_.kind) $(Get-Progress $_)", (Get-CopyName $_.copy), $(if ($_.agent) { $_.agent } else { '?' }), (Get-Time $_.created), (Get-Time $_.takenAt), (Get-Limit $_), "$(Get-Purpose $_)  [$($_.id)]")
+            , @("$($_.kind) $(Get-Progress $_)", (Get-CopyName $_.copy), $(if ($_.agent) { $_.agent } else { '?' }), (Get-Time $_.created), (Get-Time $_.takenAt), (Get-Elapsed $_), (Get-Limit $_), "$(Get-Purpose $_)  [$($_.id)]")
         })
-        $lines += Format-Table2 @('тип', 'копія', 'агент', 'поставлено', 'взято', 'таймаут', 'мета') @(6, 5, 5, 10, 10, 15, 0) $rows $width
+        $lines += Format-Table2 @('тип', 'копія', 'агент', 'поставлено', 'взято', 'триває', 'таймаут', 'мета') @(6, 5, 7, 10, 10, 7, 15, 0) $rows $width
     }
     else { $lines += '  вільно' }
     $lines += @('', 'ЧЕРГА')
@@ -387,7 +410,7 @@ function Get-View([int]$width) {
             $blockers = (Get-Blockers $_ $held $waiters) -join '; '
             , @($i, $_.kind, (Get-CopyName $_.copy), $(if ($_.agent) { $_.agent } else { '?' }), (Get-Time $_.created), (Get-Time $_.waitUntil), $blockers, "$(Get-Purpose $_)  [$($_.id)]")
         })
-        $lines += Format-Table2 @('№', 'тип', 'копія', 'агент', 'поставлено', 'чекає до', 'чекає на', 'мета') @(2, 6, 5, 5, 10, 10, 0, 0) $rows $width
+        $lines += Format-Table2 @('№', 'тип', 'копія', 'агент', 'поставлено', 'чекає до', 'чекає на', 'мета') @(2, 6, 5, 7, 10, 10, 0, 0) $rows $width
     }
     else { $lines += '  порожня' }
     $lines += @('', 'ЗАПУЩЕНІ ІГРИ')
