@@ -93,6 +93,8 @@ namespace SailingGame.Core
         /// <summary>What the sound is multiplied by: the slider squared, the ear hears loudness so more evenly.</summary>
         public static float Loudness => volume * volume;
 
+        internal static bool AudioMutedForRun { get; private set; }
+
         public static int FrameRateLimit
         {
             get => frameRateLimit;
@@ -388,6 +390,13 @@ namespace SailingGame.Core
             BuildQuality = GraphicsPresets.Medium;
 #endif
             capture = Array.Exists(args, a => a.StartsWith("-capture"));
+            AudioMutedForRun = capture || Array.IndexOf(args, "-muteAudio") >= 0 || Array.IndexOf(args, "-checklist") >= 0;
+            if (AudioMutedForRun)
+            {
+                AudioListener.volume = 0f;
+                AudioListener.pause = true;
+                Debug.Log("[Audio] Disabled for this run");
+            }
             int fa = Array.IndexOf(args, "-forest");
             forestOverride = fa >= 0 && fa + 1 < args.Length && int.TryParse(args[fa + 1], out int density)
                 ? Mathf.Clamp(density, 0, 3) : (int?)null;
@@ -400,6 +409,7 @@ namespace SailingGame.Core
                 return;
             }
             volume = Mathf.Clamp01(PlayerPrefs.GetFloat(VolumeKey, 1f));
+            if (!AudioMutedForRun) AudioListener.volume = Loudness;
             vsync = PlayerPrefs.GetInt(VSyncKey, 0) != 0;
             frameRateLimit = OneOf(FrameRateLimits, PlayerPrefs.GetInt(FrameRateKey, DefaultFrameRateLimit), DefaultFrameRateLimit);
             antiAliasing = OneOf(AntiAliasingLevels, PlayerPrefs.GetInt(AntiAliasingKey, DefaultAntiAliasing), DefaultAntiAliasing);
