@@ -22,7 +22,8 @@ Shader "Hidden/SailingGame/FarIsland"
         float4 _FarLayers;   // the terrain's layers of the island's rock and sand
 
         struct A { float3 pos : POSITION; float3 n : NORMAL; half4 cover : COLOR; float2 wet : TEXCOORD0; };
-        struct V2F { float4 pos : SV_POSITION; float3 at : TEXCOORD0; float3 n : TEXCOORD1; half4 cover : TEXCOORD2; half wet : TEXCOORD3; };
+        // centroid: with MSAA a small triangle's values were taken outside of it — sand over 1, bright blinking squares (2026-12-23)
+        struct V2F { float4 pos : SV_POSITION; centroid float3 at : TEXCOORD0; centroid float3 n : TEXCOORD1; centroid half4 cover : TEXCOORD2; centroid half wet : TEXCOORD3; };
 
         V2F Vert(A v)
         {
@@ -31,13 +32,13 @@ Shader "Hidden/SailingGame/FarIsland"
             // at the terrain's edge down to its ground (the woods' height off), and on under it: no gap to look into
             float2 rim = abs(o.at.xz - _FarHole.xy);
             float past = max(rim.x, rim.y) - _FarHole.z;
-            o.at.y -= 9.0 * (1.0 - max(v.cover.r, max(v.cover.g, v.cover.b))) * saturate(1.0 - past / 100.0) + 0.3 * clamp(-past, 0.0, 100.0);
+            if (_FarFlip < 0.5) o.at.y -= 9.0 * (1.0 - max(v.cover.r, max(v.cover.g, v.cover.b))) * saturate(1.0 - past / 100.0) + 0.3 * clamp(-past, 0.0, 100.0);
             float2 off = o.at.xz - _WorldSpaceCameraPos.xz;
             o.at.y -= dot(off, off) / (2.0 * 6360000.0);   // the Earth's curve
             o.n = v.n;
             o.cover = v.cover;
             o.wet = (half)v.wet.x;
-            o.pos = TransformWorldToHClip(o.at);
+            o.pos = TransformWorldToHClip(_FarFlip > 0.5 ? float3(o.at.x, -o.at.y, o.at.z) : o.at);
             o.pos.z = FarDepth(o.pos.z, o.pos.w);
             return o;
         }
@@ -45,7 +46,8 @@ Shader "Hidden/SailingGame/FarIsland"
         void Cut(float3 at)
         {
             float2 off = abs(at.xz - _FarHole.xy);
-            clip(max(off.x, off.y) < _FarHole.z - 60.0 ? -1.0 : at.y);
+            // a little past the water's line, or a pale strip shows along it; upside down with the terrain's part too
+            clip(_FarFlip < 0.5 && max(off.x, off.y) < _FarHole.z - 60.0 ? -1.0 : at.y + 0.002 * distance(at.xz, _WorldSpaceCameraPos.xz));
         }
 
         float Lumps(float2 p) { return FarPatch(p); }
@@ -63,16 +65,7 @@ Shader "Hidden/SailingGame/FarIsland"
             return SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, xz * _IslandLayerST[1].x * 0.2317, has ? a : 1.0).rgb * (half3)(has ? _IslandAltTint[((uint)a - 16u) & 15u].rgb : _IslandLayerTint[1].rgb);
         }
 
-        ENDHLSL
-
-        Pass
-        {
-            Tags { "LightMode" = "UniversalForward" }
-            ZWrite On
-            HLSLPROGRAM
-            #pragma vertex Vert
-            #pragma fragment Frag
-            half4 Frag(V2F i) : SV_Target
+            half4 Lit(V2F i) : SV_Target
             {
                 Cut(i.at);
                 float3 to = _WorldSpaceCameraPos - i.at;
@@ -133,7 +126,7 @@ Shader "Hidden/SailingGame/FarIsland"
                 half reached = FarSunShade(i.at + float3(0, 6, 0)), through = (1.0h - shut) * reached;
                 half sun = faced * (1.0h - 0.85h * shut) * reached;
                 half cloud = CloudShadow(i.at);
-                half3 c = albedo * 0.96h * (_MainLightColor.rgb * CloudGapTint(cloud) * (cloud * sun) + SampleSH((half3)n) * hollow) * i.cover.a;
+                half3 c = albedo * 0.96h * (_MainLightColor.rgb * CloudGapTint(cloud) * (cloud * sun) + FarSH((half3)n) * hollow) * i.cover.a;
                 // the sun through the leaves, as FloraImpostor.shader
                 half toSun = (half)saturate(dot(-to / way, _MainLightPosition.xyz));
                 toSun *= toSun;
@@ -148,6 +141,67 @@ Shader "Hidden/SailingGame/FarIsland"
                 mist *= (half)_FarMurk.x * past * (0.5h + i.wet) * (1.0h - 0.6h * sand) * lerp(1.0h, 0.6h, (half)saturate(_MainLightPosition.y * 1.5)) * (1.5h - (half)abs(to.y) / (half)way);
                 c = LandVapour(lerp(c, FarMurk(), saturate(mist)), i.at);
                 return half4(FarHaze(c, to / way, way), 1.0h);
+            }
+        ENDHLSL
+
+        Pass
+        {
+            Tags { "LightMode" = "UniversalForward" }
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Lit
+            ENDHLSL
+        }
+        // upside down, for the sea's mirror (FarIslands.Flip)
+        Pass
+        {
+            Name "Flipped"
+            Tags { "LightMode" = "FarFlipped" }
+            Cull Front
+            ZWrite On
+            HLSLPROGRAM
+            #pragma vertex VertFlipped
+            #pragma fragment Frag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+            // the light of the horizon's silhouettes, no plants or layers; near by the frame's own colour over it (Frag)
+            V2F VertFlipped(A v)
+            {
+                V2F o = Vert(v);
+                o.wet = (half)saturate(dot(normalize(o.n), _MainLightPosition.xyz)) * FarSunShade(o.at + float3(0, 6, 0));   // sunlit
+                return o;
+            }
+            half4 Frag(V2F i) : SV_Target
+            {
+                Cut(i.at);
+                i.cover = saturate(i.cover);
+                i.wet = saturate(i.wet);
+                float way = distance(i.at, _WorldSpaceCameraPos);
+                // the same place upright in the frame, with its woods and rocks: smooth, it stood out beside the near land's
+                // mirror (the user, 2026-12-23). Farther than a few km the shape is enough
+                half known = 0.0h;
+                half3 seen = 0.0h;
+                [branch] if (way < 8000.0)
+                {
+                    float4 cs = TransformWorldToHClip(i.at);
+                    float2 uv = ComputeScreenPos(cs).xy / max(cs.w, 1e-3);
+                    [branch] if (cs.w > 0.0 && all(uv > 0.0) && all(uv < 1.0))
+                    {
+                        // a ship before it, or a nearer slope: not this land. The model is coarse, so with room to spare
+                        float eye = LinearEyeDepth(SampleSceneDepth(uv), _ZBufferParams);
+                        float2 toEdge = saturate(min(uv, 1.0 - uv) / 0.06);
+                        known = (half)(saturate(3.0 - abs(eye - cs.w) / (15.0 + 0.04 * cs.w)) * toEdge.x * toEdge.y * smoothstep(8000.0, 4000.0, way));
+                        seen = SampleSceneColor(uv);
+                    }
+                }
+                half3 c = 0.0h;
+                [branch] if (known < 0.99h)
+                {
+                    half spots = (half)(0.7 + 0.35 * Lumps(i.at.xz / 14.0 + i.at.y / 9.0) + 0.25 * Lumps(i.at.xz / 60.0));
+                    c = LandVapour(FarLit(i.cover.rgb, i.wet, CloudShadow(i.at)) * lerp(spots, 1.0h, i.cover.g), i.at);
+                }
+                return lerp(half4(c, 1.0h) * FarClear(way), half4(seen, 1.0h), known);   // the haze: the mirrored sky's own
             }
             ENDHLSL
         }

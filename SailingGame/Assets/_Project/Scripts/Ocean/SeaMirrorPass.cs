@@ -92,6 +92,7 @@ namespace SailingGame.Ocean
         {
             var resources = frame.Get<UniversalResourceData>();
             var camera = frame.Get<UniversalCameraData>();
+            World.FarIslands.Flip(graph, camera);
             int divisor = SeaMirrorTuning.Divisor;
             int w = (camera.cameraTargetDescriptor.width + divisor - 1) / divisor, h = (camera.cameraTargetDescriptor.height + divisor - 1) / divisor;
 

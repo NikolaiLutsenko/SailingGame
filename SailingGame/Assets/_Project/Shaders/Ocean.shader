@@ -306,7 +306,6 @@ Shader "SailingGame/Ocean"
                 [branch] if (_NightSky.x > 0.0)   // the northern lights (M17.14)
                     skyMirror += AuroraLight(R, 1.0 + 4.0 * saturate(roughness * 3.0));
                 half3 reflection = CloudReflectionMap(posWS, R, skyMirror) * _ReflectionStrength;   // #118: from the mirror maps
-                [branch] if (_FarInfo.w > 0.5) reflection = FarInMirror(posWS, R, reflection);   // the islands past the terrain (M22.10)
                 // Under a cloud's shadow the sea's mirror dims a little too: far away the sea is almost all reflection,
                 // and the clouds' shadows vanished there (2026-12-09; 0.6 before the clouds were mirrored)
                 // (toward the sun more: the glow round it, mirrored at full in the shade, read as sunshine; 2026-12-10, the user)
@@ -461,13 +460,22 @@ Shader "SailingGame/Ocean"
                 half3 color = lerp(underwater, reflection, fresnel);
                 // #294, B: the islands, ships and smoke from the buffer, the light on this pixel's own ripples kept (Fresnel)
                 half4 mirrored = 0.0h;   // the islands' and ships' part of this pixel: rgb their light, a how much
+                // the islands past the terrain (M22.10): upside down under the water. They stand a degree over the horizon: far away
+                // a ripple would throw the look past them, there the sea is the mean of many
+                [branch] if (_FarInfo.w > 0.5 && V.y < _FarFlipInfo.x * length(V.xz))   // by the horizon only: most of the sea is out here
+                {
+                    half4 flipped = FarFlipped(posWS, reflect(-V, normalize(lerp(N, float3(0.0, 1.0, 0.0), lerp(_OceanShipMirrorCalm, 0.955, smoothstep(1200.0, 3500.0, dist))))));
+                    flipped.rgb *= _ReflectionStrength;
+                    color = OceanLayMirror(color, underwater, flipped, mirFresnel);
+                    mirrored = flipped * mirFresnel;
+                }
                 [branch] if (_SeaMirrorOn != 0)
                 {
                     half4 scene, smoke;
                     OceanReadMirror(i.positionCS.xy, posWS, V, Nm, scene, smoke);
                     color = OceanLayMirror(color, underwater, scene, mirFresnel);
                     color = OceanLayMirror(color, underwater, smoke * (1.0h - 0.4h * (half)pitted), OceanSmokeFresnel(fresnel));
-                    mirrored = scene * (mirFresnel * (1.0h - smoke.a * (1.0h - 0.4h * (half)pitted)));
+                    mirrored = (scene * mirFresnel + mirrored * (1.0h - scene.a)) * (1.0h - smoke.a * (1.0h - 0.4h * (half)pitted));
                 }
 
                 // --- Sunlit water (2026-12-10, the user: not darker shadows but lighter water in the sun): sunlight that

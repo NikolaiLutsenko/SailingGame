@@ -1,3 +1,7 @@
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
+using UnityEngine.Rendering.Universal;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -56,9 +60,9 @@ namespace SailingGame.World
         // ---- the scene
 
         static readonly int HorizonId = Shader.PropertyToID("_FarHorizon"), HorizonWasId = Shader.PropertyToID("_FarHorizonWas"),
-            OriginId = Shader.PropertyToID("_FarOrigin"), InfoId = Shader.PropertyToID("_FarInfo"), SkyId = Shader.PropertyToID("_FarSky"), BandId = Shader.PropertyToID("_FarBand"),
+            OriginId = Shader.PropertyToID("_FarOrigin"), InfoId = Shader.PropertyToID("_FarInfo"), SkyUpId = Shader.PropertyToID("_FarSkyUp"), SkySideId = Shader.PropertyToID("_FarSkySide"), FlipId = Shader.PropertyToID("_FarFlip"), FlippedId = Shader.PropertyToID("_FarFlipped"), FlipInfoId = Shader.PropertyToID("_FarFlipInfo"), BandId = Shader.PropertyToID("_FarBand"),
             HoleId = Shader.PropertyToID("_FarHole"), SunId = Shader.PropertyToID("_WeatherSunDir"),
-            LandId = Shader.PropertyToID("_FarLand"), LandWideId = Shader.PropertyToID("_FarLandWide"), LandRectId = Shader.PropertyToID("_FarLandRect");
+            LandId = Shader.PropertyToID("_FarLand"), LandRectId = Shader.PropertyToID("_FarLandRect");
 
         /// <summary>The islands' shadow on the sea (r, g: the light left) and its place as _CloudShadowRect; null: none.</summary>
         internal static Texture2D ShadeMap { get; private set; }
@@ -70,7 +74,7 @@ namespace SailingGame.World
         readonly Color[] light = new Color[5];
 
         /// <summary>For the performance sweep.</summary>
-        internal static bool SweepHidden, SweepNoModels, SweepNoMirror, SweepNoShade, SweepNoVapour, SweepNearPlane;
+        internal static bool SweepHidden, SweepNoModels, SweepNoMirror, SweepNoShade, SweepNoVapour, SweepNearPlane, SweepNoShoals, SweepFlipUnread;
 
         sealed class Baked { public ushort[] horizon; public byte[] shade; public Vector2 at; public Vector3 sun; public float top, ridgeTop; public long ms; }
 
@@ -88,7 +92,7 @@ namespace SailingGame.World
         float bakedEye;
         float fade = 1f, top = FarLand.Nothing, ridgeTop = FarLand.Nothing, wasRidgeTop = FarLand.Nothing;
         bool begun, shown;
-        ushort[][] land2, landWide;     // FarLand.LandMap as halves, by levels
+        ushort[][] land2;     // FarLand.LandMap as halves, by levels
         byte[] hollows;                 // FarLand.Hollows
         static readonly int HollowId = Shader.PropertyToID("_LandHollow"), HollowRectId = Shader.PropertyToID("_LandHollowRect");
         float landTop;
@@ -104,6 +108,7 @@ namespace SailingGame.World
             set => murk = value;
         }
         static Vector2 murk = new Vector2(0.44f, 0.2f);   // the user, by the sliders, 2026-12-23
+        bool noShoals;
         float foggy;   // 0…1, faded as the sea's fog: a pale vapour over all the land instead (WeatherFog.hlsl LandVapour)
         static readonly int VapourId = Shader.PropertyToID("_LandVapour");
         static readonly int MurkId = Shader.PropertyToID("_FarMurk");
@@ -148,7 +153,6 @@ namespace SailingGame.World
                         {
                             ushort[][] Halves(float[] m) => FarLand.Levels(m).ConvertAll(o => { var h = new ushort[o.Length]; for (int i = 0; i < o.Length; i++) h[i] = Mathf.FloatToHalf(o[i]); return h; }).ToArray();
                             var wide = mine.Result.LandMap(hole, null, out landTop);
-                            landWide = Halves(wide);
                             var near = mine.Result.LandMap(hole, wide, out float top2);
                             land2 = Halves(near);
                             hollows = FarLand.Hollows(hole, near, terrain);
@@ -184,7 +188,8 @@ namespace SailingGame.World
             if (SweepNearPlane) cam.farClipPlane = 8000f;   // the scene's own
             else if (cam.farClipPlane < SeeFar) cam.farClipPlane = SeeFar;
             RenderSettings.ambientProbe.Evaluate(Around, light);
-            Shader.SetGlobalVector(SkyId, (Vector4)light[0] * 0.5f + (Vector4)(light[1] + light[2] + light[3] + light[4]) * 0.125f);
+            Shader.SetGlobalVector(SkyUpId, Vector4.Max(light[0], Vector4.zero));
+            Shader.SetGlobalVector(SkySideId, Vector4.Max((light[1] + light[2] + light[3] + light[4]) * 0.25f, Vector4.zero));
             var at = new Vector2(cam.transform.position.x, cam.transform.position.z);
             var fog = Weather.FogEffect.Instance;
             foggy = Mathf.MoveTowards(foggy, fog == null || !fog.On ? 0f : fog.level == Weather.FogLevel.Light ? 0.6f : 1f, Time.unscaledDeltaTime * 0.5f);
@@ -209,10 +214,13 @@ namespace SailingGame.World
             }
             fade = Mathf.Min(1f, fade + Time.unscaledDeltaTime / FadeFor);
             bool on = shown && !SweepHidden;
+            mirrored = on && !SweepNoMirror && SailingGame.Core.GameSettings.IslandMirror > 0;
             float highest = Mathf.Max(ridgeTop, fade < 1f ? wasRidgeTop : FarLand.Nothing);
-            Shader.SetGlobalVector(InfoId, new Vector4(on ? 1f : 0f, fade, top, on && !SweepNoMirror ? 1f : 0f));
+            Shader.SetGlobalVector(InfoId, new Vector4(on ? 1f : 0f, fade, top, mirrored && !SweepFlipUnread ? 1f : 0f));
+            Shader.SetGlobalVector(FlipInfoId, new Vector4(Mathf.Max(top, highest) * 1.1f + 0.03f + eye / 1500f, 0f));
             bandRenderer.enabled = on && highest > FarLand.Nothing;
             band.SetVector(BandId, new Vector4(-Mathf.Max(cam.transform.position.y, 0f) / FarLand.ModelReach - 0.002f, highest * 1.05f + 0.002f));
+            if (SweepNoShoals != noShoals) Shader.SetGlobalVector(HoleId, new Vector4(0f, 0f, (noShoals = SweepNoShoals) ? 1e6f : hole.half));
             foreach (var m in models) if (m.activeSelf == (SweepHidden || SweepNoModels)) m.SetActive(!m.activeSelf);
         }
 
@@ -295,6 +303,7 @@ namespace SailingGame.World
             band = Own(new Material(Resources.Load<Shader>("FarHorizon")));
             bandRenderer = Renderer("Horizon", ring, band, Vector3.zero);
             bandRenderer.enabled = false;
+            current = this;
 
             var look = Resources.Load<Shader>("FarIsland");
             Texture woods = Resources.Load<Texture2DArray>("FarWoodsColor"), shape = Resources.Load<Texture2DArray>("FarWoodsShape");
@@ -311,16 +320,12 @@ namespace SailingGame.World
             var map = Own(new Texture2D(FarLand.LandSize, FarLand.LandSize, TextureFormat.RGHalf, true, true) { name = "Far land", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear });
             for (int m = 0; m < land2.Length; m++) map.SetPixelData(land2[m], m);
             map.Apply(false, true);
-            var all = Own(new Texture2D(FarLand.LandSize, FarLand.LandSize, TextureFormat.RGHalf, true, true) { name = "Far land, wide", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear });
-            for (int m = 0; m < landWide.Length; m++) all.SetPixelData(landWide[m], m);
-            all.Apply(false, true);
             var low = Own(new Texture2D(FarLand.LandSize, FarLand.LandSize, TextureFormat.R8, false, true) { name = "Land hollows", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear });
             low.SetPixelData(hollows, 0);
             low.Apply(false, true);
             Shader.SetGlobalTexture(HollowId, low);
-            land2 = landWide = null;
+            land2 = null;
             hollows = null;
-            Shader.SetGlobalTexture(LandWideId, all);
             float landSide = FarLand.LandSide(hole);
             Shader.SetGlobalTexture(LandId, map);
             Shader.SetGlobalVector(LandRectId, new Vector4(-landSide * 0.5f, -landSide * 0.5f, 1f / landSide, landTop));
@@ -371,10 +376,58 @@ namespace SailingGame.World
             return r;
         }
 
+        // --- Upside down, for the sea's mirror (FarIslands.hlsl FarFlipped)
+        const int FlipDivisor = 2;   // of the screen's sides; its edges smoothed (MSAA), or on calm water they were steps (the user, 2026-12-23)
+        static FarIslands current;
+        bool mirrored;
+        MaterialPropertyBlock flip;
+        readonly Plane[] seen = new Plane[6];
+
+        sealed class FlipData { public FarIslands far; public readonly List<MeshRenderer> models = new List<MeshRenderer>(); public bool band; }
+
+        /// <summary>Draws the far islands with their feet up under the sea, for the sea's pixels to read (SeaMirrorPass, before the sea).</summary>
+        internal static void Flip(RenderGraph graph, UniversalCameraData camera)
+        {
+            var far = current;
+            if (far == null || !far.mirrored) return;
+            var size = camera.cameraTargetDescriptor;
+            int w = Mathf.Max(1, size.width / FlipDivisor), h = Mathf.Max(1, size.height / FlipDivisor);
+            using var builder = graph.AddRasterRenderPass<FlipData>("Far islands upside down", out var data);
+            data.far = far;
+            data.band = far.bandRenderer.enabled;
+            data.models.Clear();
+            GeometryUtility.CalculateFrustumPlanes(camera.camera, far.seen);
+            foreach (var m in far.models)
+            {
+                if (!m.activeSelf) continue;
+                var r = m.GetComponent<MeshRenderer>();
+                Bounds b = r.bounds;
+                b.center = new Vector3(b.center.x, -b.center.y, b.center.z);
+                b.Expand(60f);   // the Earth's curve
+                if (GeometryUtility.TestPlanesAABB(far.seen, b)) data.models.Add(r);
+            }
+            far.flip ??= new MaterialPropertyBlock();
+            far.flip.SetFloat(FlipId, 1f);
+            var colour = graph.CreateTexture(new TextureDesc(w, h)
+                { name = "Far islands upside down", format = GraphicsFormat.R16G16B16A16_SFloat, clearBuffer = true, clearColor = Color.clear, msaaSamples = MSAASamples.MSAA4x, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp });
+            builder.SetRenderAttachment(colour, 0);
+            builder.SetRenderAttachmentDepth(graph.CreateTexture(new TextureDesc(w, h) { name = "Far islands upside down, depth", format = GraphicsFormat.D32_SFloat, clearBuffer = true, msaaSamples = MSAASamples.MSAA4x }));
+            builder.UseAllGlobalTextures(true);
+            builder.SetGlobalTextureAfterPass(colour, FlippedId);
+            builder.AllowPassCulling(false);
+            builder.SetRenderFunc((FlipData d, RasterGraphContext ctx) =>
+            {
+                foreach (var r in d.models)
+                    ctx.cmd.DrawMesh(r.GetComponent<MeshFilter>().sharedMesh, r.transform.localToWorldMatrix, r.sharedMaterial, 0, r.sharedMaterial.FindPass("Flipped"), d.far.flip);
+                if (d.band) ctx.cmd.DrawMesh(d.far.bandRenderer.GetComponent<MeshFilter>().sharedMesh, Matrix4x4.identity, d.far.band, 0, 0, d.far.flip);
+            });
+        }
+
         void OnDestroy()
         {
             Shader.SetGlobalVector(InfoId, Vector4.zero);
             Shown = false;
+            if (current == this) current = null;
             Shader.SetGlobalVector(VapourId, Vector4.zero);
             if (IslandFlora.Beyond == fringe) IslandFlora.Beyond = null;
             foreach (var o in own) if (o != null) Destroy(o);

@@ -7,9 +7,14 @@
 #define FAR_RIDGES 6
 Texture2D<float4> _FarHorizon, _FarHorizonWas;   // x: the slope up to the top, y: its distance, km, z: sunlit, w: the shore before it, km
 float4 _FarOrigin;   // xy: where _FarHorizon was baked, world xz; zw: _FarHorizonWas
-float4 _FarSky;      // rgb: the sky's light on them, for the mirror (once a frame, not per pixel)
-#define FAR_WIDE 88000.0   // FarLand.WideSide
-Texture2D<float2> _FarLandWide;   // the same of all the land of the horizon, over FAR_WIDE
+float _FarFlip;      // 1: drawn upside down for the sea's mirror (FarFlipped); by the draw's own properties
+float4 _FarSkyUp, _FarSkySide;   // the sky's light from above and from the sides: a mesh drawn by hand is given no probe
+
+half3 FarSH(half3 n)
+{
+    [branch] if (_FarFlip > 0.5) return lerp((half3)_FarSkySide.rgb, (half3)_FarSkyUp.rgb, saturate(n.y));
+    return SampleSH(n);
+}
 Texture2D<float2> _FarLand;   // the land that has models: height, distance to it, m (FarLand.LandMap); it stands in the world
 float4 _FarLandRect; // xy: its corner, world xz; z: 1 / side; w: the highest, m
 float4 _FarHole;     // the terrain: xy its middle, world xz; z: half the side
@@ -46,7 +51,7 @@ half3 FarLit(half3 cover, half sunlit, half shade, half3 fromSky)
 
 half3 FarLit(half3 cover, half sunlit, half shade)
 {
-    half3 sky = SampleSH(half3(0, 1, 0)), side = (SampleSH(half3(1, 0, 0)) + SampleSH(half3(-1, 0, 0)) + SampleSH(half3(0, 0, 1)) + SampleSH(half3(0, 0, -1))) * 0.25h;
+    half3 sky = FarSH(half3(0, 1, 0)), side = (FarSH(half3(1, 0, 0)) + FarSH(half3(-1, 0, 0)) + FarSH(half3(0, 0, 1)) + FarSH(half3(0, 0, -1))) * 0.25h;
     return FarLit(cover, sunlit, shade, (sky + side) * 0.5h);
 }
 
@@ -92,7 +97,7 @@ float4 _FarMurk;   // FarIslands.Murk (x: how thick at the thickest, y: its brig
 // The colour of the damp air over the far woods: the sky's light, greyed, none of the sun's — it darkens and does not glow
 half3 FarMurk()
 {
-    half3 sky = SampleSH(half3(0, 1, 0));
+    half3 sky = FarSH(half3(0, 1, 0));
     return lerp(dot(sky, half3(0.2126h, 0.7152h, 0.0722h)).xxx, sky, 0.6h) * (half)_FarMurk.y;
 }
 
@@ -125,7 +130,7 @@ float2 FarShoal(float2 xz)
 {
     float2 rim = abs(xz - _FarHole.xy);
     float past = max(rim.x, rim.y) - _FarHole.z;
-    if (_FarInfo.w < 0.5 || past < -400.0) return float2(0, 0);
+    [branch] if (_FarInfo.x < 0.5 || past < -400.0) return float2(0, 0);
     float2 uv = (xz - _FarLandRect.xy) * _FarLandRect.z;
     float off = any(abs(uv - 0.5) > 0.499) ? 1000.0 : _FarLand.SampleLevel(sampler_LinearClamp, uv, 0.0).y;
     // a shelf in blotches of sand and weed, as the real one, gone by ≈ 700 m
@@ -134,51 +139,19 @@ float2 FarShoal(float2 xz)
     return float2(smoothstep(-400.0, -20.0, past), deep);
 }
 
-// What the sea's mirror shows along R: the sky given, or an island before it. The ray goes over the maps of the land, the near
-// one and past it the wide one. They stand in the world: nothing here knows where the camera is, so the mirror stays with its
-// island however the camera moves. Over open sea it jumps to the nearest land at once: a step or two, and it is above them all
-half3 FarInMirror(float3 pos, float3 R, half3 sky)
+// The far islands turned upside down under the sea (World/FarIslands.Flip; the user's idea, 2026-12-23): the same models and the
+// same horizon drawn once more over the whole frame, their feet in the water — the sea reads its mirror of them there
+Texture2D<float4> _FarFlipped;
+float4 _FarFlipInfo;   // x: the steepest look down that can meet them, as a slope, the ripples' play with it
+
+// What the sea at pos mirrors of them along R (premultiplied, a: covers; less in the haze, the mirrored sky shows there)
+half4 FarFlipped(float3 pos, float3 R)
 {
-    const float soft = 0.004;
-    float flat = max(length(R.xz), 1e-3), slope = R.y / flat;
-    float2 dir = R.xz / flat;
-    float t = 0.0, best = -1.0, at = 0.0, lod = 0.0;
-    [loop] for (int i = 0; i < 64; i++)
-    {
-        float y = t * (slope + t / 12720000.0);   // with the Earth's curve
-        if (y > _FarLandRect.w) break;
-        float2 p = pos.xz + dir * t, near = (p - _FarLandRect.xy) * _FarLandRect.z, wide = p / FAR_WIDE + 0.5;
-        bool isNear = all(abs(near - 0.5) < 0.499);
-        if (!isNear && any(abs(wide - 0.5) > 0.499)) break;
-        float cell = isNear ? 21.6 : 86.0;
-        float2 m;
-        [branch] if (isNear) m = _FarLand.SampleLevel(sampler_LinearClamp, near, lod);
-        else m = _FarLandWide.SampleLevel(sampler_LinearClamp, wide, max(lod - 2.0, 0.0));
-        float over = (m.x - y) / max(t, 60.0);
-        if (m.x > 0.5 && over > best) { best = over; at = t; }
-        if (best > soft) break;
-        // on by the finest of its steps, by the height left over the ground, or to the nearest land; the next place is read as
-        // wide as the finest step there (by the numbers of Tools/MapGenPreview --farmirror: no ray misses)
-        float walk = max(cell, t * 0.07), step = max(walk, (y - m.x) * 0.7), leap = m.y * 0.95 - cell * 0.7;
-        if (leap > step) { step = leap; walk = max(cell, min(step, (t + step) * 0.07)); }
-        t += step;
-        lod = max(log2(walk / 21.6) - 1.0, 0.0);
-    }
-    half held = (half)smoothstep(-soft, soft, best);
-    [branch] if (held > 0.01h)
-    {
-        float2 p = pos.xz + dir * at, near = (p - _FarLandRect.xy) * _FarLandRect.z;
-        bool isNear = all(abs(near - 0.5) < 0.495);
-        float2 uv = isNear ? near : p / FAR_WIDE + 0.5;
-        float e = isNear ? 30.0 : 90.0, de = isNear ? e * _FarLandRect.z : e / FAR_WIDE;
-        float3 h;
-        [branch] if (isNear) h = float3(_FarLand.SampleLevel(sampler_LinearClamp, uv, 0.0).x, _FarLand.SampleLevel(sampler_LinearClamp, uv + float2(de, 0), 0.0).x, _FarLand.SampleLevel(sampler_LinearClamp, uv + float2(0, de), 0.0).x);
-        else h = float3(_FarLandWide.SampleLevel(sampler_LinearClamp, uv, 0.0).x, _FarLandWide.SampleLevel(sampler_LinearClamp, uv + float2(de, 0), 0.0).x, _FarLandWide.SampleLevel(sampler_LinearClamp, uv + float2(0, de), 0.0).x);
-        float3 n = normalize(float3(h.x - h.y, e, h.x - h.z));
-        half3 land = isNear ? half3(smoothstep(0.8, 0.6, n.y), saturate(1.0 - h.x / 6.0), 0.3) : FarFace(p, h.x, (half)saturate(1.0 - h.x / 6.0));
-        // the haze by the horizon is the sky there itself
-        sky = lerp(sky, FarLit(land, (half)saturate(dot(n, _MainLightPosition.xyz)), 1.0h, (half3)_FarSky.rgb), held * FarClear(at));
-    }
-    return sky;
+    // a ripple may only look higher up the islands, never past their feet: along the shore the mirror stays whole, its far edge
+    // is broken (the user, 2026-12-23)
+    float2 off = pos.xz - _WorldSpaceCameraPos.xz;
+    R.y = max(R.y, (_WorldSpaceCameraPos.y - pos.y) / max(length(off), 1.0) * length(R.xz));
+    float4 cs = TransformWorldToHClip(pos + float3(R.x, -R.y, R.z) * 8000.0);
+    return (half4)_FarFlipped.SampleLevel(sampler_LinearClamp, ComputeScreenPos(cs).xy / max(cs.w, 1e-3), 0);
 }
 #endif
