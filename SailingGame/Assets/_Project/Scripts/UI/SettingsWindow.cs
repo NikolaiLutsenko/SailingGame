@@ -251,14 +251,17 @@ namespace SailingGame.UI
             pick = Choice(row, "Вертикальна синхронізація", OnOff, at);
             if (pick != at) GameSettings.VSync = pick == 1;
 
-            // #295: the island forest's density, in every build (the presets do not set it); from the next map
+            int buildQuality = GameSettings.BuildQuality;
             row.y += step;
             at = GameSettings.ForestDensity;
-            pick = Choice(row, "Густота лісу", ForestNames, at);
-            if (pick != at) GameSettings.ForestDensity = pick;
+            if (buildQuality == GraphicsPresets.Free)
+            {
+                pick = Choice(row, "Густота лісу", ForestNames, at);
+                if (pick != at) GameSettings.ForestDensity = pick;
+            }
+            else GUI.Label(Right(row, "Густота лісу"), ForestNames[at], value);
 
             row.y += step;
-            int buildQuality = GameSettings.BuildQuality;
             if (GraphicsPresets.IsPreset(buildQuality))
             {
                 GUI.Label(Right(row, "Якість"), GraphicsPresets.Get(buildQuality).Name, value);

@@ -831,6 +831,14 @@ namespace SailingGame.World
             SetNextSeed(pendingSeed);
         }
 
+        /// <summary>Rebuilds the prepared island map with the same seed after a change to forest density.</summary>
+        internal void RefreshNextForest()
+        {
+            if (pending == null || nextIce) return;
+            seed = pendingSeed;
+            StartNext();
+        }
+
         /// <summary>The quick start (M11.9, HoldFirstMap set): the first battle's map from this seed, islands or ice, begun now.</summary>
         public void StartFirst(int s, bool ice)
         {

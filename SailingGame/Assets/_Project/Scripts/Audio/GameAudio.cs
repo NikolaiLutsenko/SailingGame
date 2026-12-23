@@ -160,7 +160,7 @@ namespace SailingGame.Audio
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Bootstrap()
         {
-            if (Instance != null) return;
+            if (SailingGame.Core.GameSettings.AudioMutedForRun || Instance != null) return;
             var bank = Resources.Load<SoundBank>(SoundBank.ResourcePath);
             if (bank == null)
             {

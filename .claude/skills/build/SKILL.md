@@ -22,6 +22,8 @@ description: Build SailingGame.exe for the user to test. Use after any change to
 
 Для замірів запускай `Tools/lock.ps1 launch -Profile <профіль заміру> ...` або передай точний шлях до відповідного `SailingGame.exe` у `lock.ps1 run -Kind perf`. Вкажи в результаті бекенд і режим. Замір на Mono доступний для перевірки змін під Mono. Для оцінки FPS фінального релізу використовуй IL2CPP release.
 
+`lock.ps1 launch` і `lock.ps1 run -Kind perf` для `SailingGame.exe` додають `-muteAudio`. Прямі запуски з `-capture*` або `-checklist` теж ідуть без звуку (M11.7).
+
 ## Release чи development
 
 | | Release (за замовчуванням) | Development (`-dev`) |
