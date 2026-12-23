@@ -790,7 +790,7 @@ namespace SailingGame.Combat
         }
 
         static bool PointerFree(Vector2 p) =>
-            !SailingGame.UI.GameMenu.Blocks(p) && !SailingGame.UI.BattleMinimap.Blocks(p) && !SailingGame.UI.CrewOrdersHud.Blocks(p) &&
+            !SailingGame.UI.GameMenu.Blocks(p) && !SailingGame.UI.BattleMinimap.Blocks(p) && !SailingGame.UI.CrewOrdersHud.Blocks(p) && !SailingGame.UI.CareerVoyage.Blocks(p) &&
             !SailingGame.UI.CheckListPanel.Blocks(p) && !SailingGame.UI.WeatherOverlay.Blocks(p) && !SailingGame.UI.BattleSummaryWindow.Blocks(p);
 
         void AimAt(Broadside side, Vector3 p)
@@ -965,7 +965,7 @@ namespace SailingGame.Combat
         /// battle's summary (the check list does not).</summary>
         static bool DeckHeld() =>
             SailingGame.UI.GameMenu.IsOpen || SailingGame.UI.SettingsWindow.IsOpen || SailingGame.UI.CaptainBuilderWindow.IsOpen ||
-            SailingGame.UI.MainMenu.IsOpen || SailingGame.UI.BattleSummaryWindow.IsOpen || SailingGame.UI.WeatherOverlay.IsOpen ||
+            SailingGame.UI.MainMenu.IsOpen || SailingGame.UI.CareerScreen.IsOpen || SailingGame.UI.BattleSummaryWindow.IsOpen || SailingGame.UI.WeatherOverlay.IsOpen ||
             SailingGame.UI.ActivePause.On || SailingGame.UI.SnapshotEditor.Busy;
 
         /// <summary>The deck view's OS cursor: hidden and locked (on) or back as it was (off, only if we locked it). Not while

@@ -89,14 +89,17 @@ namespace SailingGame.UI
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
-        static void Create()
+        internal static void Create()
         {
             if (!Wanted || instance != null) return;
             var go = new GameObject("Main Menu");
             DontDestroyOnLoad(go);
             instance = go.AddComponent<MainMenu>();
-            go.AddComponent<CareerScreen>();
+            CareerScreen.Spawn();
         }
+
+        /// <summary>The main menu once more, after the career's islands: called before the scene is loaded, <see cref="Create"/> after.</summary>
+        internal static void WantAgain() => Wanted = IsOpen = true;
 
         /// <summary>The new battle window's Esc / «Головне меню» before the first battle: back to the menu.</summary>
         public static bool CanReturn => instance != null && !instance.ended;
@@ -378,7 +381,7 @@ namespace SailingGame.UI
             }
         }
 
-        static bool HiddenInMenu(MonoBehaviour b)
+        internal static bool HiddenInMenu(MonoBehaviour b)
         {
             if (b is MainMenu || b is CareerScreen || b is ShipSelectWindow || b is SettingsWindow || b is CaptainBuilderWindow || b is ReplayPlayer) return false;
             return b.GetType().Namespace == "SailingGame.UI" || b is PlayerShipInput || b is ShipAiming || b is BattleManager;

@@ -17,7 +17,9 @@ namespace SailingGame.AI
     /// </summary>
     public class BattleManager : MonoBehaviour
     {
-        public enum BattleMode { TargetPractice, Duel, OneVsTwo, TwoVsTwo, Fleet }
+        public enum BattleMode { TargetPractice, Duel, OneVsTwo, TwoVsTwo, Fleet,
+            /// <summary>The career's ship alone at an island (M22.9): no enemy, no outcome, no record.</summary>
+            Voyage }
 
         public ShipTeam player;
         [Tooltip("Legacy scene target, hidden when a session starts")]
@@ -44,6 +46,8 @@ namespace SailingGame.AI
         [System.NonSerialized] public Captain enemyCaptain;
         /// <summary>The time of day, the wind (weather state) and the clouds chosen in the menu: null = random. MECHANICS.md M17.4.</summary>
         [System.NonSerialized] public SailingGame.Weather.TimeOfDay battleTime;
+        /// <summary>The solar hour (the career's); null = the time of day's own.</summary>
+        [System.NonSerialized] public float? battleHour;
         [System.NonSerialized] public SailingGame.Weather.WeatherState battleState;
         [System.NonSerialized] public SailingGame.Weather.Cloudiness battleClouds;
         /// <summary>The precipitation chosen in the menu: null = dry. MECHANICS.md M17.4, M17.9.</summary>
@@ -251,6 +255,7 @@ namespace SailingGame.AI
                     fleetEnemies.Add((enemies[0], firstEnemy, turnA));
                     fleetEnemies.Add((enemies[1], secondEnemy2v2, turnB));
                     break;
+                case BattleMode.Voyage: break;
                 default: return false;
             }
 
@@ -283,7 +288,7 @@ namespace SailingGame.AI
                 spots.Add(member.at);
             }
             var islands = SailingGame.World.IslandMap.Instance;
-            if (islands != null && !islands.PrepareBattle(p, spots, arena)) return false;
+            if (mode != BattleMode.Voyage && islands != null && !islands.PrepareBattle(p, spots, arena)) return false;
 
             string what = mode == BattleMode.TargetPractice ? $"target practice {1 + fleetAllies.Count} on {fleetEnemies.Count}"
                 : mode == BattleMode.Fleet ? $"Fleet {1 + fleetAllies.Count} on {fleetEnemies.Count} ({(mixedStart ? "mixed" : "sides apart")})"
@@ -294,7 +299,7 @@ namespace SailingGame.AI
                 var weather = SailingGame.Weather.WeatherSystem.Instance;
                 if (weather == null)
                     Debug.LogWarning("[Battle] no WeatherSystem in the scene (rebuild it: SailingGame → Create … Test Scene): the wind is left as it is");
-                else if (weather.BeginRandomBattle(battleTime, battleState, battleClouds, weatherSeed))
+                else if (weather.BeginRandomBattle(battleTime, battleState, battleClouds, weatherSeed, battleHour))
                     what += $", weather {weather.Selection} (seed {weather.Seed})";
                 var rain = SailingGame.Weather.RainEffect.Instance;
                 if (rain != null)
@@ -594,7 +599,7 @@ namespace SailingGame.AI
         /// </summary>
         void WatchEscape()
         {
-            if (escaped != 0 || Mode == BattleMode.TargetPractice || player == null || !player.Fighting) return;
+            if (escaped != 0 || Mode == BattleMode.TargetPractice || Mode == BattleMode.Voyage || player == null || !player.Fighting) return;
             ShipAI near = null;
             float dist = float.MaxValue;
             foreach (var e in enemies)
@@ -734,7 +739,7 @@ namespace SailingGame.AI
         {
             get
             {
-                if (Mode == BattleMode.TargetPractice || player == null) return 0;
+                if (Mode == BattleMode.TargetPractice || Mode == BattleMode.Voyage || player == null) return 0;
                 if (escaped != 0 && player.Fighting) return escaped;
                 if (!player.Fighting) return -1;
                 foreach (var e in enemies)
@@ -797,7 +802,7 @@ namespace SailingGame.AI
                 outcomeLabel = SailingGame.UI.Toolkit.Ui.Text(layer, 46, true, TextAnchor.MiddleCenter);
                 SailingGame.UI.Toolkit.Ui.Shadow(outcomeLabel, 2f, new Color(0f, 0f, 0f, 0.6f));
             }
-            if (Loading) { ShowHud(false, false); return; }
+            if (Loading || Mode == BattleMode.Voyage) { ShowHud(false, false); return; }
             long of = HeadOf();
             if (headText == null || of != headOf)
             {

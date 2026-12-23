@@ -29,7 +29,9 @@ namespace SailingGame.MapGen
         /// <summary>Rock kind of the map's island <paramref name="index"/>: a volcano (v11, Island.crater) is always
         /// basalt, every other island as <see cref="Geology(int, MapTheme, int)"/>.</summary>
         public static byte Geology(MapData map, int index) =>
-            map.islands[index].crater > 0f ? Basalt : Geology(map.seed, map.theme, index);
+            map.islands[index].crater > 0f ? Basalt
+            : map.islands[index].home ? Geology(map.islands[index].homeSeed, map.islands[index].homeTheme, 0)
+            : Geology(map.seed, map.theme, index);
 
         /// <summary>
         /// v11 (PLAN_MapGen next step 1, the user's Skellig reference): half of the sandstone islands have their beds
@@ -41,7 +43,8 @@ namespace SailingGame.MapGen
         {
             dx = 1f; dz = 0f; tanDip = 0f;
             if (index < 0 || index >= map.islands.Count || Geology(map, index) != Sandstone) return;
-            ulong hsh = MapHash.Hash((ulong)(uint)map.seed, 0x57A7A, (ulong)index);
+            var isl = map.islands[index];
+            ulong hsh = isl.home ? MapHash.Hash((ulong)(uint)isl.homeSeed, 0x57A7A, 0UL) : MapHash.Hash((ulong)(uint)map.seed, 0x57A7A, (ulong)index);
             float r0 = (hsh & 0xFFFF) / 65535f, r1 = ((hsh >> 16) & 0xFFFF) / 65535f, r2 = ((hsh >> 32) & 0xFFFF) / 65535f;
             if (r0 >= 0.5f) return;
             float a = r1 * 6.2831853f;

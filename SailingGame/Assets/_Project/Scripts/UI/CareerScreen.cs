@@ -6,6 +6,7 @@ using SailingGame.Career;
 using SailingGame.Core;
 using SailingGame.MapGen;
 using SailingGame.UI.Toolkit;
+using SailingGame.World;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.UIElements;
@@ -14,7 +15,8 @@ namespace SailingGame.UI
 {
     /// <summary>
     /// The main menu's «Кар'єра» (MECHANICS.md M22.6), on UI Toolkit: the five save slots, a new career's name and seed,
-    /// and the career itself, its paper map (<see cref="CareerMap"/>). Lives and dies with the main menu.
+    /// and the career itself, its paper map (<see cref="CareerMap"/>). Opened from the main menu, or over an island of the
+    /// career (<see cref="CareerVoyage"/>, M22.9), so it lives through the scenes.
     /// The elements are made anew when the page or the screen's size changes; in between only colours and the typed text.
     /// The mouse is read from Mouse.current and the pad through <see cref="PadNav"/>, as everywhere in the game's HUD.
     /// </summary>
@@ -74,6 +76,74 @@ namespace SailingGame.UI
         bool menuOpen, settingsWere;   // the map's own menu (Esc) over it; the settings were open last frame: their Esc is not ours
         VisualElement menuShade;
 
+        /// <summary>The island's scene under the map: what is off meanwhile. Empty over the main menu's.</summary>
+        readonly List<Behaviour> hidden = new List<Behaviour>();
+
+        internal static void Spawn()
+        {
+            if (instance != null) return;
+            var go = new GameObject("Career");
+            DontDestroyOnLoad(go);
+            go.AddComponent<CareerScreen>();
+        }
+
+        static int Scene => UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex;
+
+        /// <summary>From an island back to the paper map (M22.9): it lies over the island's scene, which stands still.</summary>
+        internal static void ShowMap(string say, bool saved)
+        {
+            var s = instance;
+            if (s == null || s.open) return;
+            s.open = true;
+            s.madeSince = Time.unscaledTime;
+            GameTime.Hold(s);
+            foreach (var b in FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+                if (b.enabled && (MainMenu.HiddenInMenu(b) || b is CameraControl.ShipCamera)) { b.enabled = false; s.hidden.Add(b); }
+            UnityEngine.Cursor.lockState = CursorLockMode.None;
+            UnityEngine.Cursor.visible = !PadInput.UsingPad;
+            s.TakeMap();
+            s.map.Return(say);
+            s.map.NotSaved = !saved;
+            s.Go(Page.Map);
+        }
+
+        /// <summary>The scene under the map goes: what lives through the scenes comes back on.</summary>
+        void Uncover()
+        {
+            foreach (var b in hidden) if (b != null) b.enabled = true;
+            hidden.Clear();
+            GameTime.Release(this);
+        }
+
+        /// <summary>To the island by the ship, or, from a save made at one, straight back there.</summary>
+        void ToIsland()
+        {
+            var career = CareerSaves.Current;
+            var islands = IslandMap.Instance;
+            if (islands == null || BattleSession.Loading) return;
+            if (!career.atIsland)
+            {
+                if (map.Near < 0) return;
+                career.Place = map.PlaceHere();
+                career.weatherSeed = new System.Random().Next(1, 1 << 24);
+                map.Leave();
+            }
+            if (islands.NextFailed || !Equals(islands.PlaceNext, career.Place)) islands.StartPlace(career.world, career.Place);
+            if (!BattleSession.StartVoyage(Scene, career, Failed)) return;
+            open = false;
+            slots = null;
+            menuOpen = false;
+            Listen(null);
+            root.Show(false);
+            Uncover();
+
+            void Failed()
+            {
+                career.atIsland = false;
+                ShowMap("Не вдалося підійти до острова", true);
+            }
+        }
+
         public static void Open()
         {
             if (instance == null || instance.open) return;
@@ -101,6 +171,11 @@ namespace SailingGame.UI
             CloseMap();
             Listen(null);
             root.Show(false);
+            if (MainMenu.CanReturn) return;
+            // over an island's scene: the main menu is made anew
+            int scene = Scene;
+            BattleSession.ToMenu(scene);
+            Uncover();
         }
 
         void CloseMap()
@@ -108,6 +183,14 @@ namespace SailingGame.UI
             menuOpen = false;
             map?.Dispose();
             map = null;
+            if (IslandMap.Instance != null) IslandMap.Instance.DropPlace();
+        }
+
+        /// <summary>The current career's map: the one painted already, kept while she is at an island, or a new one.</summary>
+        void TakeMap()
+        {
+            if (map != null && map.Career != CareerSaves.Current) CloseMap();
+            map ??= new CareerMap(CareerSaves.Current);
         }
 
         void Go(Page to, string say = "")
@@ -125,6 +208,7 @@ namespace SailingGame.UI
         void Update()
         {
             if (!open) return;
+            if (SettingsWindow.IsOpen && !MainMenu.IsOpen && PadInput.Cancel()) SettingsWindow.Close();   // else the main menu does
             if (page == Page.Making)
             {
                 if (making.IsCompleted) Made();
@@ -163,6 +247,7 @@ namespace SailingGame.UI
                 bool over = false;
                 foreach (var b in buttons) over |= b.Shown && b.r.Contains(at);
                 map.Tick(at, byMouse && !over, !menuOpen);
+                if (map.WantsIsland) { ToIsland(); if (!open) return; }
                 menuShade.Show(menuOpen);
             }
             bool padMap = settingsWere || (onMap && !menuOpen);
@@ -247,7 +332,12 @@ namespace SailingGame.UI
 
         void Continue(int slot)
         {
-            if (CareerSaves.Continue(slot)) { Go(Page.Map); return; }
+            if (CareerSaves.Continue(slot))
+            {
+                if (CareerSaves.Current.atIsland) ToIsland();
+                if (open) Go(Page.Map);
+                return;
+            }
             slots[slot - 1] = CareerSaves.Read(slot);
             Go(Page.Slots, "Не вдалося відкрити збереження.");
         }
@@ -384,7 +474,7 @@ namespace SailingGame.UI
         /// <summary>The paper map (<see cref="CareerMap"/>) and the buttons over it.</summary>
         void BuildMap()
         {
-            map ??= new CareerMap(CareerSaves.Current);
+            TakeMap();
             if (!map.Ready)
             {
                 progress = Say(Left, 200f, map.Failed ? "Не вдалося намалювати мапу." : "Розгортається мапа.", 30, map.Failed ? Red : TextColor);
@@ -404,6 +494,9 @@ namespace SailingGame.UI
                 b.lit = () => map.Speed == which;
                 b.shown = () => !menuOpen;
             }
+            var near = Button(mid - 240f, y - 70f, 480f, "", Gold, ToIsland, true);
+            near.shown = () => !menuOpen && map.Near >= 0;
+            near.text = () => map.Near < 0 ? "" : $"Підійти: {map.NearName}  ({(PadInput.UsingPad ? "R2" : "Enter")})";
             Button(mid + 318f, y, 210f, "До корабля  (F)", TextColor, map.Follow, true).shown = () => !menuOpen && !map.Following;
 
             menuShade = Ui.Box(root, new Color(Dark.r, Dark.g, Dark.b, 0.6f));

@@ -965,6 +965,7 @@ namespace SailingGame.World
         void StartNext()
         {
             bool given = seed != 0;   // the arena's map cache takes only maps asked for by seed (IslandMap.Cache.cs)
+            placeNext = null;
             pendingSeed = seed != 0 ? seed : Random.Range(1, int.MaxValue);
             seed = 0;   // a seed typed in the inspector is used once
             int s = pendingSeed, hr = heightmapResolution, ar = alphamapResolution;
@@ -1237,11 +1238,12 @@ namespace SailingGame.World
         /// Set by the arena, which draws nothing (MECHANICS.md M20.2).</summary>
         public static bool NoFlora;
 
-        static Built Build(int seed, MapGenSettings s, int hr, int ar, int seabedBlur, IslandFlora.Settings? flora, BuildProgress p = null)
+        static Built Build(int seed, MapGenSettings s, int hr, int ar, int seabedBlur, IslandFlora.Settings? flora, BuildProgress p = null,
+                           System.Func<MapData> make = null)   // null: a battle map of the seed
         {
             var t = Stopwatch.StartNew();
             p ??= new BuildProgress();
-            var map = ArchipelagoGenerator.Generate(seed, s);
+            var map = make != null ? make() : ArchipelagoGenerator.Generate(seed, s);
             var b = new Built { map = map };
             MapGenTimes.Mark("generator");
             p.Step("Скелі й деталь рельєфу", 0.43f);

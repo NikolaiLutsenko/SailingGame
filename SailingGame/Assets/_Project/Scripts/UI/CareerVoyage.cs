@@ -1,0 +1,292 @@
+using SailingGame.AI;
+using SailingGame.Career;
+using SailingGame.Combat;
+using SailingGame.Core;
+using SailingGame.MapGen;
+using SailingGame.Ship;
+using SailingGame.UI.Toolkit;
+using SailingGame.Weather;
+using SailingGame.World;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.UIElements;
+
+namespace SailingGame.UI
+{
+    /// <summary>
+    /// The career's ship up close at an island (MECHANICS.md M22.9, #306): keeps her place, course and the time in the
+    /// <see cref="CareerState"/>, has the button back to the paper map by the minimap, and brings her back there by itself
+    /// at the terrain's edge. Made by ShipSelectWindow.StartVoyage, goes with its scene.
+    /// </summary>
+    public sealed class CareerVoyage : MonoBehaviour
+    {
+        static CareerVoyage instance;
+        /// <summary>This scene is an island of the career, not a battle (also while the paper map lies over it).</summary>
+        public static bool Active => instance != null;
+
+        /// <summary>The way back is told this far from the terrain's edge, m.</summary>
+        const float WarnFrom = 500f;
+        /// <summary>A lost ship is looked at this long before the map, s; the pad's △ is held this long.</summary>
+        const float LostFor = 6f, HoldFor = 0.6f;
+
+        CareerState career;
+        ShipTeam ship;
+        ShipHull hull;
+        Rigidbody body;
+        ShipSails sails;
+        double middleX, middleZ;
+        float half, lost, held;
+        int frames;
+        bool resumed;
+        VisualElement box, tip;
+        Image icon;
+        static Texture2D picture;
+        Label label, warning;
+        Rect button;
+
+        internal static void Begin(CareerState career, ShipTeam ship, bool resumed)
+        {
+            var v = new GameObject("Career voyage").AddComponent<CareerVoyage>();
+            var st = IslandMap.Instance.settings;
+            instance = v;
+            v.career = career;
+            v.ship = ship;
+            v.hull = ship.GetComponent<ShipHull>();
+            v.body = ship.GetComponent<Rigidbody>();
+            v.sails = ship.GetComponent<ShipSails>();
+            v.middleX = WorldTerrain.X(career.Place, st);
+            v.middleZ = WorldTerrain.Z(career.Place, st);
+            v.half = IslandMap.Instance.Map.size * 0.5f;
+            v.resumed = resumed;
+        }
+
+        void OnEnable() => HudRoot.Late(Tick);
+
+        void OnDisable()
+        {
+            HudRoot.Unlate(Tick);
+            button = Rect.zero;
+            if (box == null) return;
+            box.Show(false);
+            tip.Show(false);
+            warning.Show(false);
+        }
+
+        void OnDestroy()
+        {
+            box?.RemoveFromHierarchy();
+            tip?.RemoveFromHierarchy();
+            warning?.RemoveFromHierarchy();
+            if (instance == this) instance = null;
+        }
+
+        /// <summary>The button takes this click: the guns do not fire (mouse px, y up).</summary>
+        public static bool Blocks(Vector2 mouseScreen) =>
+            instance != null && instance.button.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y));
+
+        /// <summary>An enemy is about: no leaving to the map.</summary>
+        bool Fight
+        {
+            get
+            {
+                foreach (var t in ShipTeam.All) if (t != null && t.team != ship.team && t.Fighting) return true;
+                return false;
+            }
+        }
+
+        /// <summary>From the rim of the terrain, m.</summary>
+        float ToEdge => half - Mathf.Max(Mathf.Abs(ship.transform.position.x), Mathf.Abs(ship.transform.position.z));
+
+        static bool WindowOver => GameMenu.IsOpen || SettingsWindow.IsOpen || StatsWindow.IsOpen || WeatherOverlay.Typing;
+
+        void Update()
+        {
+            if (career == null || ship == null || BattleSession.Loading) return;
+            if (frames < 3)
+            {
+                // under the loading screen, when her parts have woken: as she was left
+                if (++frames == 3 && resumed)
+                {
+                    if (sails != null) sails.SetNow(career.sails);
+                    if (body != null && !body.isKinematic) body.linearVelocity = Bow * career.speed;
+                }
+                return;
+            }
+            if (BattleManager.Loading) return;
+            Keep(Time.deltaTime);
+
+            if (!ship.Fighting) { if ((lost += Time.deltaTime) > LostFor) ToMap("Корабель втрачено біля острова. На мапі він знову цілий."); return; }
+            if (ToEdge <= 0f) { ToMap(""); return; }
+            if (WindowOver || Fight) { held = 0f; return; }
+            var kb = Keyboard.current;
+            var mouse = Mouse.current;
+            var pad = PadInput.UsingPad && !PadNav.Active ? PadInput.Pad : null;
+            held = pad != null && pad.buttonNorth.isPressed ? held + Time.unscaledDeltaTime : 0f;
+            if (held >= HoldFor || (kb != null && kb.nKey.wasPressedThisFrame) ||
+                (mouse != null && !PadInput.UsingPad && mouse.leftButton.wasPressedThisFrame && Blocks(mouse.position.ReadValue()))) ToMap("");
+        }
+
+        Vector3 Bow
+        {
+            get
+            {
+                Vector3 bow = ship.transform.forward * (hull != null ? hull.bowSign : 1f);
+                bow.y = 0f;
+                return bow.normalized;
+            }
+        }
+
+        /// <summary>Her place and the time into the career, every frame: a save at any moment has them.</summary>
+        void Keep(float seconds)
+        {
+            Vector3 p = ship.transform.position, bow = Bow;
+            career.x = middleX + p.x;
+            career.z = middleZ + p.z;
+            career.heading = Mathf.Repeat(Mathf.Atan2(bow.x, bow.z) * Mathf.Rad2Deg, 360f);
+            career.time += seconds / 86400.0;
+            career.sails = sails != null ? sails.Tier : 0;
+            career.speed = body != null && !body.isKinematic ? Vector3.Dot(body.linearVelocity, bow) : 0f;
+        }
+
+        static void ToMap(string say)
+        {
+            instance.career.atIsland = false;
+            bool saved = CareerSaves.Save();
+            CareerScreen.ShowMap(say, saved);
+        }
+
+        /// <summary>The game menu's «Вийти в головне меню»: saved here, gone on with here. Not saved: to the map, whose menu says so.</summary>
+        internal static void ToMainMenu()
+        {
+            if (CareerSaves.Close()) BattleSession.ToMenu(instance.gameObject.scene.buildIndex);
+            else ToMap("");
+        }
+
+        void Tick()
+        {
+            if (box == null)
+            {
+                var layer = HudRoot.Layer(HudLayer.Minimap);
+                if (layer == null) return;
+                box = Ui.Box(layer, null, "To the map");
+                icon = Ui.Picture(box, picture != null ? picture : picture = PaintIcon());
+                tip = Ui.Box(layer, new Color(0.05f, 0.06f, 0.08f, 0.85f));
+                label = Ui.Text(tip, 14, false, TextAnchor.MiddleCenter);
+                warning = Ui.Text(HudRoot.Layer(HudLayer.Center), 24, true, TextAnchor.MiddleCenter);
+                warning.Shadow(2f, new Color(0f, 0f, 0f, 0.8f));
+            }
+            bool shown = career != null && ship != null && !BattleManager.Loading && !BattleSession.Loading && !WindowOver;
+            box.Show(shown);
+            float edge = shown ? ToEdge : WarnFrom;
+            warning.Show(edge < WarnFrom);
+            if (!shown) { button = Rect.zero; tip.Show(false); return; }
+            // a small icon under the minimap's right corner; the minimap hidden (M) — in the screen's; what it does — told under the mouse
+            float u = Mathf.Max(1f, Screen.height / 1080f), size = Mathf.Round(26f * u), inset = Mathf.Round(4f * u);
+            var map = BattleMinimap.ScreenRect;
+            button = map.width > 0f ? new Rect(map.xMax + 3f - size, map.yMax + 8f, size, size) : new Rect(Screen.width - 12f - size, 12f, size, size);
+            bool can = !Fight, pad = PadInput.UsingPad;
+            var mouse = Mouse.current;
+            bool over = mouse != null && !pad && Blocks(mouse.position.ReadValue());
+            box.Place(button);
+            box.Fill(new Color(0.05f, 0.06f, 0.08f, over ? 0.85f : 0.45f));
+            icon.Place(inset, inset, size - 2f * inset, size - 2f * inset);
+            icon.Tint(!can ? new Color(1f, 1f, 1f, 0.25f) : over || held > 0f ? new Color(1f, 0.8f, 0.36f) : new Color(1f, 1f, 1f, 0.8f));
+            bool told = over || held > 0f;
+            tip.Show(told);
+            if (told)
+            {
+                string text = !can ? "На мапу не можна: поруч ворог" : pad ? "На мапу (△ тримати)" : "На мапу (N)";
+                int px = Mathf.RoundToInt(14f * u);
+                float w = Mathf.Round(Ui.TextWidth(text, px, false) + 16f * u);
+                tip.Place(button.x - 4f - w, button.y, w, size);
+                label.Size(px);
+                label.Place(0f, 0f, w, size);
+                label.Set(text, new Color(1f, 1f, 1f, 0.95f));
+            }
+            if (edge >= WarnFrom) return;
+            warning.Size(Mathf.RoundToInt(24f * u));
+            warning.Place(0f, Mathf.Round(Screen.height * 0.16f), Screen.width, Mathf.Round(36f * u));
+            warning.Set(HudText.Num("Вихід у відкрите море: на мапу за ", Mathf.CeilToInt(Mathf.Max(0f, edge) / 10f) * 10, " м").text, new Color(1f, 0.85f, 0.4f));
+        }
+
+        // ------------------------------------------------------------------ the weather there
+
+        static WeatherBiome caribbean;
+
+        /// <summary>The game has no Caribbean of its own yet: the temperate sea under the sun of 16° north.</summary>
+        internal static WeatherBiome Caribbean(WeatherDatabase db)
+        {
+            if (caribbean != null) return caribbean;
+            var like = System.Array.Find(db.biomes, b => b != null && b.name == "Temperate");
+            if (like == null) return null;
+            caribbean = Instantiate(like);
+            caribbean.name = caribbean.displayName = "Caribbean";
+            caribbean.latitude = 16f;
+            caribbean.nights = true;   // the moon's: TimeAt leaves out the northern lights
+            caribbean.hideFlags = HideFlags.DontSave;
+            return caribbean;
+        }
+
+        /// <summary>The career's hour as the game's time of day: the nearest one, by daylight with the sun at the hour itself.</summary>
+        internal static TimeOfDay TimeAt(WeatherDatabase db, WeatherBiome biome, float hour, out float? sun)
+        {
+            TimeOfDay best = null;
+            float least = float.MaxValue, first = 12f, last = 12f;
+            foreach (var t in db.times)
+            {
+                if (t == null || !biome.Allows(t) || t.night == NightLight.FaintAurora || t.night == NightLight.BrightAurora) continue;
+                float at = SunPosition.BaseHour(biome, t), d = Mathf.Abs(Mathf.DeltaAngle(at * 15f, hour * 15f));
+                if (!t.IsNight) { first = Mathf.Min(first, at); last = Mathf.Max(last, at); }
+                if (d >= least) continue;
+                least = d;
+                best = t;
+            }
+            sun = best != null && !best.IsNight ? Mathf.Clamp(hour, first, last) : (float?)null;
+            return best;
+        }
+
+        /// <summary>The weather by the battle dice's chances (WeatherDice): the wind, what falls in it, the clouds for both;
+        /// only what this time of day can have.</summary>
+        internal static void Roll(WeatherBiome biome, TimeOfDay time, System.Random rng, out WeatherState wind, out Precipitation fall, out Cloudiness clouds)
+        {
+            var state = wind = WeatherDice.Pick(biome.allowedStates, s => s != null && (time == null || time.Allows(s)), s => WeatherDice.Weight(s), rng);
+            fall = Precipitation.None;
+            clouds = null;
+            if (state == null) return;
+            bool Sky(Cloudiness c, Precipitation p) => c != null && (time == null || time.Allows(c)) && PrecipitationRules.Allows(p, c);
+            var all = (Precipitation[])System.Enum.GetValues(typeof(Precipitation));
+            var falls = fall = WeatherDice.Pick(all, p => PrecipitationRules.Allows(p, time) && PrecipitationRules.Allows(p, state) &&
+                System.Array.Exists(state.allowedCloudiness, c => Sky(c, p)), p => WeatherDice.Weight(p, state), rng);
+            clouds = WeatherDice.Pick(state.allowedCloudiness, c => Sky(c, falls), c => WeatherDice.Weight(c, falls), rng);
+        }
+
+        // ------------------------------------------------------------------ the button's picture
+
+        /// <summary>A folded map in outline, white; painted once.</summary>
+        static Texture2D PaintIcon()
+        {
+            const int n = 64, ss = 4;
+            const float line = 0.045f;
+            var px = new Color32[n * n];
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++)
+                {
+                    int hit = 0;
+                    for (int q = 0; q < ss * ss; q++)
+                    {
+                        float x = (i + (q % ss + 0.5f) / ss) / n, y = (j + (q / ss + 0.5f) / ss) / n;
+                        float f = (x - 0.08f) / 0.28f, fold = Mathf.PingPong(f, 1f);   // three leaves, up and down by turns
+                        if (x < 0.08f - line || x > 0.92f + line) continue;
+                        float low = 0.12f + 0.12f * fold, high = low + 0.64f, near = Mathf.Abs(f - Mathf.Round(f)) * 0.28f;
+                        if (y < low - line || y > high + line) continue;
+                        if (near < line || y < low + line || y > high - line) hit++;
+                    }
+                    px[j * n + i] = new Color32(255, 255, 255, (byte)(255 * hit / (ss * ss)));
+                }
+            var t = new Texture2D(n, n, TextureFormat.RGBA32, true) { name = "To the map", hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, ignoreMipmapLimit = true };
+            t.SetPixels32(px);
+            t.Apply(true, true);
+            return t;
+        }
+    }
+}

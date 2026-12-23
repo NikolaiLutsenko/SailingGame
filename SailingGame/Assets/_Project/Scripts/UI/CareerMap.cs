@@ -6,6 +6,7 @@ using SailingGame.Core;
 using SailingGame.MapGen;
 using SailingGame.Ship;
 using SailingGame.UI.Toolkit;
+using SailingGame.World;
 using UnityEngine;
 using UnityEngine.InputSystem;
 using UnityEngine.TextCore.Text;
@@ -28,6 +29,8 @@ namespace SailingGame.UI
         const int QuickSize = 4096, FineSize = 8192;
         /// <summary>The least of the world the screen's height shows, m.</summary>
         const float Closest = 30000f;
+        /// <summary>From this near its coast she can go up to an island, m; its terrain is begun this long before she comes, s.</summary>
+        const float NearCoast = 3000f, PrepareFor = 60f;
         /// <summary>She is in port this near its anchorage, m.</summary>
         const float InPort = 60f;
         const float DragFrom = 6f;
@@ -35,6 +38,7 @@ namespace SailingGame.UI
         static readonly Color Ink = new Color(0.23f, 0.13f, 0.06f), RedInk = new Color(0.6f, 0.1f, 0.06f), Paper = new Color(0.93f, 0.85f, 0.68f);
 
         readonly CareerState career;
+        public CareerState Career => career;
         readonly WorldData world;
 
         // made on workers; let go once taken (the picture's bytes)
@@ -61,7 +65,6 @@ namespace SailingGame.UI
         Task<List<(float x, float z)>> plotting;
         Port plottingTo;
         bool stale;
-        float heading;           // deg clockwise from north
         int speed;
 
         // the view: world m at the middle of the screen, px per m
@@ -414,6 +417,8 @@ namespace SailingGame.UI
             TakeFine();
             Plot();
             Port over = null;
+            WantsIsland = false;
+            LookForIsland();
             if (active) { Sail(dt); over = Look(at, free, dt); } else held = dragging = false;
             Draw();
             Tell(at, over);
@@ -454,6 +459,7 @@ namespace SailingGame.UI
                 if (kb.digit3Key.wasPressedThisFrame) speed = 2;
                 if (kb.digit4Key.wasPressedThisFrame) speed = 3;
                 if (kb.fKey.wasPressedThisFrame) following = true;
+                WantsIsland = Near >= 0 && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame);
             }
             var pad = PadInput.UsingPad ? PadInput.Pad : null;
             if (pad != null)
@@ -471,6 +477,7 @@ namespace SailingGame.UI
                 if (PadInput.Take(pad.buttonSouth)) SailTo(middle, over, PadInput.LookHeld);   // L2 held: another stop
                 if (PadInput.Take(pad.buttonWest)) PauseOrGo();
                 if (PadInput.Take(pad.buttonNorth)) following = true;
+                if (PadInput.Take(pad.rightTrigger)) WantsIsland = Near >= 0;
                 if (PadInput.Take(pad.leftShoulder)) speed = Mathf.Max(0, speed - 1);
                 if (PadInput.Take(pad.rightShoulder)) speed = Mathf.Min(Speeds.Length - 1, speed + 1);
             }
@@ -516,6 +523,74 @@ namespace SailingGame.UI
         }
 
         // ------------------------------------------------------------------ the voyage
+
+        // ------------------------------------------------------------------ the island near by (M22.9)
+
+        /// <summary>The island she can go up to; −1: none.</summary>
+        public int Near { get; private set; } = -1;
+        public string NearName => world.islands[Near].name;
+        /// <summary>The key for it was pressed this frame.</summary>
+        public bool WantsIsland { get; private set; }
+        float nextLook;
+
+        /// <summary>The square to show her that island in: the one made ahead if she is well inside it.</summary>
+        public WorldPlace PlaceHere()
+        {
+            var st = IslandMap.Instance.settings;
+            float x = (float)career.x, z = (float)career.z;
+            if (IslandMap.Instance.PlaceNext is WorldPlace made && made.island == Near)
+            {
+                float half = st.mapSize * st.worldScale * 0.5f - 1000f;
+                if (Mathf.Abs(x - WorldTerrain.X(made, st)) < half && Mathf.Abs(z - WorldTerrain.Z(made, st)) < half) return made;
+            }
+            return WorldTerrain.PlaceFor(world, Near, x, z, st);
+        }
+
+        /// <summary>Looks for the island near by, and has the terrain made ahead where she stands or is about to come. One at a
+        /// time, and only after the map's own fine picture: both take the same cores.</summary>
+        void LookForIsland()
+        {
+            if (Time.unscaledTime < nextLook) return;
+            nextLook = Time.unscaledTime + 0.25f;
+            float x = (float)career.x, z = (float)career.z;
+            Near = WorldTerrain.Nearest(world, x, z, NearCoast);
+            var islands = IslandMap.Instance;
+            if (fine != null || islands == null || islands.PlaceBusy || plotting != null) return;
+            int goal = Near;
+            WorldPlace place;
+            if (way != null)
+            {
+                if (left > PrepareFor * Speeds[speed] * DaySail / DaySeconds) return;
+                (x, z) = way[way.Count - 1];
+                goal = WorldTerrain.Nearest(world, x, z, NearCoast);
+                if (goal < 0) return;
+                place = WorldTerrain.PlaceFor(world, goal, x, z, islands.settings);
+            }
+            else if (goal >= 0) place = PlaceHere();
+            else return;
+            if (!Equals(islands.PlaceNext, place)) islands.StartPlace(world, place);
+        }
+
+        /// <summary>She leaves the map for the island: her course is over.</summary>
+        public void Leave()
+        {
+            orders.Clear();
+            stale = plotting != null;
+            way = null;
+            stops.Clear();
+            note = "";
+            WantsIsland = false;
+        }
+
+        /// <summary>She is back on the map, where she sailed to.</summary>
+        public void Return(string say)
+        {
+            note = say;
+            following = true;
+            cx = (float)career.x;
+            cz = (float)career.z;
+            nextLook = 0f;
+        }
 
         /// <summary>A click: she sails there instead of her old way; <paramref name="append"/> — after its end.</summary>
         void SailTo(Vector2 at, Port port, bool append)
@@ -580,7 +655,7 @@ namespace SailingGame.UI
             while (go > 0 && next < way.Count)
             {
                 double dx = way[next].x - career.x, dz = way[next].z - career.z, d = Math.Sqrt(dx * dx + dz * dz);
-                if (d > 1.0) heading = (float)(Math.Atan2(dx, dz) * 180.0 / Math.PI);
+                if (d > 1.0) career.heading = (float)(Math.Atan2(dx, dz) * 180.0 / Math.PI);
                 double step = Math.Min(go, d);
                 if (step >= d) 
                 {
@@ -653,7 +728,7 @@ namespace SailingGame.UI
             // small over the whole world, so the islands under her are seen; larger near by, but far less than they grow
             float side0 = Mathf.Round(Mathf.Lerp(26f, 46f, Mathf.InverseLerp(Mathf.Log(MinZoom), Mathf.Log(MaxZoom), Mathf.Log(zoom))) * u);
             token.PlaceMoving(new Rect(s.x - side0 * 0.5f, s.y - side0 * 0.5f, side0, side0));
-            var turned = new Rotate(new Angle(heading, AngleUnit.Degree));
+            var turned = new Rotate(new Angle(career.heading, AngleUnit.Degree));
             if (token.style.rotate.value != turned) token.style.rotate = turned;
             cross.Show(PadInput.UsingPad);
         }

@@ -247,7 +247,7 @@ namespace MapGenPreview
             return 0;
         }
 
-        static string Spread(List<float> v)
+        internal static string Spread(List<float> v)
         {
             if (v.Count == 0) return "—";
             v.Sort();
@@ -266,7 +266,7 @@ namespace MapGenPreview
             return l;
         }
 
-        static bool[] Coast(bool[] land, int res)
+        internal static bool[] Coast(bool[] land, int res)
         {
             var c = new bool[land.Length];
             for (int j = 1; j < res - 1; j++)
@@ -278,7 +278,7 @@ namespace MapGenPreview
             return c;
         }
 
-        static void DropSmall(bool[] land, int res, int min)
+        internal static void DropSmall(bool[] land, int res, int min)
         {
             var seen = new bool[land.Length];
             var piece = new List<int>();

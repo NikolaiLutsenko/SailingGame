@@ -146,7 +146,7 @@ namespace SailingGame.UI
             // Esc and the pad's ○ / Options (#155): PadInput.Cancel, once a frame for the thing on top
             var kb = Keyboard.current;
             bool enter = kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame);
-            if (!IsOpen) { if (kb != null && kb.f4Key.wasPressedThisFrame && !StatsWindow.IsOpen && !SettingsWindow.IsOpen && !CareerScreen.IsOpen) Open(); }
+            if (!IsOpen) { if (kb != null && kb.f4Key.wasPressedThisFrame && !StatsWindow.IsOpen && !SettingsWindow.IsOpen && !CareerScreen.IsOpen && !CareerVoyage.Active) Open(); }
             else if (SettingsWindow.IsOpen) { if (PadInput.Cancel()) SettingsWindow.Close(); }
             else if (CaptainBuilderWindow.IsOpen) { if (PadInput.Cancel()) CaptainBuilderWindow.Close(); }
             else if (drop != Drop.None) { if (PadInput.Cancel()) drop = Drop.None; }
@@ -559,6 +559,56 @@ namespace SailingGame.UI
                 FillSides(kept);
                 QuickStart.Remember(kept);
             }
+            return true;
+        }
+
+        /// <summary>
+        /// The career's ship at an island, in a freshly loaded scene whose next map is the career's square (M22.9): exactly
+        /// where she was left there, or, come from the paper map, on the nearest good water.
+        /// </summary>
+        internal bool StartVoyage(SailingGame.Career.CareerState career)
+        {
+            var islands = IslandMap.Instance;
+            var weather = WeatherSystem.Instance;
+            int k = System.Array.FindIndex(ships, e => e?.player != null && e.player.TryGetComponent(out ShipHull h) && h.shipClass == career.ActiveShip.shipClass);
+            if (battle == null || islands == null || weather == null || weather.database == null || k < 0 || !islands.ShowPlace()) return false;
+            var ship = ships[k].player;
+            var hull = ship.GetComponent<ShipHull>();
+            float x = (float)(career.x - SailingGame.MapGen.WorldTerrain.X(career.Place, islands.settings)),
+                  z = (float)(career.z - SailingGame.MapGen.WorldTerrain.Z(career.Place, islands.settings));
+            bool resumed = career.atIsland;
+            if (!resumed || !islands.GroundAt(new Vector3(x, 0f, z), out float ground) || ground > 0f)
+            {
+                resumed = false;
+                if (!islands.SeaSpot(ref x, ref z, hull.Draft)) return false;
+            }
+            Vector3 bow = Quaternion.Euler(0f, career.heading, 0f) * Vector3.forward;
+            ship.transform.SetPositionAndRotation(new Vector3(x, -hull.waterlineY, z), Quaternion.LookRotation(bow * hull.bowSign, Vector3.up));
+            ship.team = ShipTeam.PlayerTeam;
+            playerIndex = k;
+
+            battle.player = ship;
+            battle.enemies = new ShipAI[0];
+            battle.allies = new ShipAI[0];
+            battle.ally = null;
+            battle.levelOf = null;
+            battle.enemyCaptain = null;
+            var db = weather.database;
+            var biome = CareerVoyage.Caribbean(db);
+            if (biome != null) db.chosenBiome = biome;
+            else biome = db.Biome;
+            var rng = new System.Random(career.weatherSeed);
+            battle.battleTime = CareerVoyage.TimeAt(db, biome, (float)career.Hour, out battle.battleHour);
+            CareerVoyage.Roll(biome, battle.battleTime, rng, out battle.battleState, out var fall, out battle.battleClouds);
+            battle.battlePrecipitation = fall;
+            battle.weatherSeed = career.weatherSeed;
+            bool started;
+            try { started = battle.Begin(BattleManager.BattleMode.Voyage); }
+            finally { battle.weatherSeed = 0; }
+            if (!started) return false;
+            career.atIsland = true;
+            CareerVoyage.Begin(career, ship, resumed);
+            if (shipCamera != null) { shipCamera.target = ship.transform; shipCamera.SnapToConfigured(); }
             return true;
         }
 

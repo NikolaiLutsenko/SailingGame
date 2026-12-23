@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 
 namespace SailingGame.MapGen
 {
@@ -19,30 +20,29 @@ namespace SailingGame.MapGen
             int n = res * res;
             var colD = new double[n];
             var colRow = new int[n];
-            var f = new double[res];
-            var d = new double[res];
-            var arg = new int[res];
-            var v = new int[res];
-            var z = new double[res + 1];
 
+            // columns, then rows, in parallel: each line writes only its own cells
             // pass 1: along each column (fixed i, varying j)
-            for (int i = 0; i < res; i++)
+            Parallel.For(0, res, MapThreads.Options, () => new Line(res), (i, _, line) =>
             {
+                double[] f = line.f, d = line.d; int[] arg = line.arg;
                 for (int j = 0; j < res; j++) f[j] = site[j * res + i] ? 0.0 : Inf;
-                Transform1D(f, res, d, arg, v, z);
+                Transform1D(f, res, d, arg, line.v, line.z);
                 for (int j = 0; j < res; j++)
                 {
                     colD[j * res + i] = d[j];
                     colRow[j * res + i] = arg[j];
                 }
-            }
+                return line;
+            }, _ => { });
 
             // pass 2: along each row, on top of the column result
-            for (int j = 0; j < res; j++)
+            Parallel.For(0, res, MapThreads.Options, () => new Line(res), (j, _, line) =>
             {
+                double[] f = line.f, d = line.d; int[] arg = line.arg;
                 int row = j * res;
                 for (int i = 0; i < res; i++) f[i] = colD[row + i];
-                Transform1D(f, res, d, arg, v, z);
+                Transform1D(f, res, d, arg, line.v, line.z);
                 for (int i = 0; i < res; i++)
                 {
                     int c = arg[i];
@@ -55,7 +55,16 @@ namespace SailingGame.MapGen
                     dist[row + i] = (float)Math.Sqrt(d[i]);
                     nearest[row + i] = colRow[row + c] * res + c;
                 }
-            }
+                return line;
+            }, _ => { });
+        }
+
+        /// <summary>One thread's scratch for a line of the grid.</summary>
+        sealed class Line
+        {
+            public readonly double[] f, d, z;
+            public readonly int[] arg, v;
+            public Line(int n) { f = new double[n]; d = new double[n]; z = new double[n + 1]; arg = new int[n]; v = new int[n]; }
         }
 
         /// <summary>1D squared distance transform of f (lower envelope of parabolas), with the argmin.</summary>

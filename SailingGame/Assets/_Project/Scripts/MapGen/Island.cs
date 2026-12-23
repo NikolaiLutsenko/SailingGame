@@ -97,6 +97,10 @@ namespace SailingGame.MapGen
         public float forest = 0.5f;     // 0…1: share of vegetated ground that is forest rather than grass and scrub
         public float rockLine = 999f;   // bare rock above this height, m
         public ulong noiseSeed;
+        /// <summary>An island of the career world (M22.8): its rock comes from its own seed and theme, whatever map it lies on.</summary>
+        public bool home;
+        public int homeSeed;
+        public MapTheme homeTheme;
         public int variant;             // Cay: 0 round, 1 curved spit, 2 group of islets. Sandbank: 0 arc, 1 patch, 2 group of patches
         // v6 (user 2026-12-09): a channel cut right through the island, "like a river one can sail along" —
         // a meandering band across it: direction (rad), offset of its line from the center (m), half-width at the

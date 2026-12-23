@@ -11,6 +11,9 @@ namespace SailingGame.Career
     [Serializable]
     public sealed class CareerState
     {
+        /// <summary>A career begins in the morning: the first island is seen by daylight.</summary>
+        const double StartHour = 8.0;
+
         public string name;
         /// <summary>Where the player is, world m (<see cref="WorldData"/>).</summary>
         public double x, z;
@@ -19,6 +22,19 @@ namespace SailingGame.Career
         public List<CareerShip> ships = new List<CareerShip>();
         /// <summary>Index in <see cref="ships"/>.</summary>
         public int activeShip;
+        /// <summary>Her bow, degrees clockwise from north.</summary>
+        public float heading;
+
+        // ---- up close at an island (M22.9), else on the paper map. The career is gone on with where it was left
+        public bool atIsland;
+        /// <summary>The square of the world she sails in (<see cref="WorldPlace"/>).</summary>
+        public int placeIsland, placeX, placeZ;
+        /// <summary>The weather there.</summary>
+        public int weatherSeed;
+        /// <summary>Tiers of sail set, and her way along the bow, m/s.</summary>
+        public int sails;
+        public float speed;
+
         /// <summary>When it was last saved, UTC, ISO 8601.</summary>
         public string savedAt;
         public WorldData world;
@@ -28,11 +44,16 @@ namespace SailingGame.Career
         /// <summary>Hour of that day, 0…24.</summary>
         public double Hour => (time - Math.Floor(time)) * 24.0;
         public CareerShip ActiveShip => ships[activeShip];
+        public WorldPlace Place
+        {
+            get => new WorldPlace(placeIsland, placeX, placeZ);
+            set { placeIsland = value.island; placeX = value.nodeX; placeZ = value.nodeZ; }
+        }
 
         /// <summary>A new career: the Dutch ship at anchor off the port nearest to the middle of the world.</summary>
         public static CareerState New(string name, WorldData world)
         {
-            var c = new CareerState { name = name, world = world };
+            var c = new CareerState { name = name, world = world, time = StartHour / 24.0 };
             c.ships.Add(new CareerShip { shipClass = CareerShip.First });
             float best = float.MaxValue;
             foreach (var p in world.ports)

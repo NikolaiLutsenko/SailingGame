@@ -408,7 +408,7 @@ namespace SailingGame.AI
             nextPos = 0f;
             summary = null;
             summaryPath = null;
-            if (mode == BattleManager.BattleMode.TargetPractice || ReplayRecorder.Suspended) return;   // a replay's world is not a battle (M11.11)
+            if (mode == BattleManager.BattleMode.TargetPractice || mode == BattleManager.BattleMode.Voyage || ReplayRecorder.Suspended) return;   // a replay's world is not a battle (M11.11)
             try
             {
                 bool arena = !string.IsNullOrEmpty(ArenaDir);

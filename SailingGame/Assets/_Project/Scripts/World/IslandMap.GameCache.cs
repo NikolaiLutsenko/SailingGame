@@ -37,7 +37,17 @@ namespace SailingGame.World
         /// <summary>The file for this map, or null when the cache is off. Main thread (JsonUtility).</summary>
         string GameCachePath(int s, bool ice, MapGenSettings st, int hr, int ar, int blur, IslandFlora.Settings? fs)
         {
-            if (GameCacheDir == null || LogicOnly || KeepFine || SailingGame.Core.Looks.Off) return null;
+            if (GameCacheDir == null) return null;
+            string key = MapKey(st, hr, ar, blur, fs);
+            if (key == null) return null;
+            ulong h = Fnv(Encoding.UTF8.GetBytes(key), 0, -1);
+            return Path.Combine(GameCacheDir, $"{(ice ? "ice" : "isl")}_{s}_{h:x16}.map");
+        }
+
+        /// <summary>Everything but the seed that a stored map is made of; null when maps are not to be stored.</summary>
+        string MapKey(MapGenSettings st, int hr, int ar, int blur, IslandFlora.Settings? fs)
+        {
+            if (LogicOnly || KeepFine || SailingGame.Core.Looks.Off) return null;
             string code = CodeHash;
             if (code == null) return null;
             var ci = System.Globalization.CultureInfo.InvariantCulture;
@@ -47,8 +57,7 @@ namespace SailingGame.World
                .Append(',').Append(noEco).Append(',').Append(NoFlora);
             if (fs.HasValue) key.Append('|').Append(fs.Value.tree.ToString("R", ci)).Append(',').Append(fs.Value.bush.ToString("R", ci)).Append(',').Append(fs.Value.rock.ToString("R", ci))
                                 .Append(',').Append(fs.Value.forest.ToString("R", ci));   // the forest's density (settings)
-            ulong h = Fnv(Encoding.UTF8.GetBytes(key.ToString()), 0, -1);
-            return Path.Combine(GameCacheDir, $"{(ice ? "ice" : "isl")}_{s}_{h:x16}.map");
+            return key.ToString();
         }
 
         /// <summary>The map file's seed (QuickStart keeps the files of its slots and drops the rest); 0 if not a map file.</summary>
@@ -76,6 +85,7 @@ namespace SailingGame.World
             {
                 b.stages = $"read from the map cache in {t.ElapsedMilliseconds} ms ({Path.GetFileName(path)}; made in {b.seconds:F2} s when it was built)";
                 b.seconds = (float)t.Elapsed.TotalSeconds;
+                PlaceUsed(path);
                 p.Step("", 1f);
                 return b;
             }
@@ -96,7 +106,11 @@ namespace SailingGame.World
             Task.Run(() =>
             {
                 SailingGame.MapGen.MapThreads.InBackground();   // written as the battle begins: a few cores (issue 124)
-                try { Debug.Log($"[Map] seed {seed}: cache {WriteGameCache(path, seed, b)}"); }
+                try
+                {
+                    Debug.Log($"[Map] seed {seed}: cache {WriteGameCache(path, seed, b)}");
+                    if (placesDir != null && Path.GetDirectoryName(path) == placesDir) TrimPlaces(placesDir, PlacesLimit);
+                }
                 catch (Exception e) { Debug.LogWarning($"[Map] seed {seed}: cache not written: {e.GetType().Name}: {e.Message}"); }
             });
         }
@@ -146,7 +160,7 @@ namespace SailingGame.World
             return $"written, {total / 1048576f:F0} MB in {t.ElapsedMilliseconds} ms ({Path.GetFileName(path)})";
         }
 
-        static Built ReadGameCache(string path, int seed)
+        static Built ReadGameCache(string path, int seed, bool ownSeed = true)
         {
             byte[] all = File.ReadAllBytes(path);
             var fields = GameFields;
@@ -180,7 +194,7 @@ namespace SailingGame.World
             if (!ok) return null;
             var b = new Built();
             for (int i = 0; i < fields.Length; i++) fields[i].SetValue(b, values[i]);
-            if (b.map == null || b.map.seed != seed) return null;
+            if (b.map == null || (ownSeed && b.map.seed != seed)) return null;
             return b;
         }
 
@@ -245,7 +259,7 @@ namespace SailingGame.World
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void ResetGameCacheStatics()
         {
-            GameCacheDir = null;
+            GameCacheDir = placesDir = null;
             codeHash = null; codeHashDone = false;
         }
 

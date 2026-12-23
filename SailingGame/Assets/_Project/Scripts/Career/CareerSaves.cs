@@ -227,6 +227,7 @@ namespace SailingGame.Career
                 return SlotStatus.Damaged;
             }
             for (int i = 0; i < islands.Count; i++) islands[i].outline = Array.ConvertAll(file.coasts[i].rings, r => r.xz);
+            if (career.placeIsland < 0 || career.placeIsland >= islands.Count) career.atIsland = false;   // then from the map
             error = Wrong(career);
             return error == null ? SlotStatus.Good : SlotStatus.Damaged;
         }
@@ -235,7 +236,7 @@ namespace SailingGame.Career
         static string Wrong(CareerState c)
         {
             if (c == null) return "no career";
-            if (!Finite(c.x) || !Finite(c.z) || !Finite(c.time) || c.time < 0) return "position or time";
+            if (!Finite(c.x) || !Finite(c.z) || !Finite(c.time) || c.time < 0 || !Finite(c.heading) || !Finite(c.speed)) return "position or time";
             if (c.ships == null || c.activeShip < 0 || c.activeShip >= c.ships.Count) return "no active ship";
             foreach (var s in c.ships) if (string.IsNullOrEmpty(s?.shipClass)) return "a ship without a class";
             var w = c.world;

@@ -102,17 +102,17 @@ namespace SailingGame.MapGen
             int nq = near[k];
             float Tilt(byte g) => g == RockRelief.Sandstone && nq < stTan.Length && stTan[nq] > 0f
                 ? stTan[nq] * ((x - m.islands[nq].x) * stDx[nq] + (z - m.islands[nq].z) * stDz[nq]) : 0f;
-            if (kind == null) return baseH + fade * r * Detail(x, z, RockRelief.Limestone, baseH, 0f, r);
+            if (kind == null) return baseH + fade * r * Detail(x + m.noiseX, z + m.noiseZ, RockRelief.Limestone, baseH, 0f, r);
             // M19.17: the geology of the four corners, blended bilinearly where they differ — taking the nearest corner's
             // made the detail jump along the grid lines between two islands' rocks (straight steps 16 m apart)
             byte g00 = kind[k], g10 = kind[k + 1], g01 = kind[k + res], g11 = kind[k + res + 1];
-            if (g00 == g10 && g00 == g01 && g00 == g11) return baseH + fade * r * Detail(x, z, g00, baseH, Tilt(g00), r);
+            if (g00 == g10 && g00 == g01 && g00 == g11) return baseH + fade * r * Detail(x + m.noiseX, z + m.noiseZ, g00, baseH, Tilt(g00), r);
             float sum = 0f;
             for (byte g = 0; g <= 2; g++)
             {
                 float w = (g00 == g ? (1f - tx) * (1f - tz) : 0f) + (g10 == g ? tx * (1f - tz) : 0f)
                         + (g01 == g ? (1f - tx) * tz : 0f) + (g11 == g ? tx * tz : 0f);
-                if (w > 0.001f) sum += w * Detail(x, z, g, baseH, Tilt(g), r);
+                if (w > 0.001f) sum += w * Detail(x + m.noiseX, z + m.noiseZ, g, baseH, Tilt(g), r);
             }
             return baseH + fade * r * sum;
         }

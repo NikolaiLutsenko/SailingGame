@@ -34,6 +34,9 @@ namespace SailingGame.MapGen
         /// <summary>v16: the direction the map's prevailing swell comes from, rad (world angle): the islands' cliffs face
         /// it, their beaches, wide shallows and reefs lie in its lee.</summary>
         public float windAng;
+        /// <summary>Added to a point (m) before the rock detail's noise: a piece of the career world (M22.8) lies there in
+        /// the world, so the same rock looks the same on every piece that holds it. 0 on a battle map.</summary>
+        public float noiseX, noiseZ;
         /// <summary>v16: extra open water wanted round a battle start on this map, m (see <see cref="StartScore"/>).</summary>
         public float startNear = StartNearIslands;
         /// <summary>v16, for the logs: drowned river valleys, sand necks to islets, bars across bays on this map.</summary>

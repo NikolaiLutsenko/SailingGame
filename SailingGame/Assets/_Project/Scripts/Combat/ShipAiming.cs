@@ -383,7 +383,7 @@ namespace SailingGame.Combat
             DrawMarks(baseColor, fade);
             if (fireWithLeftMouse && mouse.leftButton.wasPressedThisFrame && !SailingGame.UI.StatsWindow.IsOpen &&
                 !SailingGame.UI.ShipSelectWindow.IsOpen && !SailingGame.AI.BattleManager.PlayerFireHeld && !SailingGame.UI.ActivePause.On && !SailingGame.UI.GameMenu.Blocks(mouse.position.ReadValue()) &&
-                !SailingGame.UI.BattleMinimap.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()) &&
+                !SailingGame.UI.BattleMinimap.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.CrewOrdersHud.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.CareerVoyage.Blocks(mouse.position.ReadValue()) &&
                 !SailingGame.UI.CheckListPanel.Blocks(mouse.position.ReadValue()) && !SailingGame.UI.WeatherOverlay.Blocks(mouse.position.ReadValue()) &&
                 !SailingGame.UI.BattleSummaryWindow.Blocks(mouse.position.ReadValue()))
             {

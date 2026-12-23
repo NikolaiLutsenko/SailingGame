@@ -63,6 +63,7 @@ namespace SailingGame.UI
         void Open()
         {
             IsOpen = true;
+            if (CareerVoyage.Active) SailingGame.Career.CareerSaves.Save();
             SailingGame.Core.GameTime.Hold(this);
         }
 
@@ -94,7 +95,8 @@ namespace SailingGame.UI
                 return;
             }
 
-            float w = 360f, h = 404f;
+            bool voyage = CareerVoyage.Active;   // the career at an island: no battles, statistics and replays from there (M22.9)
+            float w = 360f, h = voyage ? 300f : 404f;
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
             var back = GUI.color; GUI.color = Back;
             GUI.DrawTexture(box, Texture2D.whiteTexture);
@@ -105,27 +107,37 @@ namespace SailingGame.UI
             PadNav.Layer(PadNav.GameMenuLayer);   // the pad's focus (#155); the corner button stays the mouse's (Options)
             if (PadNav.Button(new Rect(bx, y, bw, 44), Core.PadInput.UsingPad ? "Продовжити  (○)" : "Продовжити  (Esc)", item)) Close();
             y += 52f;
-            if (PadNav.Button(new Rect(bx, y, bw, 44), "Новий бій: вибір кораблів", item))
+            if (!voyage && PadNav.Button(new Rect(bx, y, bw, 44), "Новий бій: вибір кораблів", item))
             {
                 Close();
                 var select = FindAnyObjectByType<ShipSelectWindow>();
                 if (select != null) select.OpenChoice();
             }
-            y += 52f;
-            if (PadNav.Button(new Rect(bx, y, bw, 44), "Статистика боїв  (F10)", item))
+            if (!voyage) y += 52f;
+            if (!voyage && PadNav.Button(new Rect(bx, y, bw, 44), "Статистика боїв  (F10)", item))
             {
                 Close();
                 var stats = FindAnyObjectByType<StatsWindow>();
                 if (stats != null) stats.Toggle();
             }
-            y += 52f;
-            if (PadNav.Button(new Rect(bx, y, bw, 44), "Повтори боїв", item))
+            if (!voyage) y += 52f;
+            if (!voyage && PadNav.Button(new Rect(bx, y, bw, 44), "Повтори боїв", item))
             {
                 Close();
                 ReplayPlayer.OpenList();
             }
-            y += 52f;
+            if (!voyage) y += 52f;
             if (PadNav.Button(new Rect(bx, y, bw, 44), "Налаштування", item)) SettingsWindow.Open();
+            if (voyage)
+            {
+                y += 52f;
+                if (PadNav.Button(new Rect(bx, y, bw, 44), "Вийти в головне меню", item))
+                {
+                    Close();
+                    CareerVoyage.ToMainMenu();
+                    return;
+                }
+            }
             y += 52f;
             if (PadNav.Button(new Rect(bx, y, bw, 44), "Вийти з гри", item))
             {

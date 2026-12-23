@@ -16,6 +16,7 @@ namespace MapGenPreview
     /// Colors: sand / green / rock on land with hill shading; water bands by depth for ship drafts:
     ///   0–3.5 m every ship grounds · 3.5–8.5 m frigate passes, ships of the line ground · 8.5–20 m all pass · 20+ m open sea.
     ///   --world 1 10     career worlds (M22) of seeds 1…10, with their checks   --outline 1 24   outline against the finished coast
+    ///   --places 1 2     islands of those worlds as battle maps (M22.8), with their checks
     ///   --chart 1 2      the career's paper map of seeds 1…2   --routes 1 5   the ways by sea on it
     /// White dot = player start, red dot = enemy start (550 m apart); the white bar is 1 km.
     /// </summary>
@@ -282,6 +283,7 @@ namespace MapGenPreview
                     case "--outline": return WorldPreview.OutlineError(int.Parse(Next()), int.Parse(Next()));
                     case "--chart": return ChartPreview.Charts(int.Parse(Next()), int.Parse(Next()));
                     case "--routes": return ChartPreview.Routes(int.Parse(Next()), int.Parse(Next()));
+                    case "--places": return PlacePreview.Places(int.Parse(Next()), int.Parse(Next()));
                     case "--time":
                     {
                         // where the generator spends its time (PLAN_Perf step 6): the same seed 3 times, marks of the last
@@ -417,7 +419,7 @@ namespace MapGenPreview
             (20f, 52, 158, 192),     // navigable shallow water
         };
 
-        static Image Render(MapData m, int px)
+        internal static Image Render(MapData m, int px)
         {
             var img = new Image(px, px);
             float step = m.size / px;

@@ -1,3 +1,4 @@
+using System;
 using System.Collections;
 using SailingGame.AI;
 using SailingGame.Combat;
@@ -14,23 +15,54 @@ namespace SailingGame.UI
         static BattleSession transition;
         public static bool Loading => transition != null;
 
+        const float MapMaxSeconds = 120f;
+        string text = "Завантаження бою…";
+        bool percent;   // the island's making is shown after the text
+
         internal static bool StartNew(int scene, QuickStart.Battle request, bool remember)
+        {
+            if (!Make(scene)) return false;
+            transition.StartCoroutine(transition.Replace(scene, MapMaxSeconds, w => w.StartPrepared(request, remember), w => w.ShowStartFailure()));
+            return true;
+        }
+
+        /// <summary>The career's ship at an island (M22.9), whose square is the next map already (IslandMap.StartPlace). It is
+        /// waited for as long as it takes.</summary>
+        internal static bool StartVoyage(int scene, SailingGame.Career.CareerState career, Action failed)
+        {
+            if (!Make(scene)) return false;
+            transition.text = "Підходимо до острова…";
+            transition.percent = true;
+            transition.StartCoroutine(transition.Replace(scene, float.PositiveInfinity, w => w.StartVoyage(career), _ => failed()));
+            return true;
+        }
+
+        /// <summary>From an island of the career, or the map over it, to the main menu, as at the game's start.</summary>
+        internal static bool ToMenu(int scene)
+        {
+            if (!Make(scene)) return false;
+            transition.text = "Завантаження…";
+            transition.StartCoroutine(transition.Replace(scene, 0f, null, null));
+            return true;
+        }
+
+        static bool Make(int scene)
         {
             if (Loading || scene < 0) return false;
             var go = new GameObject("Battle transition");
             DontDestroyOnLoad(go);
             transition = go.AddComponent<BattleSession>();
-            transition.StartCoroutine(transition.Replace(scene, request, remember));
             return true;
         }
 
-        IEnumerator Replace(int scene, QuickStart.Battle request, bool remember)
+        /// <param name="start">what begins in the new scene; null: the main menu</param>
+        IEnumerator Replace(int scene, float mapSeconds, Func<ShipSelectWindow, bool> start, Action<ShipSelectWindow> failed)
         {
             GameTime.Hold(this);
             bool previousHold = IslandMap.HoldFirstMap;
             try
             {
-                var installMap = IslandMap.Instance?.NextForNewScene();
+                var installMap = start != null ? IslandMap.Instance?.NextForNewScene() : null;
                 MainMenu.LeaveForBattle();
                 CannonballSystem.Instance?.ClearAll();
                 BattleRecorder.Instance?.FinishSession();
@@ -38,21 +70,23 @@ namespace SailingGame.UI
                 ShipAI.ForgetSession();
                 BattleRng.Rebase();
                 IslandMap.HoldFirstMap = true;
+                if (start == null) MainMenu.WantAgain();
                 var load = SceneManager.LoadSceneAsync(scene, LoadSceneMode.Single);
                 while (!load.isDone) yield return null;
                 yield return null;   // scene components have run Start while the simulation is held
 
+                if (start == null) { MainMenu.Create(); yield break; }
                 var window = FindFirstObjectByType<ShipSelectWindow>();
                 if (IslandMap.Instance != null) installMap?.Invoke(IslandMap.Instance);
-                float until = Time.realtimeSinceStartup + 120f;
+                float until = Time.realtimeSinceStartup + mapSeconds;
                 while (!ShipSelectWindow.MapReady && Time.realtimeSinceStartup < until)
                 {
                     MapGen.MapThreads.Hurry();
                     yield return null;
                 }
-                if (window != null && window.StartPrepared(request, remember)) yield break;
+                if (window != null && start(window)) yield break;
                 Debug.LogError("[Battle] the requested session could not start");
-                if (window != null) window.ShowStartFailure();
+                if (window != null) failed(window);
             }
             finally
             {
@@ -78,7 +112,8 @@ namespace SailingGame.UI
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
             GUI.color = colour;
             var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 24 };
-            GUI.Label(new Rect(0, 0, Screen.width, Screen.height), "Завантаження бою…", style);
+            GUI.Label(new Rect(0, 0, Screen.width, Screen.height), percent && IslandMap.Instance != null && IslandMap.Instance.NextMap == null && IslandMap.Instance.NextProgress > 0f
+                ? $"{text}\n{IslandMap.Instance.NextProgress * 100f:F0} %" : text, style);
         }
     }
 }

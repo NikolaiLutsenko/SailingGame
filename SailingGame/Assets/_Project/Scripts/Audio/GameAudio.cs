@@ -612,7 +612,7 @@ namespace SailingGame.Audio
 
         void OnBattleBegan(BattleManager.BattleMode mode)
         {
-            if (mode == BattleManager.BattleMode.TargetPractice) return;
+            if (mode == BattleManager.BattleMode.TargetPractice || mode == BattleManager.BattleMode.Voyage) return;
             Play2D("beat_to_quarters");
             if (player != null) PlayLater(1.5f, Order("order_quarters"), player.transform, player.transform.position, 0.8f);
         }

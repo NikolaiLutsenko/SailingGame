@@ -268,6 +268,36 @@ namespace SailingGame.MapGen
                 }
             }
 
+            return Shape(map, s, theme, useed, useed, 0f, 0f, mains.Count > 0, (hv >> 48) & 0xFFFF, true, timer);
+        }
+
+        /// <summary>
+        /// One island of the career world by itself (MECHANICS.md M22.8): <paramref name="island"/> stands at (0, 0) on a
+        /// grid just large enough for its shallows. The open sea floor comes from the world's own noise at
+        /// (<paramref name="seaX"/>, <paramref name="seaZ"/>) + the point, generator units, so that the grids of two
+        /// neighbours agree where they meet. No battle starts.
+        /// </summary>
+        public static MapData GenerateIsland(Island island, MapTheme theme, int seed, float windAng, MapGenSettings s,
+                                             ulong seabedSeed, float seaX, float seaZ)
+        {
+            var timer = Stopwatch.StartNew();
+            MapGenTimes.Begin();
+            var map = new MapData { seed = seed, theme = theme, style = MapStyle.MainIsland, windAng = windAng };
+            map.islands.Add(island);
+            return Shape(map, s, s.themes[(int)theme], (ulong)(uint)seed, seabedSeed, seaX, seaZ, false, 0, false, timer);
+        }
+
+        /// <summary>The noise of the open sea floor at a point, generator units: height (negative), m.</summary>
+        internal static float Seabed(MapGenSettings s, ulong sb, ulong sb2, float x, float z)
+        {
+            float depth = s.seabedDepth + s.seabedVariation * Noise2D.Fbm(sb, x / 1800f, z / 1800f, 4);
+            return -depth + 1.2f * Noise2D.Fbm(sb2, x / 140f, z / 140f, 2);
+        }
+
+        /// <summary>The islands are placed: from here their land, coast, sea floor, erosion, rock and ground.</summary>
+        static MapData Shape(MapData map, MapGenSettings s, ThemeProfile theme, ulong useed, ulong seabedSeed, float seaX, float seaZ,
+                             bool mainland, ulong startRoll, bool starts, Stopwatch timer)
+        {
             // v16: one swell for the whole map; a fringing reef that is an arc lies in the island's lee
             foreach (var isl in map.islands)
             {
@@ -290,19 +320,14 @@ namespace SailingGame.MapGen
             map.height = h;
 
             int n = res * res;
-            ulong sb = MapHash.Hash(useed, MapStream.Seabed, 0), sb2 = MapHash.Hash(useed, MapStream.Seabed, 1);
+            ulong sb = MapHash.Hash(seabedSeed, MapStream.Seabed, 0), sb2 = MapHash.Hash(seabedSeed, MapStream.Seabed, 1);
             var seabed = new float[n];
             // PLAN_Perf step 6: the per-cell loops run by rows in parallel (each row writes only its own cells; the
             // result is the same to the bit). In the game's Mono they were 1.2–1.7 s each on the worker thread
             System.Threading.Tasks.Parallel.For(0, res, SailingGame.MapGen.MapThreads.Options, j =>
             {
-                float z = map.WorldZ(j);
-                for (int i = 0; i < res; i++)
-                {
-                    float x = map.WorldX(i);
-                    float depth = s.seabedDepth + s.seabedVariation * Noise2D.Fbm(sb, x / 1800f, z / 1800f, 4);
-                    seabed[j * res + i] = -depth + 1.2f * Noise2D.Fbm(sb2, x / 140f, z / 140f, 2);
-                }
+                float z = map.WorldZ(j) + seaZ;
+                for (int i = 0; i < res; i++) seabed[j * res + i] = Seabed(s, sb, sb2, map.WorldX(i) + seaX, z);
             });
 
             MapGenTimes.Mark("seabed");
@@ -332,7 +357,7 @@ namespace SailingGame.MapGen
 
             MapGenTimes.Mark("land stamp");
             // v16: a mainland's far shore is the map's edge: the edge is water, the ground slopes down to it
-            if (mains.Count > 0)
+            if (mainland)
                 for (int j = 0; j < res; j++)
                     for (int i = 0; i < res; i++)
                         if ((i < 2 || j < 2 || i >= res - 2 || j >= res - 2) && h[j * res + i] >= 0f) h[j * res + i] = -1f;
@@ -426,8 +451,8 @@ namespace SailingGame.MapGen
             int blurR = Math.Max(2, (int)(150f / s.cellSize));
             for (int it = 0; it < 2; it++)
             {
-                BoxBlur(shW, res, blurR); BoxBlur(shD, res, blurR); BoxBlur(shDrop, res, blurR); BoxBlur(shCurve, res, blurR);
-                BoxBlur(reefP, res, blurR); BoxBlur(reefD, res, blurR); BoxBlur(reefW, res, blurR); BoxBlur(reefC, res, blurR);
+                var fields = new[] { shW, shD, shDrop, shCurve, reefP, reefD, reefW, reefC };
+                System.Threading.Tasks.Parallel.For(0, fields.Length, SailingGame.MapGen.MapThreads.Options, q => BoxBlur(fields[q], res, blurR));
             }
             MapGenTimes.Mark("shelf blur");
             var reef = new bool[n];
@@ -636,11 +661,12 @@ namespace SailingGame.MapGen
             if (Environment.GetEnvironmentVariable("NO_DESPIKE") != "1") Despike(map.height, res, map.cellSize);
             // v16: how near the islands the battle starts differs from map to map: close under the land (≈ 350 m of
             // open water), as before (≈ 560 m) or out at sea (≈ 800 m)
+            if (starts)
             {
-                float sr = ((hv >> 48) & 0xFFFF) / 65535f;
+                float sr = startRoll / 65535f;
                 map.startNear = sr < 0.3f ? 90f : sr < 0.75f ? MapData.StartNearIslands : 540f;
             }
-            map.FindStarts(s.startSeparation, s.startOpenRadius, s.startMinDepth, MapHash.Hash(useed, MapStream.Layout, 99));
+            if (starts) map.FindStarts(s.startSeparation, s.startOpenRadius, s.startMinDepth, MapHash.Hash(useed, MapStream.Layout, 99));
 
             MapGenTimes.Mark("scale+coast+starts");
             map.generationSeconds = (float)timer.Elapsed.TotalSeconds;

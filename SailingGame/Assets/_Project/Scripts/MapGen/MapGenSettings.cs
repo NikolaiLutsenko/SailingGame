@@ -101,6 +101,15 @@ namespace SailingGame.MapGen
             c.islandCountMax = 3;
             return c;
         }
+
+        /// <summary>A copy for one island of the career world (M22.8): the grid's side and the smallest islet kept, units².</summary>
+        internal MapGenSettings ForIsland(float side, float smallest)
+        {
+            var c = (MapGenSettings)MemberwiseClone();
+            c.mapSize = side;
+            c.minIslandArea = smallest;
+            return c;
+        }
     }
 
     public enum MapStyle { Scattered = 0, Chain = 1, MainIsland = 2, Coast = 3, Strait = 4 }
