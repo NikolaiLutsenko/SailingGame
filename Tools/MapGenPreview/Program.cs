@@ -284,6 +284,13 @@ namespace MapGenPreview
                     case "--chart": return ChartPreview.Charts(int.Parse(Next()), int.Parse(Next()));
                     case "--routes": return ChartPreview.Routes(int.Parse(Next()), int.Parse(Next()));
                     case "--places": return PlacePreview.Places(int.Parse(Next()), int.Parse(Next()));
+                    case "--far": return FarPreview.Horizons(int.Parse(Next()), int.Parse(Next()));
+                    case "--farcolumns":
+                    {
+                        // seed, the place (island, node x, node z), the camera in the scene, two bearings
+                        float N() => float.Parse(Next(), System.Globalization.CultureInfo.InvariantCulture);
+                        return FarPreview.Columns((int)N(), (int)N(), (int)N(), (int)N(), N(), N(), N(), N());
+                    }
                     case "--time":
                     {
                         // where the generator spends its time (PLAN_Perf step 6): the same seed 3 times, marks of the last

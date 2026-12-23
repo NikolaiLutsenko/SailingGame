@@ -138,6 +138,7 @@ Shader "SailingGame/Ocean"
 
             #include "WeatherFog.hlsl"
             #include "SunShadow.hlsl"
+            #include "FarIslands.hlsl"
             #include "CloudsCommon.hlsl"
             #include "NightSky.hlsl"
             #include "NightGlow.hlsl"
@@ -305,6 +306,7 @@ Shader "SailingGame/Ocean"
                 [branch] if (_NightSky.x > 0.0)   // the northern lights (M17.14)
                     skyMirror += AuroraLight(R, 1.0 + 4.0 * saturate(roughness * 3.0));
                 half3 reflection = CloudReflectionMap(posWS, R, skyMirror) * _ReflectionStrength;   // #118: from the mirror maps
+                [branch] if (_FarInfo.w > 0.5) reflection = FarInMirror(posWS, R, reflection);   // the islands past the terrain (M22.10)
                 // Under a cloud's shadow the sea's mirror dims a little too: far away the sea is almost all reflection,
                 // and the clouds' shadows vanished there (2026-12-09; 0.6 before the clouds were mirrored)
                 // (toward the sun more: the glow round it, mirrored at full in the shade, read as sunshine; 2026-12-10, the user)

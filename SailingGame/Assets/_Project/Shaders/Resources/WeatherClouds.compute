@@ -31,6 +31,8 @@ float4 _MapParams;     // x: coverage 0..1; y: cell size, m; z: the clouds' cloc
 float4 _MapDrift;      // xy: how far the air has drifted, m
 float4 _ShadowRect;    // xy: world xz of the shadow map's corner; z: its texel, m; w: shadow strength
 float4 _SunDir;        // toward the sun
+Texture2D<float4> _FarShade;   // the far islands' shadow on the sea, r: the light left (World/FarIslands, M22.10)
+float4 _FarShadeRect;          // as _CloudShadowRect
 // The cumulonimbus (Weather/StormCells, E2R round 2): A — air x, z (where it stands in the drifting air), base radius,
 // height above the base (m); B — x: presence 0..1, y: its seed, z: its anvil 0..1
 float4 _StormA[128], _StormB[128];
@@ -526,5 +528,10 @@ void Shadow(uint3 id : SV_DispatchThreadID)
     depth += CloudAnvilOver(g, 0.0, _SunDir.xyz) * _CloudLayer.z;   // the anvils (step 2)
     float light = exp(-depth * _ShadowRect.w), clouds = light;
     [branch] if (_RainShade.x > 0.0) light = min(light, lerp(1.0, 0.04, RainShadeAt(g, slope, ly)));
+    [branch] if (_FarShadeRect.w > 0.5)
+    {
+        float2 at = (g - _FarShadeRect.xy) * _FarShadeRect.z;
+        if (all(abs(at - 0.5) < 0.499)) light = min(light, _FarShade.SampleLevel(cloud_linear_clamp_sampler, at, 0).r);
+    }
     _ShadowOut[id.xy] = float2(light, clouds);
 }

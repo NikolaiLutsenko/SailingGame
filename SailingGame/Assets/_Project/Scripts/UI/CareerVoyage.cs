@@ -58,6 +58,7 @@ namespace SailingGame.UI
             v.middleZ = WorldTerrain.Z(career.Place, st);
             v.half = IslandMap.Instance.Map.size * 0.5f;
             v.resumed = resumed;
+            FarIslands.Begin(career.Place, st);
         }
 
         void OnEnable() => HudRoot.Late(Tick);

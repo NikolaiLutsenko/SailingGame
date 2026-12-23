@@ -39,6 +39,9 @@ namespace SailingGame.MapGen
         /// <summary>Step of the world's lattice, m.</summary>
         public static float Cell(MapGenSettings s) => s.cellSize * s.worldScale;
 
+        /// <summary>The rim of a square where its land goes under water, m.</summary>
+        internal static float RimWidth(MapGenSettings s) => (Rim + 1) * Cell(s);
+
         static int Node(float world, MapGenSettings s) => (int)Math.Round(world / Cell(s));
 
         static ulong SeabedSeed(WorldData w) => MapHash.Hash((ulong)(uint)w.seed, MapStream.World, 0x5EAUL);

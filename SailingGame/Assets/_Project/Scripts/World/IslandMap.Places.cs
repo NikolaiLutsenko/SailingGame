@@ -40,6 +40,7 @@ namespace SailingGame.World
             pending = file != null ? RunAhead(() => BuildGameCached(file, s, Make, p)) : RunAhead(Make);
             takeNext = true;
             placeNext = place;
+            FarIslands.Prepare(world, place, st, pending, i => IslandOf(world, i, st, key, dir));
             Built Make() => BuildPlace(world, place, st, hr, ar, blur, fs, p, key, dir);
         }
 

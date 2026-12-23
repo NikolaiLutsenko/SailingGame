@@ -379,7 +379,10 @@ namespace SailingGame.Weather
                 on = RainReady = false;
                 nearBuilt = farFront = anvilBuilt = default; nearSlice = 0;
                 farSlice = 0;
-                Shader.SetGlobalVector(ShadowRectId, Vector4.zero);
+                // the far islands' shadow (M22.10) is there without clouds too
+                var isles = SailingGame.World.FarIslands.SweepNoShade ? null : SailingGame.World.FarIslands.ShadeMap;
+                if (isles != null) Shader.SetGlobalTexture(ShadowMapId, isles);
+                Shader.SetGlobalVector(ShadowRectId, isles != null ? SailingGame.World.FarIslands.ShadeRect : Vector4.zero);
                 Shader.SetGlobalVector(ReflectId, Vector4.zero);
                 return;
             }
@@ -509,6 +512,9 @@ namespace SailingGame.Weather
                 cs.SetTexture(kShadow, RainMapId, rainShade ? RainMap : Texture2D.blackTexture);
                 cs.SetVector(RainShadeId, rainShade ? rain.ShadeParams : Vector4.zero);
                 cs.SetVector(RainShadeSigmaId, rainShade ? rain.ShadeSigma : Vector4.zero);
+                var isles = SailingGame.World.FarIslands.SweepNoShade ? null : SailingGame.World.FarIslands.ShadeMap;
+                cs.SetTexture(kShadow, "_FarShade", isles != null ? isles : Texture2D.whiteTexture);
+                cs.SetVector("_FarShadeRect", isles != null ? SailingGame.World.FarIslands.ShadeRect : Vector4.zero);
                 int gs = ShadowSize / 8;
                 TimedDispatch(CloudGpuTimers.Shadow, kShadow, gs, gs, shadow);
                 shadowRect = new Vector4(shadowCorner.x, shadowCorner.y, 1f / (2f * shadowRange), 1f);

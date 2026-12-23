@@ -1364,6 +1364,11 @@ namespace SailingGame.Core
             // #169: the islands' the same way
             list.Add(new Step { name = "islandMirrorOff", off = () => GameSettings.ApplyIslandMirror(0), on = () => GameSettings.ApplyIslandMirror(GameSettings.IslandMirror) });
             list.Add(new Step { name = "islandMirrorShape", off = () => GameSettings.ApplyIslandMirror(1), on = () => GameSettings.ApplyIslandMirror(GameSettings.IslandMirror) });
+            // #307: the career's far islands, whole and by parts
+            void Far(string step, Action<bool> set) => list.Add(new Step { name = step, off = () => set(true), on = () => set(false) });
+            Far("farIslesOff", v => SailingGame.World.FarIslands.SweepHidden = SailingGame.World.FarIslands.SweepNoShade = v);
+            Far("farIslesModelsOff", v => SailingGame.World.FarIslands.SweepNoModels = v);
+            Far("farIslesMirrorOff", v => SailingGame.World.FarIslands.SweepNoMirror = v);
             // #294: all three mirrors off at once, their buffer's passes too
             int smokeMirror = GameSettings.SmokeMirror;
             list.Add(new Step

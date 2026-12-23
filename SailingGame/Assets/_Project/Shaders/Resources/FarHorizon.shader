@@ -1,0 +1,81 @@
+// The far islands along the horizon (World/FarIslands, MECHANICS.md M22.10): a low band round the camera; each pixel looks
+// through the ridges at its bearing, the nearest first. Drawn before the sea with the ridges' own depth: the water behind an
+// island does not cover it, the water before it does. It covers the sky, the clouds and the sun's disc by itself.
+Shader "Hidden/SailingGame/FarHorizon"
+{
+    SubShader
+    {
+        Tags { "RenderPipeline" = "UniversalPipeline" "Queue" = "Transparent-20" "RenderType" = "Transparent" }
+        Pass
+        {
+            Tags { "LightMode" = "UniversalForward" }
+            Cull Off
+            ZWrite On
+            Blend One OneMinusSrcAlpha
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "../WeatherFog.hlsl"
+            #include "../FarIslands.hlsl"
+
+            float4 _FarBand;   // x, y: the slopes of the band's lower and upper edges
+
+            struct V2F { float4 pos : SV_POSITION; float3 way : TEXCOORD0; };
+
+            V2F Vert(float3 v : POSITION)
+            {
+                V2F o;
+                o.way = float3(v.x, lerp(_FarBand.x, _FarBand.y, v.y), v.z);
+                o.pos = TransformWorldToHClip(_WorldSpaceCameraPos + o.way * 1000.0);
+            #if UNITY_REVERSED_Z
+                o.pos.z = 2e-7 * o.pos.w;
+            #else
+                o.pos.z = (1.0 - 2e-6) * o.pos.w;
+            #endif
+                return o;
+            }
+
+            float4 Look(Texture2D<float4> tex, float2 origin, float2 dir, float slope, float px, inout float first)
+            {
+                float2 S = _WorldSpaceCameraPos.xz - origin;
+                float eye = _WorldSpaceCameraPos.y, u = FarColumn(dir), aside = dot(S, float2(dir.y, -dir.x)) * (FAR_COLUMNS / 6.2831853), along = dot(S, dir);
+                float4 o = 0.0;
+                [loop] for (int r = 0; r < FAR_RIDGES; r++)
+                {
+                    // where the bake saw what lies here: the camera has moved since
+                    float4 v = FarRow(tex, u + aside / FarLayers[r], r);
+                    if (v.x < -0.0035) continue;
+                    float d = v.y * 1000.0;
+                    float t = max(d - along, 300.0), shore = clamp(v.w * 1000.0 - along, 200.0, t);
+                    float cover = saturate(((v.x * d - eye) / t - slope) / px + 0.5) * saturate((slope + eye / shore) / px + 0.5);
+                    [branch] if (cover > 0.004)
+                    {
+                        float3 at = _WorldSpaceCameraPos + float3(dir.x, 0.0, dir.y) * t;
+                        half3 c = FarHaze(FarLit(FarFace, (half)v.z, CloudShadow(at)), normalize(-float3(dir.x, slope, dir.y)), t);
+                        if (o.a < 0.01) first = min(first, shore);
+                        o += float4(c, 1.0) * (cover * (1.0 - o.a));
+                        if (o.a > 0.99) break;
+                    }
+                }
+                return o;
+            }
+
+            float4 Frag(V2F i, out float depth : SV_Depth) : SV_Target
+            {
+                float flat = length(i.way.xz), slope = i.way.y / flat, px = max(length(float2(ddx(slope), ddy(slope))), 1e-6), first = 1e6;
+                float2 dir = i.way.xz / flat;
+                float4 c = Look(_FarHorizon, _FarOrigin.xy, dir, slope, px, first);
+                [branch] if (_FarInfo.y < 0.999) c = lerp(Look(_FarHorizonWas, _FarOrigin.zw, dir, slope, px, first), c, _FarInfo.y);
+                clip(c.a - 0.004);
+                float4 at = TransformWorldToHClip(_WorldSpaceCameraPos + float3(dir.x, slope, dir.y) * first);
+                depth = FarDepth(at.z, at.w) / at.w;
+                return c;
+            }
+            ENDHLSL
+        }
+    }
+}

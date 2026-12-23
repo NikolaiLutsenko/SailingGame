@@ -32,7 +32,7 @@ namespace SailingGame.MapGen
             p.sites = Sites(m, cliff, res, cell, half, isl, s);
         }
 
-        static void DropSmallLand(float[] m, int res, float minCells)
+        internal static void DropSmallLand(float[] m, int res, float minCells)
         {
             var seen = new bool[m.Length];
             var piece = new List<int>();

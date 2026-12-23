@@ -46,9 +46,12 @@ Shader "Hidden/SailingGame/SunShafts"
     }
 
     // How much of a gap a place of the shadow map is, 0..1 (the same thresholds as the gaps' colour, CloudGapTint)
+    float4 _FarInfo;   // x: 1 — the far islands are in use (World/FarIslands)
     float SoftGapAt(float2 uv)
     {
-        float shade = SAMPLE_TEXTURE2D_LOD(_CloudShadowMap, sampler_CloudShadowMap, uv, 0).r;
+        float2 both = SAMPLE_TEXTURE2D_LOD(_CloudShadowMap, sampler_CloudShadowMap, uv, 0).rg;
+        // the far islands' shadow (M22.10) lies on the sea: taken for a cloud's it stood in the air as a wall up to the clouds
+        float shade = _FarInfo.x > 0.5 ? both.g : both.r;
         return smoothstep(_WeatherSunGapFrom.x, max(_WeatherSunGapFrom.y, _WeatherSunGapFrom.x + 0.01), shade);
     }
 
