@@ -31,6 +31,7 @@ namespace SailingGame.MapGen
         public const ulong Biome = 6;
         public const ulong Reef = 7;
         public const ulong Relief = 8;     // v8: RockRelief (towers, terraces, cliffs)
+        public const ulong World = 9;      // #301: the career world (WorldGenerator)
     }
 
     /// <summary>SplitMix64 generator. A struct: pass by ref.</summary>

@@ -14,5 +14,7 @@
     <Compile Include="../../SailingGame/Assets/_Project/Scripts/MapGen/**/*.cs" />
     <!-- the game's minimap painter (the minimaps mode): the pictures are the ones the player sees -->
     <Compile Include="../../SailingGame/Assets/_Project/Scripts/World/MapMinimap.cs" />
+    <!-- whose ports they are in the career world -->
+    <Compile Include="../../SailingGame/Assets/_Project/Scripts/Ship/Nation.cs" />
   </ItemGroup>
 </Project>

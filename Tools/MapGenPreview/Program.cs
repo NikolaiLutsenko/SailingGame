@@ -15,6 +15,7 @@ namespace MapGenPreview
     /// Options: --tile px (sheet tile), --cols n, --cell m (grid step), --out path, --noerosion
     /// Colors: sand / green / rock on land with hill shading; water bands by depth for ship drafts:
     ///   0–3.5 m every ship grounds · 3.5–8.5 m frigate passes, ships of the line ground · 8.5–20 m all pass · 20+ m open sea.
+    ///   --world 1 10     career worlds (M22) of seeds 1…10, with their checks   --outline 1 24   outline against the finished coast
     /// White dot = player start, red dot = enemy start (550 m apart); the white bar is 1 km.
     /// </summary>
     static class Program
@@ -276,6 +277,8 @@ namespace MapGenPreview
                         }
                         return 0;
                     }
+                    case "--world": return WorldPreview.Worlds(int.Parse(Next()), int.Parse(Next()), a + 1 < args.Length ? int.Parse(Next()) : 0);
+                    case "--outline": return WorldPreview.OutlineError(int.Parse(Next()), int.Parse(Next()));
                     case "--time":
                     {
                         // where the generator spends its time (PLAN_Perf step 6): the same seed 3 times, marks of the last
