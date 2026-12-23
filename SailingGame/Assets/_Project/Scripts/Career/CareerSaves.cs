@@ -88,16 +88,21 @@ namespace SailingGame.Career
         public static bool Close()
         {
             if (Current != null && !Save()) return false;
+            Drop();
+            return true;
+        }
+
+        /// <summary>Leaves the current career without saving it.</summary>
+        public static void Drop()
+        {
             Current = null;
             CurrentSlot = 0;
-            return true;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void SaveOnQuit()
         {
-            Current = null;
-            CurrentSlot = 0;
+            Drop();
             Application.quitting -= Quit;
             Application.quitting += Quit;
         }
@@ -143,11 +148,7 @@ namespace SailingGame.Career
                 Debug.LogWarning($"[Career] {PathOf(slot)} not deleted: {e.Message}");
                 return false;
             }
-            if (slot == CurrentSlot)
-            {
-                Current = null;
-                CurrentSlot = 0;
-            }
+            if (slot == CurrentSlot) Drop();
             return true;
         }
 

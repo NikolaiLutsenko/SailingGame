@@ -146,7 +146,7 @@ namespace SailingGame.UI
             // Esc and the pad's ○ / Options (#155): PadInput.Cancel, once a frame for the thing on top
             var kb = Keyboard.current;
             bool enter = kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame);
-            if (!IsOpen) { if (kb != null && kb.f4Key.wasPressedThisFrame && !StatsWindow.IsOpen && !SettingsWindow.IsOpen) Open(); }
+            if (!IsOpen) { if (kb != null && kb.f4Key.wasPressedThisFrame && !StatsWindow.IsOpen && !SettingsWindow.IsOpen && !CareerScreen.IsOpen) Open(); }
             else if (SettingsWindow.IsOpen) { if (PadInput.Cancel()) SettingsWindow.Close(); }
             else if (CaptainBuilderWindow.IsOpen) { if (PadInput.Cancel()) CaptainBuilderWindow.Close(); }
             else if (drop != Drop.None) { if (PadInput.Cancel()) drop = Drop.None; }

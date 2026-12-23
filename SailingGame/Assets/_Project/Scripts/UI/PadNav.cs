@@ -16,7 +16,7 @@ namespace SailingGame.UI
         // Layers, low to high: a window drawn over another has a higher one
         /// <summary>No layer: controls drawn under it are the mouse's only (a debug overlay sharing a window's parts).</summary>
         public const int NoLayer = -1;
-        public const int MainMenuLayer = 10, GameMenuLayer = 15, ShipSelectLayer = 20, ShipSelectList = 22, SummaryLayer = 25,
+        public const int MainMenuLayer = 10, CareerLayer = 11 /* …14: a page each */, GameMenuLayer = 15, ShipSelectLayer = 20, ShipSelectList = 22, SummaryLayer = 25,
             CaptainLayer = 30, StatsLayer = 35, SettingsLayer = 40, AimSettingsLayer = 45, DevSettingsLayer = 50;
 
         enum Kind { Button, Slider }
@@ -148,10 +148,17 @@ namespace SailingGame.UI
         static bool Register(Rect local, Kind kind)
         {
             if (layer < 0) { LastFocused = false; return false; }
-            int i = index++;
             var ev = Event.current;
-            Rect screen = ToScreen(local);
-            if (ev.type == EventType.Repaint)
+            bool focused = Register(ToScreen(local), kind, ev.type == EventType.Repaint);
+            if (focused && ev.type == EventType.Repaint && kind == Kind.Slider) Underline(local);   // buttons light up as under the mouse
+            return focused;
+        }
+
+        /// <param name="drawn">the control is on this frame's map the focus moves on (once a frame)</param>
+        static bool Register(Rect screen, Kind kind, bool drawn)
+        {
+            int i = index++;
+            if (drawn)
             {
                 int frame = Time.frameCount;
                 if (drawnFrame != frame) { drawnFrame = frame; }
@@ -165,7 +172,6 @@ namespace SailingGame.UI
                 focusRect = screen;
                 focusScreen = screen;
                 focusDrawn = true;
-                if (ev.type == EventType.Repaint && kind == Kind.Slider) Underline(local);   // buttons light up as under the mouse
             }
             return focused;
         }
@@ -198,6 +204,10 @@ namespace SailingGame.UI
         }
 
         // ------------------------------------------------------------------ the controls
+
+        /// <summary>A button that is not the GUI's (a UI Toolkit element), px of the screen, y down: call for each once a
+        /// frame, in LateUpdate, after <see cref="Layer"/>. True: ✕ pressed it; <see cref="LastFocused"/> — it has the focus.</summary>
+        public static bool Element(Rect screen) => Fire(Register(screen, Kind.Button, true));
 
         public static bool Button(Rect r, string text, GUIStyle style) => Button(r, new GUIContent(text), style);
 

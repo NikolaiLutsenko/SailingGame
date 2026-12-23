@@ -92,6 +92,17 @@ namespace SailingGame.UI
             return ship.name;
         }
 
+        /// <summary>The same by ShipHull.shipClass; null — there is no such ship among the player's.</summary>
+        public static string NameOf(string shipClass)
+        {
+            var window = Object.FindAnyObjectByType<ShipSelectWindow>(FindObjectsInactive.Include);
+            if (window != null)
+                foreach (var e in window.ships)
+                    if (e?.player != null && e.player.TryGetComponent(out ShipHull h) && h.shipClass == shipClass)
+                        return YearInTitle.Replace(e.title ?? shipClass, "");
+            return null;
+        }
+
         static bool SameClass(Component c, ShipHull hull) =>
             c != null && c.TryGetComponent(out ShipHull h) && h.shipClass == hull.shipClass;
 

@@ -12,7 +12,7 @@ using UnityEngine.InputSystem;
 namespace SailingGame.UI
 {
     /// <summary>
-    /// The main menu the game starts in (MECHANICS.md M11.8): on the left «В бій» (the new battle window), «Налаштування»
+    /// The main menu the game starts in (MECHANICS.md M11.8): on the left «В бій» (the new battle window), «Кар'єра» (<see cref="CareerScreen"/>), «Налаштування»
     /// and, at the bottom, «Вихід»; the rest of the screen is the sea. Behind it a small map of its own (a quarter of a
     /// battle map's area), a random biome and weather, and one random ship of the game sailing by herself
     /// (<see cref="ShowcaseHelm"/>) under a camera that changes its shots (<see cref="ShowcaseCamera"/>). No HUD, no
@@ -33,6 +33,9 @@ namespace SailingGame.UI
         public static bool IsOpen { get; private set; }
         /// <summary>The menu's black curtain is fully drawn (its world is still being made): FxWarmup draws behind it.</summary>
         public static bool Covered => instance != null && instance.curtain >= 0.999f;
+
+        /// <summary>How black the menu's curtain is, 0…1.</summary>
+        internal static float Curtain => instance != null ? instance.curtain : 0f;
 
         /// <summary>The menu's map: this share of a battle map's side (0.5 = a quarter of its area; the user: 20–30%).</summary>
         const float MapSide = 0.5f;
@@ -92,6 +95,7 @@ namespace SailingGame.UI
             var go = new GameObject("Main Menu");
             DontDestroyOnLoad(go);
             instance = go.AddComponent<MainMenu>();
+            go.AddComponent<CareerScreen>();
         }
 
         /// <summary>The new battle window's Esc / «Головне меню» before the first battle: back to the menu.</summary>
@@ -376,7 +380,7 @@ namespace SailingGame.UI
 
         static bool HiddenInMenu(MonoBehaviour b)
         {
-            if (b is MainMenu || b is ShipSelectWindow || b is SettingsWindow || b is CaptainBuilderWindow || b is ReplayPlayer) return false;
+            if (b is MainMenu || b is CareerScreen || b is ShipSelectWindow || b is SettingsWindow || b is CaptainBuilderWindow || b is ReplayPlayer) return false;
             return b.GetType().Namespace == "SailingGame.UI" || b is PlayerShipInput || b is ShipAiming || b is BattleManager;
         }
 
@@ -450,7 +454,7 @@ namespace SailingGame.UI
             GUI.depth = -60;   // over the HUD; the new battle window and the settings draw over it
             Styles();
             float u = Screen.height / 1080f, w = Screen.width, h = Screen.height;
-            if (curtain > 0f)
+            if (curtain > 0f && !CareerScreen.IsOpen)   // the GUI is drawn over the career's screen, which has the curtain in its own back
             {
                 var c = GUI.color;
                 GUI.color = new Color(0f, 0f, 0f, curtain);
@@ -467,7 +471,7 @@ namespace SailingGame.UI
                 GUI.color = c;
             }
             float panel = Mathf.Max(520f * u, w * 0.34f);
-            bool menu = IsOpen && !ShipSelectWindow.IsOpen && !SettingsWindow.IsOpen && !ReplayPlayer.ListOpen;
+            bool menu = IsOpen && !CareerScreen.IsOpen && !ShipSelectWindow.IsOpen && !SettingsWindow.IsOpen && !ReplayPlayer.ListOpen;
             float slide = Mathf.SmoothStep(0f, 1f, cardT);
             if (director != null)
             {
@@ -480,8 +484,9 @@ namespace SailingGame.UI
             float x = 72f * u, bw = panel - x;
             PadNav.Layer(PadNav.MainMenuLayer);   // the pad's focus (#155)
             if (PadNav.Button(new Rect(x, h * 0.2f, bw, 70f * u), "В бій", big)) Fight();
-            if (PadNav.Button(new Rect(x, h * 0.2f + 84f * u, bw, 50f * u), "Налаштування", item)) SettingsWindow.Open();
-            if (PadNav.Button(new Rect(x, h * 0.2f + 142f * u, bw, 50f * u), "Повтори боїв", item)) ReplayPlayer.OpenList();
+            if (PadNav.Button(new Rect(x, h * 0.2f + 84f * u, bw, 50f * u), "Кар'єра", item)) CareerScreen.Open();
+            if (PadNav.Button(new Rect(x, h * 0.2f + 142f * u, bw, 50f * u), "Налаштування", item)) SettingsWindow.Open();
+            if (PadNav.Button(new Rect(x, h * 0.2f + 200f * u, bw, 50f * u), "Повтори боїв", item)) ReplayPlayer.OpenList();
             if (PadNav.Button(new Rect(x, h - 120f * u, bw, 50f * u), "Вихід", item)) Quit();
             if (cards == null || shown < 0) return;
             Card(u, w, slide);
