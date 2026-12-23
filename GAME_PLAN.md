@@ -282,6 +282,7 @@ Utility AI або скінченний автомат зі станами:
 | Дата | Рішення |
 |---|---|
 | 2026-12-23 | **Світ кар'єри: дуги островів (#301)** (рішення користувача). 2–3 умовно паралельні дуги з переходами між ними, зрідка острови поза ними. Після перших картинок (замало островів) — квадрат 200 × 200 км замість 100 × 100: до 100 островів, до 5 дуже великих, до 20 крупних; форма й кількість різні в кожному світі. Портів 28–34 (було 16–20 на малий світ), країни зонами, згодом порти можна буде захоплювати. Материк поки лише межа світу на мапі: ціна невідома, окрема задача #308. Див. `MECHANICS.md` → M22 |
+| 2026-12-23 | **Мапа кар'єри (#304)** (рішення користувача). Стара морська карта чорнилом; усе видно одразу (відкриття в дорозі — ідея на дошці); плисти можна в будь-яку точку моря, не лише між портами; прибуття в порт поки лише підпис; порти позначені прапорами країн на шпильках, назви портів — ніби дописані від руки. День (20 км) — 120 с, прискорення до ×8: 33 с — не відчувається масштаб світу, 320 с — заповільно. |
 | 2026-12-20 | **Старі HMS Victory і Santísima Trinidad прибрано з гри (#288)** (рішення користувача). Лишились HMS Victory V2 і Santísima Trinidad 2 з тими самими характеристиками. Креслення, дані й Blender-файли старих моделей збережено в `ShipProjects/`. Див. `MECHANICS.md` → M13.13. |
 | 2026-12-20 | **HMS Agamemnon — друга з десяти готових моделей (#276).** 64 гармати моделі, 500 людей, 2 200 HP: між Bon Homme Richard і HMS Implacable. Див. `MECHANICS.md` → M13.16. |
 | 2026-12-20 | **Admiraal de Ruyter — третя з десяти готових моделей (#277), перший нідерландський корабель.** 78 гармат моделі, 580 людей, 2 450 HP: між HMS Agamemnon і HMS Implacable. Див. `MECHANICS.md` → M13.17. |
@@ -577,6 +578,8 @@ Utility AI або скінченний автомат зі станами:
 | Текстура «Rusty Painted Metal» (деталізація кораблів, вітрил) | Poly Haven | CC0 | https://polyhaven.com/a/rusty_painted_metal |
 | Текстура «Metal Plate 02» (деталізація кораблів, вітрил) | Poly Haven | CC0 | https://polyhaven.com/a/metal_plate_02 |
 | Текстура «Rough Linen» (деталізація кораблів, вітрил) | Poly Haven | CC0 | https://polyhaven.com/a/rough_linen |
+| Шрифт «Great Vibes» (назви на мапі кар'єри) | The Great Vibes Pro Project Authors | SIL OFL 1.1 | https://github.com/googlefonts/great-vibes |
+| Шрифт «Marck Script» (порти на мапі кар'єри) | Denis Masharov, Marck Fogel | SIL OFL 1.1 | https://fonts.google.com/specimen/Marck+Script |
 | Текстура «Hessian 380» (деталізація кораблів, вітрил) | Poly Haven | CC0 | https://polyhaven.com/a/hessian_380 |
 | Aleksandr class archipelago frigate | Museovirasto Museiverket Finnish Heritage Agency (створено Zoan Oy) | CC-BY-4.0 | https://sketchfab.com/3d-models/aleksandr-class-archipelago-frigate-f82f40ca04d84a24868a453c4e3a16c2 |
 | Модель корабля «HMS Victory A Medieval Warship» (`HMSVictoryV2`) | Mixmamo.studio; першоавтор — Olympic HW | CC-BY-4.0 | https://sketchfab.com/3d-models/hms-victory-a-medieval-warship-01595c3b0e2f42a297084977a10df1e2 |

@@ -14,7 +14,7 @@ namespace SailingGame.UI
 {
     /// <summary>
     /// The main menu's «Кар'єра» (MECHANICS.md M22.6), on UI Toolkit: the five save slots, a new career's name and seed,
-    /// and the career itself — until the paper map (#304) a page with its numbers. Lives and dies with the main menu.
+    /// and the career itself, its paper map (<see cref="CareerMap"/>). Lives and dies with the main menu.
     /// The elements are made anew when the page or the screen's size changes; in between only colours and the typed text.
     /// The mouse is read from Mouse.current and the pad through <see cref="PadNav"/>, as everywhere in the game's HUD.
     /// </summary>
@@ -35,7 +35,11 @@ namespace SailingGame.UI
             public VisualElement box;
             public Label label;
             public Color color;
+            public bool Shown => shown == null || shown();
             public Action act;
+            public Func<bool> shown, lit;   // null: always, never
+            public Func<string> text;       // null: as made
+            public float back;              // its own dark back over a picture
         }
 
         sealed class Field
@@ -66,6 +70,9 @@ namespace SailingGame.UI
         Task<WorldData> making;
         float madeSince;
         Label progress;
+        CareerMap map;
+        bool menuOpen, settingsWere;   // the map's own menu (Esc) over it; the settings were open last frame: their Esc is not ours
+        VisualElement menuShade;
 
         public static void Open()
         {
@@ -82,6 +89,7 @@ namespace SailingGame.UI
         void OnDestroy()
         {
             Listen(null);
+            CloseMap();
             root?.RemoveFromHierarchy();
             if (instance == this) instance = null;
         }
@@ -90,8 +98,16 @@ namespace SailingGame.UI
         {
             open = false;
             slots = null;   // five worlds
+            CloseMap();
             Listen(null);
             root.Show(false);
+        }
+
+        void CloseMap()
+        {
+            menuOpen = false;
+            map?.Dispose();
+            map = null;
         }
 
         void Go(Page to, string say = "")
@@ -114,8 +130,9 @@ namespace SailingGame.UI
                 if (making.IsCompleted) Made();
                 return;
             }
-            if (!PadInput.Cancel()) return;
+            if (SettingsWindow.IsOpen || settingsWere || !PadInput.Cancel()) return;
             if (page == Page.New) Go(Page.Slots);
+            else if (page == Page.Map && map.Ready) MapMenu(!menuOpen);
             else if (page == Page.Map) ToMenu();
             else if (asked != 0) Ask(0);
             else Leave();
@@ -124,28 +141,40 @@ namespace SailingGame.UI
         void LateUpdate()
         {
             if (!open) return;
+            settingsWere = SettingsWindow.IsOpen;
             if (builtFor.x != Screen.width || builtFor.y != Screen.height) Build();
+            if (page == Page.Map && (map.TakeReady() || (map.Failed && buttons.Count == 0))) Build();
+            bool onMap = page == Page.Map && map.Ready;
             // over the menu's black curtain (the GUI's, drawn over this) while its world is still being made
-            root.Fill(new Color(Dark.r, Dark.g, Dark.b, Mathf.Max(0.72f, MainMenu.Curtain)));
-            if (page == Page.Making) progress.Set("Створюється світ" + new string('.', 1 + (int)((Time.unscaledTime - madeSince) * 2f) % 3), TextColor);
+            root.Fill(new Color(Dark.r, Dark.g, Dark.b, onMap ? 1f : Mathf.Max(0.72f, MainMenu.Curtain)));
+            if (page == Page.Making || (page == Page.Map && !map.Ready && !map.Failed))
+                progress.Set((page == Page.Making ? "Створюється світ" : "Розгортається мапа") + new string('.', 1 + (int)((Time.unscaledTime - madeSince) * 2f) % 3), TextColor);
             if (page == Page.New) { Draw(nameField); Draw(seedField); }
 
             var mouse = Mouse.current;
             Vector2 at = mouse != null ? mouse.position.ReadValue() : new Vector2(-1f, -1f);
-            bool byMouse = mouse != null && !PadInput.UsingPad;
+            bool byMouse = mouse != null && !PadInput.UsingPad && !settingsWere;
             at.y = Screen.height - at.y;
             bool down = byMouse && mouse.leftButton.wasPressedThisFrame, up = byMouse && mouse.leftButton.wasReleasedThisFrame;
             if (down && page == Page.New) typing = nameField.r.Contains(at) ? nameField : seedField.r.Contains(at) ? seedField : null;
 
-            PadNav.Layer(PadNav.CareerLayer + (int)page);
+            if (onMap)   // after the look at the buttons: a click on one is not for the map
+            {
+                bool over = false;
+                foreach (var b in buttons) over |= b.Shown && b.r.Contains(at);
+                map.Tick(at, byMouse && !over, !menuOpen);
+                menuShade.Show(menuOpen);
+            }
+            bool padMap = settingsWere || (onMap && !menuOpen);
+            PadNav.Layer(padMap ? PadNav.NoLayer : PadNav.CareerLayer + (int)page);   // on the map the pad's buttons are the map's own
             Btn fired = null;
             int focused = -1;
             for (int i = 0; i < buttons.Count; i++)
             {
                 var b = buttons[i];
-                bool over = byMouse && b.r.Contains(at);
-                if (PadNav.Element(b.r)) fired = b;
-                if (PadNav.LastFocused) focused = i;
+                bool over = byMouse && b.Shown && b.r.Contains(at);
+                if (!padMap && b.Shown && PadNav.Element(b.r)) fired = b;
+                if (!padMap && b.Shown && PadNav.LastFocused) focused = i;
                 if (over && down) pressed = b;
                 if (over && up && pressed == b) fired = b;
             }
@@ -156,9 +185,11 @@ namespace SailingGame.UI
             for (int i = 0; i < buttons.Count; i++)
             {
                 var b = buttons[i];
+                b.box.Show(b.Shown);
+                if (!b.Shown) continue;
                 bool hot = i == focused || (byMouse && b.r.Contains(at));
-                b.box.Fill(new Color(1f, 1f, 1f, hot ? 0.14f : 0.05f));
-                b.label.Set(b.label.text, hot ? Gold : b.color);
+                b.box.Fill(b.back > 0f ? new Color(hot ? 0.2f : 0.05f, hot ? 0.14f : 0.035f, hot ? 0.08f : 0.02f, b.back) : new Color(1f, 1f, 1f, hot ? 0.14f : 0.05f));
+                b.label.Set(b.text != null ? b.text() : b.label.text, hot || (b.lit != null && b.lit()) ? Gold : b.color);
             }
         }
 
@@ -261,11 +292,18 @@ namespace SailingGame.UI
             }
         }
 
+        /// <summary>The map's own menu: the map stays as it is under it, the ship waits.</summary>
+        void MapMenu(bool on)
+        {
+            menuOpen = on;
+            if (on) map.Save();
+        }
+
         void ToMenu()
         {
             if (CareerSaves.Close()) { Leave(); return; }
             unsaved = true;
-            message = "Не вдалося зберегти кар'єру.";
+            if (map != null) map.NotSaved = true;
             Build();
         }
 
@@ -343,31 +381,48 @@ namespace SailingGame.UI
             Button(Left, 536f, 300f, "← Назад", TextColor, () => Go(Page.Slots));
         }
 
-        /// <summary>Until the paper map (#304): the career's numbers.</summary>
+        /// <summary>The paper map (<see cref="CareerMap"/>) and the buttons over it.</summary>
         void BuildMap()
         {
-            var c = CareerSaves.Current;
-            var w = c.world;
-            Say(Left, 90f, c.name, 46, TextColor, true);
-            Port near = null;
-            double best = double.MaxValue;
-            foreach (var p in w.ports)
+            map ??= new CareerMap(CareerSaves.Current);
+            if (!map.Ready)
             {
-                double dx = p.site.anchorX - c.x, dz = p.site.anchorZ - c.z, d = dx * dx + dz * dz;
-                if (d < best) { best = d; near = p; }
+                progress = Say(Left, 200f, map.Failed ? "Не вдалося намалювати мапу." : "Розгортається мапа.", 30, map.Failed ? Red : TextColor);
+                if (map.Failed) Button(Left, 290f, 300f, "← Головне меню", TextColor, ToMenu);
+                return;
             }
-            var lines = new List<string>
+            map.Build(root, u);
+            float y = Screen.height / u - 78f, mid = Screen.width / u * 0.5f;
+            Button(28f, y, 170f, "Меню  (Esc)", TextColor, () => MapMenu(true), true).shown = () => !menuOpen;
+            var go = Button(mid - 215f, y, 190f, "Пауза", TextColor, map.PauseOrGo, true);
+            go.shown = () => !menuOpen;
+            go.text = () => map.Paused ? "Плисти" : "Пауза";
+            for (int i = 0; i < CareerMap.Speeds.Length; i++)
             {
-                $"День {c.Day}", $"Корабель: {ShipName(c)}",
-                $"Світ: {w.size / 1000f:0} × {w.size / 1000f:0} км, островів {w.islands.Count}, портів {w.ports.Count}, сид {w.seed}",
-            };
-            if (near != null) lines.Insert(2, $"Найближчий порт: {near.name} ({w.islands[near.island].name})");
-            float y = 190f;
-            foreach (var l in lines) { Say(Left, y, l, 24, TextColor); y += 42f; }
-            Say(Left, y + 20f, "Тут буде паперова мапа світу.", 20, Dim);
-            if (message.Length > 0) Say(Left, y + 70f, message, 20, Red);
-            Button(Left, y + 110f, 460f, unsaved ? "Спробувати зберегти ще раз" : "← Зберегти й вийти в меню", TextColor, ToMenu);
-            if (unsaved) Button(Left, y + 176f, 460f, "Вийти без збереження", Red, ToMenuUnsaved);
+                int which = i;
+                var b = Button(mid - 10f + i * 78f, y, 70f, "×" + CareerMap.Speeds[i], TextColor, () => map.SetSpeed(which), true);
+                b.lit = () => map.Speed == which;
+                b.shown = () => !menuOpen;
+            }
+            Button(mid + 318f, y, 210f, "До корабля  (F)", TextColor, map.Follow, true).shown = () => !menuOpen && !map.Following;
+
+            menuShade = Ui.Box(root, new Color(Dark.r, Dark.g, Dark.b, 0.6f));
+            menuShade.Place(0f, 0f, Screen.width, Screen.height);
+            menuShade.Show(menuOpen);
+            float at = Screen.height / u * 0.5f - 150f;
+            Item("Продовжити", TextColor, () => MapMenu(false));
+            Item("Налаштування", TextColor, SettingsWindow.Open);
+            Item("Вийти в головне меню", TextColor, ToMenu);
+            Item("Вийти з гри", TextColor, MainMenu.Quit);   // it saves on quitting
+            Item("Вийти в меню без збереження", Red, ToMenuUnsaved).shown = () => menuOpen && unsaved;
+
+            Btn Item(string text, Color color, Action act)
+            {
+                var b = Button(mid - 190f, at, 380f, text, color, act, true);
+                b.shown = () => menuOpen;
+                at += 64f;
+                return b;
+            }
         }
 
         Rect Px(float x, float y, float w, float h) =>
@@ -382,14 +437,15 @@ namespace SailingGame.UI
             return l;
         }
 
-        void Button(float x, float y, float w, string text, Color color, Action act)
+        Btn Button(float x, float y, float w, string text, Color color, Action act, bool overMap = false)
         {
-            var b = new Btn { r = Px(x, y, w, 52f), color = color, act = act, box = Ui.Box(root) };
+            var b = new Btn { r = Px(x, y, w, 52f), color = color, act = act, box = Ui.Box(root), back = overMap ? 0.82f : 0f };
             b.box.Place(b.r);
             b.label = Ui.Text(b.box, Mathf.RoundToInt(22f * u), false, TextAnchor.MiddleCenter);
             b.label.Set(text, color);
             b.label.Place(0f, 0f, b.r.width, b.r.height);
             buttons.Add(b);
+            return b;
         }
 
         void Input(Field f, string title, float y, float w)

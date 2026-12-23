@@ -629,7 +629,7 @@ namespace SailingGame.UI
             if (window != null) window.OpenChoice();
         }
 
-        static void Quit()
+        internal static void Quit()
         {
 #if UNITY_EDITOR
             UnityEditor.EditorApplication.isPlaying = false;

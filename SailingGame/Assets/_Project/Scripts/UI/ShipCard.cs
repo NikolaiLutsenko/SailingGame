@@ -106,7 +106,7 @@ namespace SailingGame.UI
         static bool SameClass(Component c, ShipHull hull) =>
             c != null && c.TryGetComponent(out ShipHull h) && h.shipClass == hull.shipClass;
 
-        static string NationName(Nation n) => n switch
+        internal static string NationName(Nation n) => n switch
         {
             Nation.Spain => "Іспанія",
             Nation.England => "Велика Британія",

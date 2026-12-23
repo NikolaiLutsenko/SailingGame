@@ -1,0 +1,760 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using SailingGame.Career;
+using SailingGame.Core;
+using SailingGame.MapGen;
+using SailingGame.Ship;
+using SailingGame.UI.Toolkit;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.TextCore.Text;
+using UnityEngine.UIElements;
+
+namespace SailingGame.UI
+{
+    /// <summary>
+    /// The career's paper map (MECHANICS.md M22.7): the world painted once into a picture (<see cref="WorldMapPainter"/>),
+    /// over it the names, the ports' flags, the way in red ink and the player's ship, which sails along it. The time of
+    /// the career goes only while she sails. Owned by <see cref="CareerScreen"/>, which draws the buttons.
+    /// </summary>
+    sealed class CareerMap
+    {
+        /// <summary>A day's sail, m, and the real seconds it takes at ×1.</summary>
+        const float DaySail = 20000f, DaySeconds = 120f;   // 167 m/s: about ten times the battle's speed
+        public static readonly int[] Speeds = { 1, 2, 4, 8 };
+        /// <summary>The first picture, to open the map soon, and the fine one, which takes its place when made: 24 m a pixel, so
+        /// the closest view does not stretch it.</summary>
+        const int QuickSize = 4096, FineSize = 8192;
+        /// <summary>The least of the world the screen's height shows, m.</summary>
+        const float Closest = 30000f;
+        /// <summary>She is in port this near its anchorage, m.</summary>
+        const float InPort = 60f;
+        const float DragFrom = 6f;
+
+        static readonly Color Ink = new Color(0.23f, 0.13f, 0.06f), RedInk = new Color(0.6f, 0.1f, 0.06f), Paper = new Color(0.93f, 0.85f, 0.68f);
+
+        readonly CareerState career;
+        readonly WorldData world;
+
+        // made on workers; let go once taken (the picture's bytes)
+        Task<(byte[] packed, WorldMapPainter.Rose rose)> painting, fine;
+        Task<WorldRoute> charting;
+        readonly float since;
+        Texture2D picture;
+        WorldRoute sea;
+        WorldMapPainter.Rose rose;
+
+        // the voyage
+        List<(float x, float z)> way;
+        int next;                // the point of the way ahead of her
+        float left;              // m to the end of the way
+        /// <summary>A place on the way she was told to sail to.</summary>
+        struct Stop
+        {
+            public Port port;    // null = open sea
+            public int at;       // its point of the way
+            public float leg;    // m from the stop before
+        }
+        readonly List<Stop> stops = new List<Stop>();   // still ahead
+        readonly Queue<(Vector2 to, Port port)> orders = new Queue<(Vector2, Port)>();
+        Task<List<(float x, float z)>> plotting;
+        Port plottingTo;
+        bool stale;
+        float heading;           // deg clockwise from north
+        int speed;
+
+        // the view: world m at the middle of the screen, px per m
+        float cx, cz, zoom, zoomTo;
+        bool following = true, dragging, held;
+        Vector2 heldAt, zoomAt;
+
+        // the elements
+        VisualElement view, marks;
+        Image sheet, token;
+        static Texture2D shipPicture, pinPicture;
+        static float pinFor;     // the scale it was painted at
+        HudShape ink;
+        Label status, tip, scaleText;
+        VisualElement tipBox, statusBox, cross;
+        float u, laidZoom;
+
+        sealed class Mark
+        {
+            public Label label;
+            public float x, z;       // world m
+            public float below;      // the label hangs this far under the point, m (an island's southern shore)
+            public float width, height;   // of the text, px
+            public float from;       // shown from this zoom, px per m
+            public Port port;
+            public VisualElement pin;
+        }
+        readonly List<Mark> names = new List<Mark>();
+        readonly Label[] winds = new Label[4];
+        static readonly string[] WindNames = { "Пн", "Сх", "Пд", "Зх" };
+        readonly List<Rect> taken = new List<Rect>();
+
+        public bool Ready => picture != null;
+        public bool Failed { get; private set; }
+        /// <summary>Stopped by the player: only the player sets her going again, a new course does not.</summary>
+        public bool Paused { get; private set; }
+        bool Sailing => !Paused && way != null;
+        public bool Following => following;
+        public int Speed => speed;
+        /// <summary>The last save failed.</summary>
+        public bool NotSaved { get; internal set; }
+        string note = "";
+
+        public CareerMap(CareerState career)
+        {
+            this.career = career;
+            world = career.world;
+            since = Time.realtimeSinceStartup;
+            var w = world;
+            (byte[], WorldMapPainter.Rose) Chart(int size) => (Bc1.Pack(WorldMapPainter.Paint(w, size, out var r), size), r);
+            painting = Task.Run(() => Chart(QuickSize));
+            fine = painting.ContinueWith(_ => Chart(FineSize), TaskScheduler.Default);
+            charting = Task.Run(() => new WorldRoute(w));
+            cx = (float)career.x;
+            cz = (float)career.z;
+        }
+
+        public void Dispose()
+        {
+            if (picture != null) UnityEngine.Object.Destroy(picture);
+            picture = null;
+        }
+
+        /// <summary>Takes what the workers have made; true once, when the map can be shown.</summary>
+        public bool TakeReady()
+        {
+            if (Ready || Failed || !painting.IsCompleted || !charting.IsCompleted) return false;
+            if (painting.IsFaulted || charting.IsFaulted)
+            {
+                Debug.LogException(painting.Exception ?? charting.Exception);
+                Failed = true;
+                return false;
+            }
+            float made = Time.realtimeSinceStartup;
+            sea = charting.Result;
+            rose = painting.Result.rose;
+            picture = Take(painting.Result.packed, QuickSize);
+            painting = null;
+            charting = null;
+            Debug.Log($"[Career] map painted in {made - since:F1} s, picture taken in {(Time.realtimeSinceStartup - made) * 1000f:F0} ms");
+            return true;
+        }
+
+        static Texture2D Take(byte[] packed, int size)
+        {
+            var t = new Texture2D(size, size, TextureFormat.DXT1, true)
+            {
+                name = "Career map", hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear,
+                ignoreMipmapLimit = true,   // the textures' setting is not for a map with fine lines
+            };
+            t.LoadRawTextureData(packed);
+            t.Apply(false, true);
+            return t;
+        }
+
+        /// <summary>The fine picture in place of the quick one, once made.</summary>
+        void TakeFine()
+        {
+            if (fine == null || !fine.IsCompleted) return;
+            var done = fine;
+            fine = null;
+            if (done.IsFaulted) { Debug.LogException(done.Exception); return; }   // the quick one stays
+            float made = Time.realtimeSinceStartup;
+            var old = picture;
+            picture = Take(done.Result.packed, FineSize);
+            sheet.Picture(picture);
+            UnityEngine.Object.Destroy(old);
+            Debug.Log($"[Career] fine map in {made - since:F1} s, taken in {(Time.realtimeSinceStartup - made) * 1000f:F0} ms");
+        }
+
+        // ------------------------------------------------------------------ the elements
+
+        /// <summary>A hand of the map's names: a font of the game's own (Art/Fonts), as an SDF font.</summary>
+        sealed class Hand
+        {
+            readonly string file;
+            /// <summary>The pen's extra width, share of the size, in the same ink; 0 = the letters as they are.</summary>
+            public readonly float pen;
+            public readonly Color ink;
+            Font font;
+            StyleFontDefinition style;
+            bool made;
+
+            public Hand(string file, float pen, Color ink) { this.file = file; this.pen = pen; this.ink = ink; }
+
+            void Make()
+            {
+                if (made) return;
+                made = true;
+                font = Resources.Load<Font>("Fonts/" + file);
+                var sdf = font != null ? FontAsset.CreateFontAsset(font) : null;
+                if (sdf != null) { sdf.hideFlags = HideFlags.DontSave; style = new StyleFontDefinition(FontDefinition.FromSDFFont(sdf)); }
+                else { Debug.LogWarning($"[Career] no font {file}: the map's names in the HUD's"); font = null; style = HudRoot.Font; }
+            }
+
+            public StyleFontDefinition Style { get { Make(); return style; } }
+
+            public float Width(string text, int size)
+            {
+                Make();
+                if (font == null) return Ui.TextWidth(text, size, false);
+                font.RequestCharactersInTexture(text, size);
+                float w = 0f;
+                foreach (char c in text) w += font.GetCharacterInfo(c, out CharacterInfo i, size) ? i.advance : size * 0.5f;
+                return w;
+            }
+        }
+        /// <summary>The lands as the old map has them, with flourishes; the ports as if somebody wrote them in by hand.</summary>
+        static readonly Hand Script = new Hand("GreatVibes-Regular", 0.035f, new Color(74f / 255f, 47f / 255f, 27f / 255f)),   // the coasts' ink (WorldMapPainter)
+            Written = new Hand("MarckScript-Regular", 0f, new Color(0.04f, 0.09f, 0.30f));
+
+        Label Name(VisualElement parent, string text, int size, Hand hand)
+        {
+            int px = Mathf.Max(8, Mathf.RoundToInt(size * u));
+            var l = Ui.Text(parent, px, false, TextAnchor.MiddleCenter);
+            l.style.unityFontDefinition = hand.Style;
+            l.enableRichText = false;
+            if (hand.pen > 0f) l.Outline(px * hand.pen, hand.ink);
+            l.Set(text, hand.ink);
+            return l;
+        }
+
+        /// <summary>Makes the map's elements anew in the screen's root (opened, or the screen's size changed).</summary>
+        public void Build(VisualElement root, float scale)
+        {
+            u = scale;
+            laidZoom = 0f;
+            names.Clear();
+            float min = MinZoom;
+            if (zoom <= 0f) zoom = zoomTo = Mathf.Min(MaxZoom, min * 2.6f);
+            zoom = Mathf.Clamp(zoom, min, MaxZoom);
+            zoomTo = Mathf.Clamp(zoomTo, min, MaxZoom);
+
+            if (pinPicture == null || pinFor != u) { if (pinPicture != null) UnityEngine.Object.Destroy(pinPicture); pinPicture = PaintPin(); pinFor = u; }
+            view = Ui.Box(root, null, "Map");
+            view.Place(0f, 0f, Screen.width, Screen.height);
+            view.style.overflow = Overflow.Hidden;
+            // the hints (only before an element is in the panel): moved by the graphics card, nothing laid out or built anew
+            sheet = Ui.Picture((VisualElement)null, picture);
+            sheet.usageHints = UsageHints.DynamicTransform;
+            view.Add(sheet);
+            marks = Ui.Box(null);
+            marks.usageHints = UsageHints.GroupTransform;
+            view.Add(marks);
+            marks.Place(0f, 0f, 1f, 1f);
+            ink = new HudShape(view);
+
+            for (int q = 0; q < 4; q++) winds[q] = Name(marks, WindNames[q], 16, Script);
+            foreach (var p in world.ports)
+            {
+                var m = Add(p.name, 23, p.site.x, p.site.z, 0f, min * 1.5f, Written);
+                m.port = p;
+                m.pin = Ui.Picture(marks, pinPicture);
+                var cloth = Ui.Picture(m.pin, ShipPennants.EnsignPicture(p.firstOwner));
+                cloth.Place(PinLeft + FlagX + 1f, PinTop - FlagUp - FlagH + 1f, FlagW - 2f, FlagH - 2f);
+            }
+            foreach (var a in world.archipelagos)
+            {
+                float x = 0f, z = 0f;
+                foreach (int i in a.islands) { x += world.islands[i].x; z += world.islands[i].z; }
+                if (a.islands.Count > 0) Add(a.name, 32, x / a.islands.Count, z / a.islands.Count, 0f, 0f, Script);
+            }
+            var bySize = new List<IslandPassport>(world.islands);
+            bySize.Sort((a, b) => b.radius.CompareTo(a.radius));
+            foreach (var i in bySize)
+            {
+                float south = i.z;
+                foreach (var r in i.outline) for (int k = 1; k < r.Length; k += 2) south = Mathf.Min(south, r[k]);
+                Add(i.name, 25, i.x, south, 1f, Mathf.Max(min * 1.8f, 13f * u / i.radius), Script);
+            }
+
+            token = Ui.Picture((VisualElement)null, shipPicture ??= PaintToken());
+            token.usageHints = UsageHints.DynamicTransform;
+            view.Add(token);
+
+            cross = Ui.Box(view);   // the pad's aim: the middle of the screen
+            float c = Mathf.Round(18f * u);
+            Ui.Box(cross, RedInk).Place(-c, -1f, 2f * c, 2f);
+            Ui.Box(cross, RedInk).Place(-1f, -c, 2f, 2f * c);
+            cross.Place(Mathf.Round(Screen.width * 0.5f), Mathf.Round(Screen.height * 0.5f), 1f, 1f);
+
+            var dark = new Color(0.05f, 0.035f, 0.02f, 0.82f);
+            statusBox = Ui.Box(view, dark);
+            statusBox.Place(Mathf.Round((Screen.width - 720f * u) * 0.5f), Mathf.Round(18f * u), Mathf.Round(720f * u), Mathf.Round(44f * u));
+            status = Ui.Text(statusBox, Mathf.RoundToInt(20f * u), false, TextAnchor.MiddleCenter);
+            status.enableRichText = false;
+            status.Place(0f, 0f, Mathf.Round(720f * u), Mathf.Round(44f * u));
+            scaleText = Ui.Text(view, Mathf.RoundToInt(16f * u), false, TextAnchor.LowerCenter);
+            tipBox = Ui.Box(view, dark);
+            tip = Ui.Text(tipBox, Mathf.RoundToInt(17f * u), false, TextAnchor.MiddleCenter);
+            tip.enableRichText = false;
+            tipBox.Show(false);
+
+            Mark Add(string text, int size, float x, float z, float below, float from, Hand hand)
+            {
+                var l = Name(marks, text, size, hand);
+                var m = new Mark { label = l, x = x, z = z, below = below, from = from, width = hand.Width(text, Mathf.RoundToInt(size * u)) + size * u * 0.6f, height = size * u * 1.5f };
+                names.Add(m);
+                return m;
+            }
+        }
+
+        float FlagW => Mathf.Round(27f * u);
+        float FlagH => Mathf.Round(18f * u);
+        // the pin's picture, px: its point is PinLeft from the left edge and PinTop from the top; the flag hangs FlagUp over the point
+        float FlagX => Mathf.Max(1f, Mathf.Round(u));
+        float FlagUp => Mathf.Round(9f * u);
+        float PinLeft => Mathf.Round(6f * u);
+        float PinTop => Mathf.Round(38f * u);
+        float MinZoom => Screen.height * 0.98f / world.size;
+        float MaxZoom => Screen.height / Closest;
+
+        Vector2 ToScreen(float x, float z) => new Vector2(Screen.width * 0.5f + (x - cx) * zoom, Screen.height * 0.5f - (z - cz) * zoom);
+        Vector2 ToWorld(Vector2 at) => new Vector2(cx + (at.x - Screen.width * 0.5f) / zoom, cz - (at.y - Screen.height * 0.5f) / zoom);
+
+        /// <summary>A glass ball lit from the upper left; the colour's alpha is its edge. x, y from its middle, y up, in its radii.</summary>
+        static Color Ball(float x, float y)
+        {
+            float d = x * x + y * y;
+            if (d > 1f) return Color.clear;
+            float lit = Mathf.Clamp01(-0.5f * x + 0.55f * y + 0.67f * Mathf.Sqrt(1f - d));
+            var c = Color.Lerp(new Color(0.32f, 0.17f, 0.04f), new Color(0.93f, 0.70f, 0.26f), lit);
+            return Color.Lerp(c, new Color(1f, 0.97f, 0.85f), Mathf.Clamp01((lit - 0.9f) * 9f));
+        }
+
+        static Color Over(Color under, Color c) => c.a <= 0f ? under
+            : new Color(Mathf.Lerp(under.r, c.r, c.a), Mathf.Lerp(under.g, c.g, c.a), Mathf.Lerp(under.b, c.b, c.a), c.a + under.a * (1f - c.a));
+
+        /// <summary>A picture of w × h px, each the mean of 4 × 4 samples; <paramref name="at"/> takes px, y up.</summary>
+        static Texture2D PaintSmall(string name, int w, int h, Func<float, float, Color> at)
+        {
+            const int ss = 4;
+            var px = new Color32[w * h];
+            for (int j = 0; j < h; j++)
+                for (int i = 0; i < w; i++)
+                {
+                    float r = 0f, g = 0f, b = 0f, a = 0f;
+                    for (int q = 0; q < ss * ss; q++)
+                    {
+                        Color c = at(i + (q % ss + 0.5f) / ss, j + (q / ss + 0.5f) / ss);
+                        r += c.r * c.a; g += c.g * c.a; b += c.b * c.a; a += c.a;
+                    }
+                    if (a > 0f) px[j * w + i] = new Color(r / a, g / a, b / a, a / (ss * ss));
+                }
+            var t = new Texture2D(w, h, TextureFormat.RGBA32, true) { name = name, hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, ignoreMipmapLimit = true };
+            t.SetPixels32(px);
+            t.Apply(true, true);
+            return t;
+        }
+
+        /// <summary>A port's pin, stuck into the sheet: a steel needle with a brass head and the paper of its flag. The flag's cloth is put over it. Painted at the size it is shown.</summary>
+        Texture2D PaintPin()
+        {
+            float x0 = PinLeft, foot = Mathf.Round(2f * u), w = FlagW, h = FlagH, ball = 3.6f * u, needle = Mathf.Max(0.8f, 0.9f * u), left = FlagX, up = FlagUp, top = up + h + 1.5f * u;
+            return PaintSmall("Career pin", Mathf.RoundToInt(PinLeft + FlagX + w), Mathf.RoundToInt(PinTop + foot), (px, py) =>
+            {
+                float x = px - x0, y = py - foot;
+                Color c = Color.clear;
+                if (x >= left && x < left + w && y >= up && y < up + h)
+                    c = x < left + 1f || x >= left + w - 1f || y < up + 1f || y >= up + h - 1f ? new Color(Ink.r, Ink.g, Ink.b, 1f) : Paper;
+                if (y >= 0f && y < top && Mathf.Abs(x) < needle * Mathf.Clamp01(0.35f + y / (4f * u))) c = x < 0f ? new Color(0.62f, 0.60f, 0.56f) : new Color(0.24f, 0.22f, 0.20f);
+                return Over(c, Ball(x / ball, (y - top) / ball));
+            });
+        }
+
+        /// <summary>The player's ship from above, her bow up: a red hull, three light sails across it. Painted once.</summary>
+        static Texture2D PaintToken()
+        {
+            const int n = 128, ss = 3;
+            var px = new Color32[n * n];
+            var sails = new[] { (0.17f, 0.22f), (0.38f, 0.30f), (0.59f, 0.21f) };   // height, half its width
+            // half the hull's beam at a height from the stern (0) to the bow (1)
+            float Beam(float t) => t < 0f || t > 1f ? -1f : 0.15f * Mathf.Min(1f, 0.72f + t * 1.2f) * Mathf.Sqrt(Mathf.Clamp01((1f - t) / 0.5f));
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++)
+                {
+                    Color sum = Color.clear;
+                    for (int q = 0; q < ss * ss; q++)
+                    {
+                        float x = (i + (q % ss + 0.5f) / ss) / n - 0.5f, y = (j + (q / ss + 0.5f) / ss) / n;
+                        float t = (y - 0.06f) / 0.88f, inside = Beam(t) - Mathf.Abs(x);
+                        Color c = Color.clear;
+                        if (inside > -0.045f && t > -0.05f && t < 1.05f) c = new Color(1f, 0.96f, 0.86f);   // a light rim: seen on ink too
+                        if (inside > 0f) c = inside < 0.035f ? new Color(0.14f, 0.05f, 0.02f) : new Color(0.72f, 0.13f, 0.08f);
+                        foreach (var (at, half) in sails)
+                        {
+                            // a sail: a bow of canvas, bulging ahead
+                            float bulge = at + 0.07f * (1f - x * x / (half * half)), d = Mathf.Abs(y - bulge);
+                            if (Mathf.Abs(x) < half && d < 0.045f) c = d > 0.022f || Mathf.Abs(x) > half - 0.022f ? new Color(0.14f, 0.05f, 0.02f) : new Color(1f, 0.96f, 0.86f);
+                        }
+                        c.r *= c.a; c.g *= c.a; c.b *= c.a;
+                        sum += c;
+                    }
+                    if (sum.a > 0f) px[j * n + i] = new Color(sum.r / sum.a, sum.g / sum.a, sum.b / sum.a, sum.a / (ss * ss));
+                }
+            var picture = new Texture2D(n, n, TextureFormat.RGBA32, true) { name = "Career ship", hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, ignoreMipmapLimit = true };
+            picture.SetPixels32(px);
+            picture.Apply(true, true);
+            return picture;
+        }
+
+        // ------------------------------------------------------------------ every frame
+
+        /// <param name="at">the mouse, px, y down</param>
+        /// <param name="free">the mouse is in use and over no button</param>
+        /// <param name="active">false: the map's menu is over it — nothing moves, nothing is pressed</param>
+        public void Tick(Vector2 at, bool free, bool active)
+        {
+            float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
+            TakeFine();
+            Plot();
+            Port over = null;
+            if (active) { Sail(dt); over = Look(at, free, dt); } else held = dragging = false;
+            Draw();
+            Tell(at, over);
+        }
+
+        Port Look(Vector2 at, bool free, float dt)
+        {
+            var mouse = Mouse.current;
+            var kb = Keyboard.current;
+            var middle = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
+            Port over = null;
+            if (mouse != null && !PadInput.UsingPad)
+            {
+                float wheel = mouse.scroll.ReadValue().y;
+                if (free && wheel != 0f) Zoom(wheel > 0f ? 1.25f : 0.8f, at);
+                if (free && mouse.leftButton.wasPressedThisFrame) { held = true; dragging = false; heldAt = at; }
+                if (held && !dragging && (at - heldAt).magnitude > DragFrom) { dragging = true; following = false; }
+                if (dragging)
+                {
+                    cx -= (at.x - heldAt.x) / zoom;
+                    cz += (at.y - heldAt.y) / zoom;
+                    heldAt = at;
+                }
+                if (free && !dragging) over = PortAt(at);
+                if (mouse.leftButton.wasReleasedThisFrame)
+                {
+                    if (held && !dragging && free) SailTo(at, over, kb != null && kb.shiftKey.isPressed);
+                    held = dragging = false;
+                }
+            }
+            else held = dragging = false;
+
+            if (kb != null)
+            {
+                if (kb.spaceKey.wasPressedThisFrame) PauseOrGo();
+                if (kb.digit1Key.wasPressedThisFrame) speed = 0;
+                if (kb.digit2Key.wasPressedThisFrame) speed = 1;
+                if (kb.digit3Key.wasPressedThisFrame) speed = 2;
+                if (kb.digit4Key.wasPressedThisFrame) speed = 3;
+                if (kb.fKey.wasPressedThisFrame) following = true;
+            }
+            var pad = PadInput.UsingPad ? PadInput.Pad : null;
+            if (pad != null)
+            {
+                Vector2 move = PadInput.Stick(pad.leftStick);
+                if (move != Vector2.zero)
+                {
+                    following = false;
+                    cx += move.x * dt * Screen.height * 0.9f / zoom;
+                    cz += move.y * dt * Screen.height * 0.9f / zoom;
+                }
+                float z = PadInput.Stick(pad.rightStick).y;
+                if (z != 0f) Zoom(Mathf.Exp(z * dt * 2.5f), middle);
+                over = PortAt(middle);
+                if (PadInput.Take(pad.buttonSouth)) SailTo(middle, over, PadInput.LookHeld);   // L2 held: another stop
+                if (PadInput.Take(pad.buttonWest)) PauseOrGo();
+                if (PadInput.Take(pad.buttonNorth)) following = true;
+                if (PadInput.Take(pad.leftShoulder)) speed = Mathf.Max(0, speed - 1);
+                if (PadInput.Take(pad.rightShoulder)) speed = Mathf.Min(Speeds.Length - 1, speed + 1);
+            }
+
+            if (zoom != zoomTo)
+            {
+                Vector2 pivot = following ? middle : zoomAt, keep = ToWorld(pivot);
+                zoom = Mathf.Lerp(zoom, zoomTo, 1f - Mathf.Exp(-14f * dt));
+                if (Mathf.Abs(zoom / zoomTo - 1f) < 0.002f) zoom = zoomTo;
+                Vector2 now = ToWorld(pivot);
+                cx += keep.x - now.x;
+                cz += keep.y - now.y;
+            }
+            if (following)
+            {
+                float t = 1f - Mathf.Exp(-6f * dt);
+                cx = Mathf.Lerp(cx, (float)career.x, t);
+                cz = Mathf.Lerp(cz, (float)career.z, t);
+            }
+            // the sheet does not leave the screen
+            float half = world.size * 0.5f, roomX = Mathf.Max(0f, half - Screen.width * 0.5f / zoom), roomZ = Mathf.Max(0f, half - Screen.height * 0.5f / zoom);
+            cx = Mathf.Clamp(cx, -roomX, roomX);
+            cz = Mathf.Clamp(cz, -roomZ, roomZ);
+            return over;
+        }
+
+        void Zoom(float by, Vector2 at)
+        {
+            zoomTo = Mathf.Clamp(zoomTo * by, MinZoom, MaxZoom);
+            zoomAt = at;
+        }
+
+        Port PortAt(Vector2 at)
+        {
+            foreach (var m in names)
+            {
+                if (m.port == null) continue;
+                Vector2 p = ToScreen(m.x, m.z);
+                var r = new Rect(p.x - 7f * u, p.y - FlagH - 11f * u, FlagW + 14f * u, FlagH + 18f * u);
+                if (r.Contains(at)) return m.port;
+            }
+            return null;
+        }
+
+        // ------------------------------------------------------------------ the voyage
+
+        /// <summary>A click: she sails there instead of her old way; <paramref name="append"/> — after its end.</summary>
+        void SailTo(Vector2 at, Port port, bool append)
+        {
+            Vector2 to = port != null ? new Vector2(port.site.anchorX, port.site.anchorZ) : ToWorld(at);
+            note = "";
+            if (!append)
+            {
+                orders.Clear();
+                stale = plotting != null;   // what is being plotted is not wanted any more
+                way = null;                 // she waits for her new course
+                stops.Clear();
+            }
+            orders.Enqueue((to, port));
+        }
+
+        /// <summary>One course at a time: takes the finished one, starts the next.</summary>
+        void Plot()
+        {
+            if (plotting != null && plotting.IsCompleted)
+            {
+                var done = plotting;
+                plotting = null;
+                if (done.IsFaulted) Debug.LogException(done.Exception);
+                if (!stale) Take(done.IsFaulted ? null : done.Result);
+                stale = false;
+            }
+            if (plotting != null || orders.Count == 0) return;
+            var (to, port) = orders.Dequeue();
+            plottingTo = port;
+            float x = (float)career.x, z = (float)career.z;
+            if (way != null) (x, z) = way[way.Count - 1];
+            var route = sea;
+            plotting = Task.Run(() => route.Find(x, z, to.x, to.y));
+        }
+
+        /// <summary>A plotted course: the way itself, or its next leg.</summary>
+        void Take(List<(float x, float z)> found)
+        {
+            if (found == null) { note = "Туди не дістатися"; return; }
+            float length = 0f;
+            if (way == null)   // from where she is now
+            {
+                length = Mathf.Sqrt(Sq(found[0].x - (float)career.x, found[0].z - (float)career.z));
+                left = 0f;
+                next = 0;
+                stops.Clear();
+            }
+            for (int i = 1; i < found.Count; i++) length += Mathf.Sqrt(Sq(found[i].x - found[i - 1].x, found[i].z - found[i - 1].z));
+            if (length < 1f) return;   // she is there already
+            if (way == null) way = found; else way.AddRange(found);
+            left += length;
+            stops.Add(new Stop { port = plottingTo, at = way.Count - 1, leg = length });
+        }
+
+        static float Sq(float x, float z) => x * x + z * z;
+
+        void Sail(float dt)
+        {
+            if (!Sailing) return;
+            double go = dt * Speeds[speed] * DaySail / DaySeconds;
+            while (go > 0 && next < way.Count)
+            {
+                double dx = way[next].x - career.x, dz = way[next].z - career.z, d = Math.Sqrt(dx * dx + dz * dz);
+                if (d > 1.0) heading = (float)(Math.Atan2(dx, dz) * 180.0 / Math.PI);
+                double step = Math.Min(go, d);
+                if (step >= d) 
+                {
+                    career.x = way[next].x;
+                    career.z = way[next].z;
+                    if (stops.Count > 1 && next >= stops[0].at) stops.RemoveAt(0);
+                    next++;
+                }
+                else { career.x += dx / d * step; career.z += dz / d * step; }
+                career.time += step / DaySail;
+                left -= (float)step;
+                go -= step;
+            }
+            if (next < way.Count) return;
+            way = null;
+            stops.Clear();
+            Save();
+        }
+
+        public void PauseOrGo()
+        {
+            Paused = !Paused;
+            if (Paused) Save();
+        }
+
+        public void SetSpeed(int which) => speed = which;
+        public void Follow() => following = true;
+
+        public void Save() => NotSaved = !CareerSaves.Save();
+
+        Port Here()
+        {
+            foreach (var p in world.ports)
+                if (Sq(p.site.anchorX - (float)career.x, p.site.anchorZ - (float)career.z) < InPort * InPort) return p;
+            return null;
+        }
+
+        // ------------------------------------------------------------------ drawing
+
+        void Draw()
+        {
+            float side = world.size * zoom;
+            Vector2 origin = ToScreen(0f, 0f);
+            sheet.PlaceMoving(new Rect(origin.x - side * 0.5f, origin.y - side * 0.5f, side, side));
+            marks.Move(origin.x, origin.y);   // not to whole pixels: the names would jump against the picture
+            if (laidZoom != zoom) { laidZoom = zoom; Lay(); }
+
+            ink.Clear();
+            if (way != null)
+            {
+                float dash = 11f * u, gap = 7f * u, wide = Mathf.Max(2f, 3f * u);
+                // counted from the end: the dashes stay where they are while she sails over them
+                float phase = 0f;
+                for (int i = way.Count - 1; i >= next; i--)
+                {
+                    Vector2 a = ToScreen(way[i].x, way[i].z), b = i > next ? ToScreen(way[i - 1].x, way[i - 1].z) : ToScreen((float)career.x, (float)career.z);
+                    phase = Dashes(a, b, dash, gap, wide, phase);
+                }
+                foreach (var stop in stops)
+                {
+                    Vector2 to = ToScreen(way[stop.at].x, way[stop.at].z);
+                    ink.Turned(new Rect(to.x - 11f * u, to.y - 2f * u, 22f * u, 4f * u), to, 45f, null, RedInk);
+                    ink.Turned(new Rect(to.x - 11f * u, to.y - 2f * u, 22f * u, 4f * u), to, -45f, null, RedInk);
+                }
+            }
+            DrawScale();
+            ink.Done();
+
+            Vector2 s = ToScreen((float)career.x, (float)career.z);
+            // small over the whole world, so the islands under her are seen; larger near by, but far less than they grow
+            float side0 = Mathf.Round(Mathf.Lerp(26f, 46f, Mathf.InverseLerp(Mathf.Log(MinZoom), Mathf.Log(MaxZoom), Mathf.Log(zoom))) * u);
+            token.PlaceMoving(new Rect(s.x - side0 * 0.5f, s.y - side0 * 0.5f, side0, side0));
+            var turned = new Rotate(new Angle(heading, AngleUnit.Degree));
+            if (token.style.rotate.value != turned) token.style.rotate = turned;
+            cross.Show(PadInput.UsingPad);
+        }
+
+        float Dashes(Vector2 a, Vector2 b, float dash, float gap, float wide, float phase)
+        {
+            float length = (b - a).magnitude, period = dash + gap;
+            if (length < 0.01f) return phase;
+            Vector2 d = (b - a) / length;
+            float turn = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
+            for (float t = -phase; t < length; t += period)
+            {
+                float from = Mathf.Max(0f, t), to = Mathf.Min(length, t + dash);
+                if (to <= from) continue;
+                Vector2 m = a + d * ((from + to) * 0.5f);
+                if (m.x < -20f || m.y < -20f || m.x > Screen.width + 20f || m.y > Screen.height + 20f) continue;
+                ink.Turned(new Rect(m.x - (to - from) * 0.5f, m.y - wide * 0.5f, to - from, wide), m, turn, null, RedInk);
+            }
+            return (phase + length) % period;
+        }
+
+        void DrawScale()
+        {
+            float km = 1f;
+            foreach (float k in new[] { 1f, 2f, 5f, 10f, 20f, 50f }) if (k * 1000f * zoom <= 260f * u) km = k;
+            float w = Mathf.Round(km * 1000f * zoom), x = Mathf.Round(Screen.width - 40f * u - w), y = Mathf.Round(Screen.height - 44f * u), h = Mathf.Round(7f * u);
+            ink.Fill(x - 14f * u, y - 34f * u, w + 28f * u, 54f * u, new Color(Paper.r, Paper.g, Paper.b, 0.85f));
+            for (int q = 0; q < 4; q++) ink.Fill(x + w * q / 4f, y, w / 4f, h, q % 2 == 0 ? Ink : new Color(0.8f, 0.7f, 0.5f));
+            scaleText.Set($"{km:0} км", Ink);
+            scaleText.Place(x - 20f * u, y - 30f * u, w + 40f * u, 28f * u);
+        }
+
+        /// <summary>The names' places at this zoom: those that would lie on others are not shown. Ports first, then the
+        /// archipelagos, then the islands from the largest.</summary>
+        void Lay()
+        {
+            taken.Clear();
+            foreach (var m in names)
+                if (m.port != null)
+                {
+                    float px = Mathf.Round(m.x * zoom), py = Mathf.Round(-m.z * zoom);
+                    var f = new Rect(px + FlagX, py - FlagUp - FlagH, FlagW, FlagH);
+                    m.pin.Place(px - PinLeft, py - PinTop, pinPicture.width, pinPicture.height);
+                    taken.Add(f);
+                }
+            foreach (var m in names)
+            {
+                float x = m.x * zoom, y = -m.z * zoom;
+                var r = m.port != null ? new Rect(x + FlagW + 5f * u, y - FlagUp - FlagH * 0.5f - m.height * 0.5f, m.width, m.height)
+                    : new Rect(x - m.width * 0.5f, m.below > 0f ? y + 2f * u : y - m.height * 0.5f, m.width, m.height);
+                bool shown = zoom >= m.from;
+                for (int i = 0; shown && i < taken.Count; i++) shown = !taken[i].Overlaps(r);
+                m.label.Show(shown);
+                if (!shown) continue;
+                taken.Add(r);
+                m.label.Place(Mathf.Round(r.x), Mathf.Round(r.y), Mathf.Round(r.width), Mathf.Round(r.height));
+            }
+            int size = Mathf.RoundToInt(Mathf.Min(rose.radius * zoom * 0.2f, 24f * u));   // no name grows with the map without end
+            for (int q = 0; q < 4; q++)
+            {
+                winds[q].Show(size >= 9);
+                if (size < 9) continue;
+                float a = q * Mathf.PI * 0.5f, R = rose.radius * zoom + size * 0.9f, box = size * 3f;
+                winds[q].Size(size);
+                winds[q].Place(rose.x * zoom + Mathf.Sin(a) * R - box * 0.5f, -rose.z * zoom - Mathf.Cos(a) * R - box * 0.5f, box, box);
+            }
+        }
+
+        static string Far(float m) => $"{m / 1000f:0} км, {m / DaySail:0.0} дн.";
+
+        void Tell(Vector2 at, Port over)
+        {
+            string day = $"День {career.Day}  ·  ", text;
+            Color color = Color.white;
+            if (NotSaved) { text = "Не вдалося зберегти кар'єру"; color = new Color(1f, 0.55f, 0.45f); }
+            else if (way != null)
+            {
+                float first = left;
+                for (int i = 1; i < stops.Count; i++) first -= stops[i].leg;
+                var goal = stops[0].port;
+                text = (goal != null ? $"До порту {goal.name}: " : "До цілі: ") + Far(first);
+                if (stops.Count > 1) text += $"  ·  усього {Far(left)}";
+            }
+            else if (plotting != null) text = "Прокладаю курс…";
+            else if (note.Length > 0) text = note;
+            else
+            {
+                var here = Here();
+                text = here != null ? $"Порт {here.name}, {ShipCard.NationName(here.firstOwner)}" : "Вибери, куди плисти";
+            }
+            if (Paused && !NotSaved) day += "Пауза  ·  ";
+            status.Set(day + text, color);
+
+            tipBox.Show(over != null);
+            if (over == null) return;
+            string what = $"{over.name}, {ShipCard.NationName(over.firstOwner)}";
+            tip.Set(what, Color.white);
+            float w = Mathf.Round(Ui.TextWidth(what, Mathf.RoundToInt(17f * u), false) + 24f * u), h = Mathf.Round(32f * u);
+            if (PadInput.UsingPad) at = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
+            tipBox.PlaceMoving(new Rect(Mathf.Min(at.x + 18f * u, Screen.width - w), Mathf.Min(at.y + 18f * u, Screen.height - h), w, h));
+            tip.Place(0f, 0f, w, h);
+        }
+    }
+}
