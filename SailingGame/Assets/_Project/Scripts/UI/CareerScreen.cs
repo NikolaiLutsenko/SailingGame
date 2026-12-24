@@ -107,7 +107,7 @@ namespace SailingGame.UI
             s.Go(Page.Map);
         }
 
-        /// <summary>The scene under the map goes: what lives through the scenes comes back on.</summary>
+        /// <summary>The scene under the map goes, or goes on: what was off comes back on.</summary>
         void Uncover()
         {
             foreach (var b in hidden) if (b != null) b.enabled = true;
@@ -115,12 +115,22 @@ namespace SailingGame.UI
             GameTime.Release(this);
         }
 
-        /// <summary>To the island by the ship, or, from a save made at one, straight back there.</summary>
+        /// <summary>Since when the scene under the map is made ready to be shown, s; under 0: it is not.</summary>
+        float resuming = -1f;
+        const float ResumeAtMost = 3f;
+
+        /// <summary>To the island by the ship: with her still over the terrain loaded, into the scene under the map (#326); or, from a save made at one, straight back there.</summary>
         void ToIsland()
         {
             var career = CareerSaves.Current;
             var islands = IslandMap.Instance;
             if (islands == null || BattleSession.Loading) return;
+            if (CareerVoyage.Resume())
+            {
+                map.Leave();
+                resuming = Time.unscaledTime;
+                return;
+            }
             if (!career.atIsland)
             {
                 if (map.Near < 0) return;
@@ -130,18 +140,25 @@ namespace SailingGame.UI
             }
             if (islands.NextFailed || !Equals(islands.PlaceNext, career.Place)) islands.StartPlace(career.world, career.Place);
             if (!BattleSession.StartVoyage(Scene, career, Failed)) return;
-            open = false;
-            slots = null;
-            menuOpen = false;
-            Listen(null);
-            root.Show(false);
-            Uncover();
+            Cover();
 
             void Failed()
             {
                 career.atIsland = false;
                 ShowMap("Не вдалося підійти до острова", true);
             }
+        }
+
+        /// <summary>The island is seen instead of the map.</summary>
+        void Cover()
+        {
+            open = false;
+            slots = null;
+            menuOpen = false;
+            resuming = -1f;
+            Listen(null);
+            root.Show(false);
+            Uncover();
         }
 
         public static void Open()
@@ -207,7 +224,7 @@ namespace SailingGame.UI
 
         void Update()
         {
-            if (!open) return;
+            if (!open || resuming >= 0f) return;
             if (SettingsWindow.IsOpen && !MainMenu.IsOpen && PadInput.Cancel()) SettingsWindow.Close();   // else the main menu does
             if (page == Page.Making)
             {
@@ -225,6 +242,13 @@ namespace SailingGame.UI
         void LateUpdate()
         {
             if (!open) return;
+            if (resuming >= 0f)
+            {
+                // a frame at least: the plants are gathered as the camera draws
+                float waited = Time.unscaledTime - resuming;
+                if (waited > 0f && (CareerVoyage.Settled || waited > ResumeAtMost)) Cover();
+                return;
+            }
             settingsWere = SettingsWindow.IsOpen;
             if (builtFor.x != Screen.width || builtFor.y != Screen.height) Build();
             if (page == Page.Map && (map.TakeReady() || (map.Failed && buttons.Count == 0))) Build();
@@ -247,7 +271,7 @@ namespace SailingGame.UI
                 bool over = false;
                 foreach (var b in buttons) over |= b.Shown && b.r.Contains(at);
                 map.Tick(at, byMouse && !over, !menuOpen);
-                if (map.WantsIsland) { ToIsland(); if (!open) return; }
+                if (map.WantsIsland) { ToIsland(); if (!open || resuming >= 0f) return; }
                 menuShade.Show(menuOpen);
             }
             bool padMap = settingsWere || (onMap && !menuOpen);
@@ -265,7 +289,7 @@ namespace SailingGame.UI
             }
             if (up) pressed = null;
             fired?.act();
-            if (!open) return;
+            if (!open || resuming >= 0f) return;
             // after the act: the buttons it made anew get their look in this very frame, or they would blink
             for (int i = 0; i < buttons.Count; i++)
             {
@@ -496,7 +520,7 @@ namespace SailingGame.UI
             }
             var near = Button(mid - 240f, y - 70f, 480f, "", Gold, ToIsland, true);
             near.shown = () => !menuOpen && map.Near >= 0;
-            near.text = () => map.Near < 0 ? "" : $"Підійти: {map.NearName}  ({(PadInput.UsingPad ? "R2" : "Enter")})";
+            near.text = () => map.Near < 0 ? "" : $"Підійти: {map.NearName}  ({(PadInput.UsingPad ? "R2" : "N")})";
             Button(mid + 318f, y, 210f, "До корабля  (F)", TextColor, map.Follow, true).shown = () => !menuOpen && !map.Following;
 
             menuShade = Ui.Box(root, new Color(Dark.r, Dark.g, Dark.b, 0.6f));

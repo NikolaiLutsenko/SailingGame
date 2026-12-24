@@ -577,6 +577,8 @@ namespace SailingGame.Ship
         static float MoveEvery(float view) => view < 150f ? 0f : view < 400f ? 1f / 30f : 1f / 15f;
 
         float settling;
+        /// <summary>The ship was put elsewhere at once: the cloths go straight to where the wind puts them there.</summary>
+        public void Settle() => settling = 0f;
         float bow = 1f;   // +1: her bow is +z
         ShipSails sailsRef;
 

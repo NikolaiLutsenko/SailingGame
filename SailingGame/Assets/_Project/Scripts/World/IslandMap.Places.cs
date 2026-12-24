@@ -77,6 +77,20 @@ namespace SailingGame.World
             return Map != null;
         }
 
+        /// <summary>The square shown goes: its terrain, plants and textures are let go, the open sea stays (#326).</summary>
+        public void ClosePlace()
+        {
+            if (Map == null) return;
+            DestroyTerrain();
+            if (mirrorMaxTex != null) DestroyImmediate(mirrorMaxTex);
+            mirrorMaxTex = null;
+            nav = null;
+            fine = null;
+            if (Flora != null) Flora.SetData(null);
+            PushWater();
+            Changed?.Invoke(this);
+        }
+
         /// <summary>Water round a ship put down by <see cref="SeaSpot"/>, m, and how far from the square's rim she is put.</summary>
         const float SeaRoom = 100f, SeaFromRim = 800f;
 

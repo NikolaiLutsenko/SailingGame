@@ -16,13 +16,98 @@ namespace SailingGame.UI
     /// <summary>
     /// The career's ship up close at an island (MECHANICS.md M22.9, #306): keeps her place, course and the time in the
     /// <see cref="CareerState"/>, has the button back to the paper map by the minimap, and brings her back there by itself
-    /// at the terrain's edge. Made by ShipSelectWindow.StartVoyage, goes with its scene.
+    /// at the terrain's edge. Under the map the scene waits for her while she is over its terrain (<see cref="Kept"/>, #326).
+    /// Made by ShipSelectWindow.StartVoyage, goes with its scene or its terrain (<see cref="Unload"/>).
     /// </summary>
     public sealed class CareerVoyage : MonoBehaviour
     {
         static CareerVoyage instance;
         /// <summary>This scene is an island of the career, not a battle (also while the paper map lies over it).</summary>
         public static bool Active => instance != null;
+
+        /// <summary>The island's terrain is there and the career's ship is over it: she goes between it and the map with nothing loaded.</summary>
+        internal static bool Kept => instance != null && instance.ship != null && instance.ship.Fighting &&
+            Mathf.Max(Mathf.Abs(instance.PlaceX), Mathf.Abs(instance.PlaceZ)) < instance.half;
+
+        // the career's place in the scene, m
+        float PlaceX => (float)(career.x - middleX);
+        float PlaceZ => (float)(career.z - middleZ);
+
+        /// <summary>Further than this from where she was left, she has sailed on the map, m.</summary>
+        const float Moved = 1f;
+
+        /// <summary>From the map back into the scene under it: she is as she was left or, sailed on within the terrain, on the
+        /// nearest good water to her place there. False: there is none.</summary>
+        internal static bool Resume()
+        {
+            if (!Kept) return false;
+            var v = instance;
+            var at = v.ship.transform.position;
+            float x = v.PlaceX, z = v.PlaceZ;
+            if (new Vector2(x - at.x, z - at.z).sqrMagnitude > Moved * Moved)
+            {
+                if (!IslandMap.Instance.SeaSpot(ref x, ref z, v.hull.Draft)) return false;
+                v.Put(x, z);
+            }
+            v.career.atIsland = true;
+            v.held = 0f;
+            return true;
+        }
+
+        /// <summary>Nothing would pop in: the plants and the horizon are those of where she was put.</summary>
+        internal static bool Settled
+        {
+            get
+            {
+                var flora = IslandMap.Instance != null ? IslandMap.Instance.GetComponent<IslandFlora>() : null;
+                return (flora == null || flora.Ready) && FarIslands.Settled;
+            }
+        }
+
+        /// <summary>The ship set down elsewhere, on her course and with her way; what she left in the water and the air is gone.</summary>
+        void Put(float x, float z)
+        {
+            var place = new Vector3(x, -hull.waterlineY, z);
+            Vector3 bow = Quaternion.Euler(0f, career.heading, 0f) * Vector3.forward;
+            var turn = Quaternion.LookRotation(bow * hull.bowSign, Vector3.up);
+            ship.transform.SetPositionAndRotation(place, turn);
+            if (body != null)
+            {
+                body.position = place;
+                body.rotation = turn;
+                if (!body.isKinematic)
+                {
+                    body.linearVelocity = bow * Mathf.Max(career.speed, 0f);
+                    body.angularVelocity = Vector3.zero;
+                }
+            }
+            if (ship.Damage != null) ship.Damage.SetHome(place, turn);
+            if (ship.TryGetComponent(out ShipCrewOrders crew) && crew.Duty == CrewDuty.Refloat) crew.ResetDuty();   // she is afloat
+            if (ship.TryGetComponent(out ShipPennants flags)) flags.Settle();
+            if (ship.TryGetComponent(out ShipFire fire)) fire.ClearSmoke();
+            foreach (var p in ship.GetComponentsInChildren<ParticleSystem>()) p.Clear(false);
+            // their grids begin anew under her
+            if (ship.TryGetComponent(out ShipWake wake) && wake.enabled) { wake.enabled = false; wake.enabled = true; }
+            if (ship.TryGetComponent(out ShipTrail trail) && trail.enabled) { trail.enabled = false; trail.enabled = true; }
+            CannonballSystem.Instance?.ClearAll();
+            GunSmoke.Instance?.ClearAll();
+            var eye = FindFirstObjectByType<CameraControl.ShipCamera>(FindObjectsInactive.Include);
+            if (eye != null) eye.SnapToConfigured();
+            FarIslands.Jump();
+            Debug.Log($"[Career] put at {x:F0}, {z:F0} in the terrain already loaded");
+        }
+
+        /// <summary>She has left the terrain, or is lost: it goes from under the map.</summary>
+        internal static void Unload()
+        {
+            if (instance == null) return;
+            var gone = instance;
+            instance = null;
+            Destroy(gone.gameObject);
+            FarIslands.End();
+            if (IslandMap.Instance != null) IslandMap.Instance.ClosePlace();
+            Debug.Log("[Career] the island's terrain let go");
+        }
 
         /// <summary>The way back is told this far from the terrain's edge, m.</summary>
         const float WarnFrom = 500f;

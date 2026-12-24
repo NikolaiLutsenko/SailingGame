@@ -471,7 +471,8 @@ namespace SailingGame.UI
                 if (kb.digit3Key.wasPressedThisFrame) speed = 2;
                 if (kb.digit4Key.wasPressedThisFrame) speed = 3;
                 if (kb.fKey.wasPressedThisFrame) following = true;
-                WantsIsland = Near >= 0 && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame);
+                WantsIsland = Near >= 0 && ((kb.nKey.wasPressedThisFrame && Time.frameCount != returned) ||   // not the N that opened the map
+                    kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame);
             }
             var pad = PadInput.UsingPad ? PadInput.Pad : null;
             if (pad != null)
@@ -546,6 +547,7 @@ namespace SailingGame.UI
         /// <summary>The key for it was pressed this frame.</summary>
         public bool WantsIsland { get; private set; }
         float nextLook;
+        int returned = -1;   // the frame she came back on the map
 
         /// <summary>The square to show her that island in: the one made ahead if she is well inside it.</summary>
         public WorldPlace PlaceHere()
@@ -568,6 +570,12 @@ namespace SailingGame.UI
             nextLook = Time.unscaledTime + 0.25f;
             float x = (float)career.x, z = (float)career.z;
             Near = WorldTerrain.Nearest(world, x, z, NearCoast);
+            if (CareerVoyage.Kept)   // back there from anywhere over its terrain; no other is made meanwhile (#326)
+            {
+                if (Near < 0) Near = career.Place.island;
+                return;
+            }
+            CareerVoyage.Unload();
             var islands = IslandMap.Instance;
             if (fine != null || islands == null || islands.PlaceBusy || plotting != null) return;
             int goal = Near;
@@ -626,6 +634,7 @@ namespace SailingGame.UI
         public void Return(string say)
         {
             note = say;
+            returned = Time.frameCount;
             following = true;
             cx = (float)career.x;
             cz = (float)career.z;

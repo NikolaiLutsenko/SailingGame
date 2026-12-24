@@ -118,6 +118,18 @@ namespace SailingGame.World
             f.middle = new Vector2(f.hole.x, f.hole.z);
         }
 
+        /// <summary>The square goes: its far islands with it.</summary>
+        internal static void End()
+        {
+            foreach (var f in FindObjectsByType<FarIslands>(FindObjectsInactive.Include, FindObjectsSortMode.None)) Destroy(f.gameObject);
+        }
+
+        bool jumped;
+        /// <summary>The camera was put elsewhere at once (#326): the horizon is baked anew there and comes in with no fade.</summary>
+        internal static void Jump() { if (current != null) current.jumped = true; }
+        /// <summary>The horizon shown is of where the camera was put.</summary>
+        internal static bool Settled => current == null || !current.jumped;
+
         static Vector3 Sun
         {
             get
@@ -195,17 +207,17 @@ namespace SailingGame.World
             if (baking != null && baking.IsCompleted)
             {
                 if (baking.IsFaulted) Debug.LogWarning("[Far] horizon not baked: " + baking.Exception?.InnerException);
-                else Take(baking.Result);
+                else Take(baking.Result, (baking.Result.at - at).sqrMagnitude < BakeEvery * BakeEvery);
                 baking = null;
             }
             bool turned = Vector3.Angle(sun, bakedSun) > 0.3f;
-            if (baking == null && (bakes == 0 || turned || (fade >= 1f && ((at - bakedAt).sqrMagnitude > BakeEvery * BakeEvery || Mathf.Abs(eye - bakedEye) > 5f + 0.1f * bakedEye))))
+            if (baking == null && (bakes == 0 || turned || jumped || (fade >= 1f && ((at - bakedAt).sqrMagnitude > BakeEvery * BakeEvery || Mathf.Abs(eye - bakedEye) > 5f + 0.1f * bakedEye))))
             {
                 bakedAt = at;
                 bakedEye = eye;
                 bakedSun = sun;
                 bool first = bakes++ == 0;
-                baking = Bake(mine.Result, hole, middle, at, eye, sun, first || turned, !first);
+                baking = Bake(mine.Result, hole, middle, at, eye, sun, first || turned, !first && !jumped);
             }
             fade = Mathf.Min(1f, fade + Time.unscaledDeltaTime / FadeFor);
             bool on = shown && !SweepHidden;
@@ -235,7 +247,8 @@ namespace SailingGame.World
             return b;
         });
 
-        void Take(Baked b)
+        /// <param name="here">baked where the camera is now, not where it was before a jump</param>
+        void Take(Baked b, bool here)
         {
             (now, was) = (was, now);
             wasAt = nowAt;
@@ -245,7 +258,8 @@ namespace SailingGame.World
             ridgeTop = b.ridgeTop;
             now.SetPixelData(b.horizon, 0);
             now.Apply(false);
-            fade = shown ? 0f : 1f;
+            fade = shown && !jumped ? 0f : 1f;
+            if (here) jumped = false;
             shown = true;
             Shader.SetGlobalTexture(HorizonId, now);
             Shader.SetGlobalTexture(HorizonWasId, was);
