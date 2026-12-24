@@ -122,6 +122,7 @@ namespace SailingGame.UI
         /// <summary>To the island by the ship: with her still over the terrain loaded, into the scene under the map (#326); or, from a save made at one, straight back there.</summary>
         void ToIsland()
         {
+            SceneCover.Set(false);   // a scene is loaded or gone on with
             var career = CareerSaves.Current;
             var islands = IslandMap.Instance;
             if (islands == null || BattleSession.Loading) return;
@@ -174,6 +175,7 @@ namespace SailingGame.UI
 
         void OnDestroy()
         {
+            SceneCover.Set(false);
             Listen(null);
             CloseMap();
             root?.RemoveFromHierarchy();
@@ -182,6 +184,7 @@ namespace SailingGame.UI
 
         void Leave()
         {
+            SceneCover.Set(false);
             open = false;
             slots = null;   // five worlds
             CloseMap();
@@ -284,6 +287,15 @@ namespace SailingGame.UI
         }
 
         void LateUpdate()
+        {
+            Tick();
+            // the scene is not drawn under the map (#331); on the way back it is, before it is seen
+            bool covered = open && page == Page.Map && map != null && map.Ready && resuming < 0f;
+            SceneCover.Set(covered);
+            PerfTimer.SetState("career map", covered ? map.Nearness : "no");
+        }
+
+        void Tick()
         {
             if (!open) return;
             if (resuming >= 0f)

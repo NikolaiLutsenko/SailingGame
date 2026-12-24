@@ -105,6 +105,8 @@ namespace SailingGame.UI
         readonly List<Rect> taken = new List<Rect>();
 
         public bool Ready => picture != null;
+        /// <summary>How near it is looked at, for the log.</summary>
+        internal string Nearness { get { float by = zoom / MinZoom; return by < 1.4f ? "x1" : by < 2.8f ? "x2" : by < 5.6f ? "x4" : "x8+"; } }
         public bool Failed { get; private set; }
         /// <summary>Stopped by the player: only the player sets her going again, a new course does not.</summary>
         public bool Paused { get; private set; }

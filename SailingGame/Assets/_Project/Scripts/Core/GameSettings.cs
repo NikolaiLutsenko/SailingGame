@@ -655,7 +655,7 @@ namespace SailingGame.Core
         {
             if (ignored) return;
             if (UniversalRenderPipeline.asset != null) UniversalRenderPipeline.asset.msaaSampleCount = Mathf.Max(1, antiAliasing);
-            var cam = Camera.main;
+            var cam = SceneCover.SceneCamera;   // the settings are opened over the career's map too
             if (cam != null)
                 cam.GetUniversalAdditionalCameraData().antialiasing =
                     antiAliasing != 1 ? AntialiasingMode.SubpixelMorphologicalAntiAliasing : AntialiasingMode.None;
