@@ -100,6 +100,18 @@ namespace SailingGame.UI
             return Over(iron, wood);
         });
 
+        static Texture2D anchor;
+        /// <summary>An anchor (for "haul her off the ground").</summary>
+        public static Texture2D Anchor => anchor != null ? anchor : anchor = Make(64, 64, (x, y) =>
+        {
+            float ring = Mathf.Abs(Circle(x, y, 32f, 54f, 4.5f)) - 1.7f;
+            float shank = Box(x, y, 32f, 29f, 2.6f, 21f, 1f);
+            float stock = Box(x, y, 32f, 43f, 11f, 2.2f, 1.5f);
+            float arms = Mathf.Max(Mathf.Abs(Circle(x, y, 32f, 28f, 19f)) - 2.6f, y - 25f);
+            float flukes = Mathf.Min(Box(x, y, 14f, 25f, 5.5f, 3f, 2f), Box(x, y, 50f, 25f, 5.5f, 3f, 2f));
+            return new Color(0.78f, 0.8f, 0.84f, Cover(Min(ring, shank, stock, arms, flukes)));
+        });
+
         /// <summary>A hole below the waterline: a plank side with a dark hole, the sea line across it, water pouring in.</summary>
         public static Texture2D Leak => leak != null ? leak : leak = Make(64, 64, (x, y) =>
         {

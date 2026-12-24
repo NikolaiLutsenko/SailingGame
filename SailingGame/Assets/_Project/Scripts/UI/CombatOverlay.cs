@@ -78,6 +78,7 @@ namespace SailingGame.UI
             DrawPresets(x, ref y, w);
             var cannons = me != null ? me.GetComponent<ShipCannons>() : null;
             var helm = me != null ? me.GetComponent<ShipHelmControl>() : null;
+            var orders = me != null ? me.GetComponent<ShipCrewOrders>() : null;
             var ammo = Shot(cannons);
             int k = (int)shot;
 
@@ -123,6 +124,7 @@ namespace SailingGame.UI
             Slider(x, ref y, w, "Ремонт", Knob.Repair);
             Slider(x, ref y, w, "Помпи й латання", Knob.Pumps);
             Slider(x, ref y, w, "Гасіння пожежі", Knob.FireFight);
+            Slider(x, ref y, w, "Зняття з мілини", Knob.Refloat, orders != null ? $"{orders.RefloatTime:F0} с" : "");
             Slider(x, ref y, w, "Вітрила й реї", Knob.SailWork);
             Slider(x, ref y, w, "Перекладання стерна", Knob.Helm, helm != null ? $"{helm.RudderTime:F1} с" : "");
 

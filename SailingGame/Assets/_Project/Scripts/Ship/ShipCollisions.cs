@@ -656,6 +656,7 @@ namespace SailingGame.Ship
             }
             OnShoal(o, DeepDraft(h) ? shoalN / (float)nk : 0f, shoalAt);
             if (best <= 0f) return;
+            o.ship.Helm?.SetAground(at);
 
             // The blow lands a quarter of the draft below the waterline (at the keel itself it would roll her over)
             Vector3 p = new Vector3(at.x, Mathf.Lerp(Mathf.Max(at.y, floorY), o.waterY, 0.75f), at.z);

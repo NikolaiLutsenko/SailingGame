@@ -13,6 +13,8 @@ namespace SailingGame.Ship
         Leaks,
         /// <summary>All hands to fight the fire: it dies down and is out when the time is up.</summary>
         Fire,
+        /// <summary>All hands to haul her off the ground (M16.7): astern to the deep water, then she turns her side to the shore.</summary>
+        Refloat,
     }
 
     /// <summary>
@@ -88,6 +90,10 @@ namespace SailingGame.Ship
         [Tooltip("A fire must burn this long before the crew can fight it (they have to see it, rig the pumps and buckets)")]
         public float fireTakeHoldTime = 6f;
 
+        /// <summary>Hauling her off the ground (M16.7, #317), s, with her whole crew aboard; fewer men — longer, at most
+        /// maxCrewSlowdown times. By her own full crew, not the reference one: a bigger ship is heavier too.</summary>
+        public const float RefloatSeconds = 90f;
+
         [Tooltip("Repairs and fire fighting are done this many times faster than the times above (2026-12-07: +30%)")]
         public float jobSpeed = 1.3f;
 
@@ -142,9 +148,11 @@ namespace SailingGame.Ship
         ShipSails sails;
         ShipCannons cannons;
         ShipFire fire;
+        ShipHelmControl helm;
 
         void Awake()
         {
+            helm = GetComponent<ShipHelmControl>();
             damage = GetComponent<ShipDamage>();
             sails = GetComponent<ShipSails>();
             cannons = GetComponent<ShipCannons>();
@@ -155,6 +163,7 @@ namespace SailingGame.Ship
         public float EstimateTime(CrewDuty duty)
         {
             float work = 0f;
+            if (duty == CrewDuty.Refloat) return helm != null && helm.Aground ? RefloatTime : 0f;
             if (duty == CrewDuty.Leaks && damage != null)
             {
                 int holes = damage.UnderwaterHoles;
@@ -190,6 +199,10 @@ namespace SailingGame.Ship
             return work / Workforce / Mathf.Max(jobSpeed, 0.1f);
         }
 
+        /// <summary>How long hauling her off takes with the men she has now, s.</summary>
+        public float RefloatTime => RefloatSeconds / SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Refloat) /
+            (damage != null ? Mathf.Clamp(damage.Crew / (float)Mathf.Max(1, damage.crewMax), 1f / Mathf.Max(maxCrewSlowdown, 1f), 1f) : 1f);
+
         public bool CanStart(CrewDuty duty) => !Busy && duty != CrewDuty.Normal && EstimateTime(duty) > 0f &&
                                                (duty != CrewDuty.Fire || FireReadyIn <= 0f);
 
@@ -221,6 +234,7 @@ namespace SailingGame.Ship
             JobTime = JobLeft = EstimateTime(duty);
             JobElapsed = 0f;
             pumpPhase = false;
+            if (duty == CrewDuty.Refloat) helm.BeginRefloat();
             HolesTime = duty == CrewDuty.Leaks ? plannedHoles : 0f;
             RudderTime = duty == CrewDuty.Leaks ? plannedRudder : 0f;
             ZonesTime = duty == CrewDuty.Leaks ? plannedZones : 0f;
@@ -271,6 +285,7 @@ namespace SailingGame.Ship
         {
             CrewDuty.Leaks => "ALL HANDS TO REPAIRS",
             CrewDuty.Fire => "ALL HANDS TO FIGHT THE FIRE",
+            CrewDuty.Refloat => "ALL HANDS TO HAUL HER OFF",
             _ => "normal duties",
         };
 

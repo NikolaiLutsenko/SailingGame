@@ -831,10 +831,9 @@ namespace SailingGame.Audio
                 // all hands to a job
                 if (st.orders != null)
                 {
-                    if (!beaten && st.orders.Duty != st.duty && st.orders.Busy && now > st.nextOrders)
+                    if (!beaten && st.orders.Duty != st.duty && st.orders.Duty is CrewDuty.Leaks or CrewDuty.Fire && now > st.nextOrders)
                     {
-                        if (st.orders.Duty != CrewDuty.Normal)
-                            Play(Order(st.orders.Duty == CrewDuty.Fire ? "order_firefight" : "order_repairs"), at);
+                        Play(Order(st.orders.Duty == CrewDuty.Fire ? "order_firefight" : "order_repairs"), at);
                         st.nextOrders = now + 6f;
                     }
                     st.duty = st.orders.Duty;

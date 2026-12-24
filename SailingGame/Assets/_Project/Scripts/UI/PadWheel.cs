@@ -8,7 +8,7 @@ namespace SailingGame.UI
     /// <summary>
     /// The pad's wheel (#155, the user 2026-12-14, MECHANICS.md M10.9): L1 held — a ring in the middle of the screen, the
     /// three shots at the top (round top-left, chain top, grape top-right), the sides left and right, the crew's jobs at
-    /// the bottom (leaks bottom-left, fire bottom-right); the left stick pointed at one carries it out at once, whatever
+    /// the bottom (leaks bottom-left, haul her off the ground in the middle, fire bottom-right); the left stick pointed at one carries it out at once, whatever
     /// L1 does after (#177; it was: on letting L1 go, the stick still held there). One a visit: again only after the stick
     /// has been in the middle or on another. A shot: loaded as 1 / 2 / 3 load it (both sides draw); a side: the aim goes
     /// over to it (GunLaying.PadSide); a job: all hands to it, or back if they are on it (G / F). The shot loaded, the side
@@ -24,7 +24,7 @@ namespace SailingGame.UI
         const float RadiusShare = 0.25f;       // the ring's outer radius, a share of the screen's height (270 px on 1080)
         const float Inner = 0.42f;             // the ring's inner radius, a share of the outer
 
-        enum Slot { None = -1, Round, Chain, Grape, Port, Starboard, Fire, Leaks }
+        enum Slot { None = -1, Round, Chain, Grape, Port, Starboard, Fire, Leaks, Refloat }
 
         // screen angles, clockwise from the top: (from, to); the shots one piece at the top, the jobs one at the bottom
         // (user 2026-12-14: no gaps inside a group), a gap only between the groups (see Sector)
@@ -32,7 +32,7 @@ namespace SailingGame.UI
         {
             (300f, 340f, true, false), (340f, 20f, false, false), (20f, 60f, false, true),   // round, chain, grape
             (240f, 300f, true, true), (60f, 120f, true, true),                                // port, starboard
-            (120f, 180f, true, false), (180f, 240f, false, true),                            // fire (bottom-right), leaks (bottom-left)
+            (120f, 160f, true, false), (200f, 240f, false, true), (160f, 200f, false, false), // fire (bottom-right), leaks (bottom-left), haul her off (bottom)
         };
 
         static float Centre(int i) => Sectors[i].from + Mathf.Repeat(Sectors[i].to - Sectors[i].from, 360f) * 0.5f;
@@ -61,7 +61,7 @@ namespace SailingGame.UI
             instance = go.AddComponent<PadWheel>();
             if (Application.isEditor) return;   // the editor paints them: at the first opening, not at every Play
             instance.Pictures();
-            _ = HudIcons.RoundShot; _ = HudIcons.ChainShot; _ = HudIcons.Grapeshot; _ = HudIcons.Flame; _ = HudIcons.Hammer;
+            _ = HudIcons.RoundShot; _ = HudIcons.ChainShot; _ = HudIcons.Grapeshot; _ = HudIcons.Flame; _ = HudIcons.Hammer; _ = HudIcons.Anchor;
             DialArt.Disc();
         }
 
@@ -127,8 +127,9 @@ namespace SailingGame.UI
             if (a >= 340f || a < 20f) return Slot.Chain;
             if (a >= 20f && a < 60f) return Slot.Grape;
             if (a >= 60f && a < 120f) return Slot.Starboard;
-            if (a >= 120f && a < 180f) return Slot.Fire;
-            if (a >= 180f && a < 240f) return Slot.Leaks;
+            if (a >= 120f && a < 160f) return Slot.Fire;
+            if (a >= 160f && a < 200f) return Slot.Refloat;
+            if (a >= 200f && a < 240f) return Slot.Leaks;
             return Slot.Port;   // 240…300
         }
 
@@ -138,13 +139,18 @@ namespace SailingGame.UI
         /// </summary>
         static bool Enabled(Slot s)
         {
-            if (s != Slot.Fire && s != Slot.Leaks) return true;
+            var duty = Job(s);
+            if (duty == CrewDuty.Normal) return true;
             var player = FindAnyObjectByType<PlayerShipInput>();
             var crew = player != null ? player.GetComponent<ShipCrewOrders>() : null;
             if (crew == null) return false;
-            var duty = s == Slot.Fire ? CrewDuty.Fire : CrewDuty.Leaks;
             return crew.Duty == duty ? crew.CanCancel : crew.CanStart(duty);
         }
+
+        static CrewDuty Job(Slot s) => s switch
+        {
+            Slot.Fire => CrewDuty.Fire, Slot.Leaks => CrewDuty.Leaks, Slot.Refloat => CrewDuty.Refloat, _ => CrewDuty.Normal,
+        };
 
         static void Apply(Slot s)
         {
@@ -156,10 +162,10 @@ namespace SailingGame.UI
             }
             var player = FindAnyObjectByType<PlayerShipInput>();
             if (player == null) return;
-            if (s == Slot.Fire || s == Slot.Leaks)
+            if (Job(s) != CrewDuty.Normal)
             {
                 var crew = player.GetComponent<ShipCrewOrders>();
-                if (crew != null) crew.Toggle(s == Slot.Fire ? CrewDuty.Fire : CrewDuty.Leaks);
+                if (crew != null) crew.Toggle(Job(s));
             }
             else player.PickAmmo((int)s);
         }
@@ -228,6 +234,7 @@ namespace SailingGame.UI
             Slot.Starboard => side == Broadside.Starboard,
             Slot.Fire => duty == CrewDuty.Fire,
             Slot.Leaks => duty == CrewDuty.Leaks,
+            Slot.Refloat => duty == CrewDuty.Refloat,
             _ => i == ammo,
         };
 
@@ -256,11 +263,11 @@ namespace SailingGame.UI
             var icon = slot switch
             {
                 Slot.Round => HudIcons.RoundShot, Slot.Chain => HudIcons.ChainShot, Slot.Grape => HudIcons.Grapeshot,
-                Slot.Fire => HudIcons.Flame, _ => HudIcons.Hammer,
+                Slot.Fire => HudIcons.Flame, Slot.Refloat => HudIcons.Anchor, _ => HudIcons.Hammer,
             };
             string name = slot switch
             {
-                Slot.Round => "Ядра", Slot.Chain => "Книпелі", Slot.Grape => "Картеч", Slot.Fire => "Пожежа", _ => "Ремонт",
+                Slot.Round => "Ядра", Slot.Chain => "Книпелі", Slot.Grape => "Картеч", Slot.Fire => "Пожежа", Slot.Refloat => "З мілини", _ => "Ремонт",
             };
             float h = 30f * k, w = icon != null ? h * icon.width / (float)icon.height : h;
             if (icon != null) GUI.DrawTexture(new Rect(at.x - w / 2f, at.y - h / 2f - 8f * k, w, h), icon);

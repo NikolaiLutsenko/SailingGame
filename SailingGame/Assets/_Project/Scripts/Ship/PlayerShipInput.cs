@@ -15,6 +15,7 @@ namespace SailingGame.Ship
     /// (Shift + 1/2/3 — draw the charge already in the guns and load that kind at once: a whole reload)
     /// (after the next broadside if the guns are loaded). , / . — turn the WIND by 15 degrees (test).
     /// G — all hands to the leaks and pumps (again: back to normal duties).
+    /// H — aground: all hands to haul her off (M16.7).
     /// T — TEST: a fire on your deck; Shift+T — on the enemy the camera is locked on; Ctrl+T — put out every fire.
     /// R — repair every ship (the others go back to where they started). Draws the player's HUD.
     /// </summary>
@@ -91,6 +92,7 @@ namespace SailingGame.Ship
             // G / F: start the job, or call it off (only after ShipCrewOrders.cancelAfter seconds)
             if (keyboard.gKey.wasPressedThisFrame && crew != null) crew.Toggle(CrewDuty.Leaks);
             if (keyboard.fKey.wasPressedThisFrame && crew != null) crew.Toggle(CrewDuty.Fire);
+            if (keyboard.hKey.wasPressedThisFrame && crew != null) crew.Toggle(CrewDuty.Refloat);   // only aground (M16.7)
             if (keyboard.rKey.wasPressedThisFrame) ShipDamage.RepairAll(damage);
             if (keyboard.tKey.wasPressedThisFrame) TestFire(keyboard);
         }
@@ -264,7 +266,13 @@ namespace SailingGame.Ship
                     else if (damage.RaisingMast || damage.FallenMasts > 0) { which += 5; n = damage.FallenMasts + (damage.RaisingMast ? 1 : 0); }
                     else which += 6;
                 }
+                else if (crew.Duty == CrewDuty.Refloat) which += helm.RefloatTurning ? 8 : 7;
                 color = new Color(1f, 0.78f, 0.35f, 0.75f + 0.25f * Mathf.Sin(Time.time * 4f));
+            }
+            else if (helm.Aground && (damage == null || !damage.NeedsAllHands))
+            {
+                which = -4;
+                color = new Color(1f, 0.78f, 0.35f, 0.9f);
             }
             else if (damage != null && (damage.LeakingHoles > 0 || damage.Flooding > 0.05f))
             {
@@ -296,6 +304,7 @@ namespace SailingGame.Ship
         string DutyBanner(int which, int left, int n)
         {
             if (which == -1) return $"taking water {n}% — too many holes for the carpenters: order repairs";
+            if (which == -4) return "aground — order all hands to haul her off (H)";
             if (which < 0) return $"taking water {n}%" + (which == -2 ? " — carpenters at the holes" : "");
             string text = $"{ShipCrewOrders.DutyText((CrewDuty)(which / 10))}   {left} s";
             return text + (which % 10) switch
@@ -306,6 +315,8 @@ namespace SailingGame.Ship
                 4 => $"   (shoring up the sides: {n} s, then the masts, the pumps)",
                 5 => $"   (hauling up the masts: {n} to go, then the pumps)",
                 6 => "   (fishing the masts, then the pumps)",
+                7 => "   (off to deep water, then her side to the shore)",
+                8 => "   (turning her side to the shore)",
                 _ => "",
             };
         }

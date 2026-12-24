@@ -348,13 +348,23 @@ namespace SailingGame.Ship
             // Turn rate = speed / radius, the radius wider at speed (M7.3): the same formula the bot plans with
             float turnRate = TurnRateAt(speed, SailSet) * Mathf.Deg2Rad;
             // Only a ship clearly going astern steers reversed (stopped head to wind it still answers the helm, slowly)
-            float desiredYawRate = rudder * turnRate * (speed < -0.5f ? -1f : 1f) + WaveYawRate();
+            bool refloating = Refloating;
+            float desiredYawRate = refloating ? RefloatYawRate(bow) : rudder * turnRate * (speed < -0.5f ? -1f : 1f) + WaveYawRate();
             float yawRate = rb.angularVelocity.y;
             // M8.9: the swing closes on the asked rate at YawGain 1/s, its change at most YawAccelMax rad/s² (both
             // × RealSea.YawScale for a short hull); the water's resistance (angular damping) on the swing she has is paid
             // back on top, so the rate asked is the rate reached. Before 2026-12-13: gain 1.5 1/s, at most 0.08 rad/s²
             float yawAccel = Mathf.Clamp((desiredYawRate - yawRate) * YawGain, -YawAccelMax, YawAccelMax) + yawRate * rb.angularDamping;
             rb.AddTorque(Vector3.up * yawAccel, ForceMode.Acceleration);
+
+            if (refloating)
+            {
+                // The sails do not drive her while the crew hauls her off (M16.7)
+                targetSpeed = 0f;
+                float over = Vector3.Dot(rb.linearVelocity, bow);
+                rb.AddForce(bow * (WaterTake(rb.linearDamping) * over + Mathf.Clamp(RefloatWay(bow) - over, -RefloatAccel, RefloatAccel)), ForceMode.Acceleration);
+                return;
+            }
 
             float target = Mathf.Max(targetSpeed, 0f);
             // Her way is kept through the water (M8.13): over the ground it breathes with the waves' flow
@@ -425,6 +435,130 @@ namespace SailingGame.Ship
             float tune = SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Acceleration);
             if (net > 0f) return net * tune / GainSlower;
             return carry ? net * tune / CoastSlower : net;
+        }
+
+        // ------------------------------------------------------------------ hauled off the ground (MECHANICS.md M16.7, #317)
+
+        const float AgroundNear = 4f;         // m from where she last touched: still aground (the ground nudges her clear of it)
+        const float AgroundSpeed = 1.5f;      // m/s: faster she is not stuck, only grazing by
+        const float RefloatLengths = 0.9f;    // how far she is hauled off, hull lengths
+        const float RefloatHaulShare = 0.6f;  // this part of the job she is hauled off, the rest she turns
+        const float RefloatMaxWay = 2f;       // m/s
+        const float RefloatAccel = 0.5f;      // m/s²
+
+        bool touched;
+        Vector3 touchedAt, touchPoint;        // where she was, and the point of her bottom on the ground
+        Vector3 refloatTo;                    // level, to the deep water
+        float refloatSign, refloatGone;       // −1 astern, +1 ahead (her stern is aground); m gone so far
+        bool refloatTurning;                  // hauled off: refloatTo is now where her bow goes, her side to the shore
+
+        /// <summary>Her bottom is on land (ShipCollisions, each physics step she touches it).</summary>
+        public void SetAground(Vector3 point) { touched = true; touchedAt = rb.position; touchPoint = point; }
+
+        /// <summary>She lies where she struck land and makes no way.</summary>
+        public bool Aground
+        {
+            get
+            {
+                if (!touched || rb == null) return false;
+                Vector3 d = rb.position - touchedAt, v = rb.linearVelocity;
+                d.y = v.y = 0f;
+                return d.sqrMagnitude < AgroundNear * AgroundNear && v.sqrMagnitude < AgroundSpeed * AgroundSpeed;
+            }
+        }
+
+        bool Refloating => crew != null && crew.Duty == CrewDuty.Refloat;
+        /// <summary>The last part of hauling her off: she turns her side to the shore.</summary>
+        public bool RefloatTurning => Refloating && refloatTurning;
+
+        Vector3 Middle => hull != null ? transform.TransformPoint(new Vector3(hull.centerX, hull.waterlineY, (hull.zMin + hull.zMax) * 0.5f)) : transform.position;
+
+        /// <summary>The crew begins to haul her off (ShipCrewOrders): where the deep water is, and by which end she goes there.</summary>
+        public void BeginRefloat()
+        {
+            Vector3 bow = Bow;
+            refloatGone = 0f;
+            refloatTurning = false;
+            refloatTo = DeepWater();
+            // The end that looks to the deep water; lying along the shore — the one that is not aground
+            float to = Vector3.Dot(bow, refloatTo);
+            refloatSign = Mathf.Abs(to) > 0.5f ? Mathf.Sign(to) : Vector3.Dot(touchPoint - Middle, bow) >= 0f ? -1f : 1f;
+        }
+
+        /// <summary>Time left to haul her off before she turns, s (ahead she does not turn: her bow looks out already).</summary>
+        float RefloatHaulLeft => crew.JobTime * (refloatSign < 0f ? RefloatHaulShare : 1f) - crew.JobElapsed;
+
+        /// <summary>The way she should make over the ground now, m/s (− astern): the distance left in the time left, less
+        /// while that end of her is not round to the deep water yet.</summary>
+        float RefloatWay(Vector3 bow)
+        {
+            if (refloatTurning) return 0f;
+            refloatGone += Mathf.Max(0f, Vector3.Dot(rb.linearVelocity, bow) * refloatSign) * Time.fixedDeltaTime;
+            float left = RefloatLengths * HullLength - refloatGone, time = RefloatHaulLeft;
+            if (refloatSign < 0f && (left <= 0f || time <= 0f))
+            {
+                refloatTurning = true;
+                refloatTo = OpenSide(bow);
+                return 0f;
+            }
+            float round = Mathf.Clamp01(Vector3.Dot(bow * refloatSign, refloatTo));
+            return refloatSign * round * Mathf.Clamp(left / Mathf.Max(time, 1f), 0f, RefloatMaxWay);
+        }
+
+        /// <summary>Hauled off, the end she goes by is kept to the deep water; then her side comes round to the shore.</summary>
+        float RefloatYawRate(Vector3 bow)
+        {
+            float off = Vector3.SignedAngle(refloatTurning ? bow : bow * refloatSign, refloatTo, Vector3.up) * Mathf.Deg2Rad;
+            return off / Mathf.Max(refloatTurning ? crew.JobLeft * 0.7f : RefloatHaulLeft * 0.4f, 4f);
+        }
+
+        /// <summary>A quarter turn: of the two ways the one with more water ahead; alike — the one with the better wind.</summary>
+        Vector3 OpenSide(Vector3 bow)
+        {
+            var wind = WindSystem.Instance;
+            float Score(Vector3 to) => WaterAlong(to) + (wind != null ? 0.3f * wind.TrueWindAngle(to) / 180f : 0f);
+            Vector3 right = Quaternion.AngleAxis(90f, Vector3.up) * bow;
+            return Score(right) >= Score(-right) ? right : -right;
+        }
+
+        /// <summary>The way to the deep water from where she lies: the most of it ahead, off the ground she touches, a fair wind.</summary>
+        Vector3 DeepWater()
+        {
+            const int Ways = 24;
+            Vector3 off = Middle - touchPoint;
+            off.y = 0f;
+            off.Normalize();
+            var wind = WindSystem.Instance;
+            Vector3 best = Bow;
+            float bestScore = float.NegativeInfinity;
+            for (int i = 0; i < Ways; i++)
+            {
+                Vector3 dir = Quaternion.AngleAxis(i * 360f / Ways, Vector3.up) * Vector3.forward;
+                // with its neighbours: not a narrow gap
+                float score = 0.5f * WaterAlong(dir) + 0.25f * (WaterAlong(Quaternion.AngleAxis(20f, Vector3.up) * dir) + WaterAlong(Quaternion.AngleAxis(-20f, Vector3.up) * dir)) +
+                              0.15f * Vector3.Dot(dir, off) + (wind != null ? 0.1f * wind.TrueWindAngle(dir) / 180f : 0f);
+                if (score > bestScore) { bestScore = score; best = dir; }
+            }
+            return best;
+        }
+
+        /// <summary>How much water lies that way, 0..1: its depth (20 m and more — full) over 300 m, up to the first land.</summary>
+        float WaterAlong(Vector3 dir)
+        {
+            const int Steps = 20;
+            const float Step = 15f, Deep = 20f;
+            var map = SailingGame.World.IslandMap.Instance;
+            var col = ShipCollisions.Instance;
+            if (map == null) return 1f;
+            float land = col != null ? col.landDepth : 1f, sum = 0f;
+            Vector3 from = Middle;
+            for (int i = 1; i <= Steps; i++)
+            {
+                float depth = map.SurfaceAt(from + dir * (i * Step), out float y, out _, out _) ? -y : Deep;
+                if (depth < land) break;
+                sum += Mathf.Min(depth, Deep) / Deep;
+            }
+            return sum / Steps;
         }
 
         // ------------------------------------------------------------------ the heavy hull's helm (MECHANICS.md M8.9)

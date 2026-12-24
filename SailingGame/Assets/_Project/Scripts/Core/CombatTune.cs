@@ -18,7 +18,7 @@ namespace SailingGame.Core
         RoundSpread, ChainSpread, GrapeSpread,
         RoundSpreadGrowth, ChainSpreadGrowth, GrapeSpreadGrowth,
         ConvergeTime, AimLoss, AimFreeRate, Unconverged,
-        Reload, Repair, Pumps, FireFight, SailWork, Helm,
+        Reload, Repair, Pumps, FireFight, Refloat, SailWork, Helm,
         Speed, Acceleration, TurnRadius, TurnRate,
         Flood,
         Harm, Magazine,   // switches: 1 = on (the game as it is), 0 = off
