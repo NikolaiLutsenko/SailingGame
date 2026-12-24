@@ -390,7 +390,7 @@ namespace SailingGame.Core
             BuildQuality = GraphicsPresets.Medium;
 #endif
             capture = Array.Exists(args, a => a.StartsWith("-capture"));
-            AudioMutedForRun = capture || Array.IndexOf(args, "-muteAudio") >= 0 || Array.IndexOf(args, "-checklist") >= 0;
+            AudioMutedForRun = capture || Array.IndexOf(args, "-muteAudio") >= 0;
             if (AudioMutedForRun)
             {
                 AudioListener.volume = 0f;

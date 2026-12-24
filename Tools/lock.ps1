@@ -8,7 +8,7 @@
 #   .\lock.ps1 run -Kind build|perf -Minutes <n> [-Series <id>] [-Wait] -Exe <program> [-Arguments "..."]   holds the lock while the program runs; its exit code passes through
 #   .\lock.ps1 acquire -Kind build|visual|perf|arena|series [-Minutes <n>] [-Series <id>] [-Wait] [-MaxWaitMin 60]   prints the lock id; holds until release or -Minutes
 #   .\lock.ps1 release -Lock <id>                 drop a lock; a game's lock ends with the game
-#   .\lock.ps1 launch -Profile <name> (-Timeout 1..10 | -UntilClosed) [-Series <id>] [-Wait]   start the game muted, lock it
+#   .\lock.ps1 launch -Profile <name> (-Timeout 1..10 | -UntilClosed) [-Series <id>] [-Wait]   start the game (perf: muted), lock it
 #       [-Checklist <file.json>] shows {"title", "items": [...]} in the game, marks go to the .result.json (M11.10); [-Arguments "..."] more game keys
 #   .\lock.ps1 arena start <arena.ps1 keys>       arena start under a lock; other arena commands pass through
 #   .\lock.ps1 series-start -Name <text> -Minutes <n> [-Wait]  prints the series id; its runs pass -Series <id>
@@ -464,7 +464,7 @@ function Invoke-Launch {
     $c = Invoke-Acquire $pr.kind $Series $Profile "launch $Profile"
     if (-not $c) { exit 1 }
     try {
-        $argList = @('-muteAudio') + @($pr.args)
+        $argList = @(if ($pr.kind -eq 'perf') { '-muteAudio' }) + @($pr.args)
         if ($Arguments) { $argList += $Arguments }
         # kept beside the locks, not in a session's temp folder: the game writes the marks and the deadline there
         $checks = Join-Path (Split-Path $dir -Parent) 'checks'
