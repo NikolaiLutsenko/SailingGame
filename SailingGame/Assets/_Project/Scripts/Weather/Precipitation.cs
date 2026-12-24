@@ -49,10 +49,10 @@ namespace SailingGame.Weather
         };
 
         /// <summary>No fog at noon; heavy fog only by a low sun (a time of a fixed elevation: first light, dawn, sunset,
-        /// dusk), not in the morning and the evening. A night is always dry and clear.</summary>
-        public static bool Allows(Precipitation p, TimeOfDay t)
+        /// dusk), not in the morning and the evening. A night is dry and clear, but where the biome has stormy ones: any.</summary>
+        public static bool Allows(Precipitation p, TimeOfDay t, WeatherBiome biome)
         {
-            if (t != null && t.IsNight) return p == Precipitation.None;   // M17.14
+            if (t != null && t.IsNight) return p == Precipitation.None || (biome != null && biome.stormyNights);   // M17.14
             if (t == null || !IsFog(p)) return true;
             if (t.side == TimeOfDay.Side.Noon) return false;
             return p == Precipitation.LightFog || t.elevation > 0f;

@@ -29,6 +29,9 @@ namespace SailingGame.Weather
 
         [Tooltip("How strong all of it is: × the rain's density in the air and the drops round the camera (F11); 0 — no rain")]
         [Range(0f, 2f)] public float strength = 1f;
+        /// <summary>× the strength: this weather's own force (the career, M22.11); 1 — the usual rain of its mode.</summary>
+        [System.NonSerialized] public float force = 1f;
+        public float Power => strength * force;
 
         [Header("Showers")]
         [Tooltip("In dry weather: the cumulonimbus far off rain, for the view only; nearing the player they fade away")]
@@ -123,7 +126,7 @@ namespace SailingGame.Weather
                 return new Vector4(shade, Mathf.Max(bend, 0f), d.x * tilt, d.z * tilt);
             }
         }
-        public Vector4 ShadeSigma => new Vector4(Sigma(seeWeak) * strength, FullSigma * strength, 0f, 0f);
+        public Vector4 ShadeSigma => new Vector4(Sigma(seeWeak) * Power, FullSigma * Power, 0f, 0f);
 
         Material material;
         RainPass pass;
@@ -131,7 +134,7 @@ namespace SailingGame.Weather
         Vector3 dropsMoved;    // how far the drops have, m (within 420: a whole number of each of their cubes)
 
         /// <summary>Rain wanted now: the map is built and the pass drawn (with clouds in the sky).</summary>
-        public bool On => show && strength > 0f && (mode != RainMode.None || far);
+        public bool On => show && Power > 0f && (mode != RainMode.None || far);
         /// <summary>Only the far showers: no heavy rain by the player.</summary>
         public bool FarOnly => far && mode == RainMode.None;
 
@@ -253,7 +256,7 @@ namespace SailingGame.Weather
             if (cam != Camera.main) return;
             // #118: the sea's rain (rings, dull mirror, rain in the mirror) only while the setting has rain — far
             // showers alone gave the sea little, and its code cost the whole sea ≈ 2 ms on a weak card
-            bool seaRain = show && strength > 0f && mode != RainMode.None;
+            bool seaRain = show && Power > 0f && mode != RainMode.None;
             if (seaRain != seaRainOn)
             {
                 seaRainOn = seaRain;
@@ -278,7 +281,7 @@ namespace SailingGame.Weather
             // 24 steps at a quarter of the resolution (RainPass.divisor); no skipping of dry stretches: it only costs
             // (snow: smooth, so fewer; and a blizzard hides all past 8 km)
             material.SetVector(StepsId, new Vector4(Snows ? 16f : 24f, 0f, mode == RainMode.Storm ? 1f : 0f, mode == RainMode.Blizzard ? 8000f : 40000f));
-            float weakSigma = Sigma(seeWeak) * strength, heavySigma = FullSigma * strength, amount = dropAmount * strength;
+            float weakSigma = Sigma(seeWeak) * Power, heavySigma = FullSigma * Power, amount = dropAmount * Power;
             // The camera's own bow: round the point opposite the sun, so it goes with the camera
             Vector3 toSun = Shader.GetGlobalVector(SunDirId);
             float bow = RainbowNow(toSun, clouds);
@@ -292,7 +295,7 @@ namespace SailingGame.Weather
             pass.blizzardFlakes = (int)(RainPass.BlizzardFlakes * amount * snow.stormCount);
             if (Snows) Flakes(cam, downwind, speed);
             else camKnown = false;
-            material.SetVector(SnowId, new Vector4(Snows ? 1f : 0f, mode == RainMode.Blizzard ? 1f : 0f, snow.gusts * strength, pass.calmFlakes));
+            material.SetVector(SnowId, new Vector4(Snows ? 1f : 0f, mode == RainMode.Blizzard ? 1f : 0f, snow.gusts * Power, pass.calmFlakes));
             Shader.SetGlobalVector(SeaLookId, new Vector4(seaDull, heavySigma, weakSigma, Snows ? 1f : 0f));
             material.SetVector(LookId, new Vector4(Snows ? 0f : dark, virga, Snows ? 0f : streaks, Mathf.Max(clouds.look.hazeDistance, 1f)));
             material.SetVector(SigmaId, new Vector4(weakSigma, heavySigma, amount, 0f));
@@ -371,7 +374,7 @@ namespace SailingGame.Weather
             using var perfTimer = SailingGame.Core.PerfTimer.Measure("Rain");
             Core.PerfTimer.SetState("rain", show ? mode.ToString() : "hidden");
             SunShadows();
-            var now = show && strength > 0f ? mode : RainMode.None;
+            var now = show && Power > 0f ? mode : RainMode.None;
             if (graded == now) return;
             graded = now;
             var sky = FindFirstObjectByType<WeatherSky>();
@@ -408,7 +411,7 @@ namespace SailingGame.Weather
         {
             get
             {
-                if (!Snows || !show || strength <= 0f) return default;
+                if (!Snows || !show || Power <= 0f) return default;
                 var w = WeatherSystem.Instance;
                 float low = w != null ? 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(8f, 30f, w.Snapshot.sunElevation)) : 0f;
                 return mode == RainMode.Blizzard

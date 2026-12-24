@@ -135,7 +135,6 @@ namespace SailingGame.UI
             {
                 if (map.Near < 0) return;
                 career.Place = map.PlaceHere();
-                career.weatherSeed = new System.Random().Next(1, 1 << 24);
                 map.Leave();
             }
             if (islands.NextFailed || !Equals(islands.PlaceNext, career.Place)) islands.StartPlace(career.world, career.Place);

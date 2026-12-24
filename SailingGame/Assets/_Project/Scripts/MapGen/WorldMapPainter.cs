@@ -6,7 +6,7 @@ namespace SailingGame.MapGen
 {
     /// <summary>
     /// The career world as an old sea chart (MECHANICS.md M22.7): worn paper, brown ink coasts with hatched water, small
-    /// mountains, trees and palms, a compass rose with its lines, a frame. Painted once into a picture; names, ports and
+    /// mountains, trees and palms, the lines of the winds from the weather dial's place, a frame. Painted once into a picture; names, ports and
     /// the ship are drawn over it live. Pure numbers, any thread.
     /// </summary>
     public static class WorldMapPainter
@@ -17,7 +17,7 @@ namespace SailingGame.MapGen
         /// <summary>The frame's width, share of the side.</summary>
         const float Margin = 0.0145f;
 
-        /// <summary>The compass rose's middle, world m, and its radius, m: its letters are written over the picture.</summary>
+        /// <summary>The place kept in the sea for the weather dial (UI/CareerDial, M22.12): its middle, world m, and its radius, m.</summary>
         public struct Rose { public float x, z, radius; }
 
         sealed class Sheet
@@ -76,7 +76,7 @@ namespace SailingGame.MapGen
             Coasts(w, s);
             Colours(w, s);
             rose = FindRose(w);
-            DrawRose(s, rose);
+            DrawWinds(s, rose);
             for (int i = 0; i < w.islands.Count; i++) Pictures(s, w.islands[i], MapHash.Hash((ulong)(uint)w.seed, (ulong)i));
             MainlandPictures(w, s);
             Frame(s);
@@ -309,6 +309,9 @@ namespace SailingGame.MapGen
 
         // ------------------------------------------------------------------ the rose and the frame
 
+        /// <summary>The dial's radius to the tips of its compass points, share of the sheet's side (the user, 2026-12-24).</summary>
+        const float DialRadius = 0.108f;
+
         /// <summary>Where the sea is widest.</summary>
         static Rose FindRose(WorldData w)
         {
@@ -323,7 +326,7 @@ namespace SailingGame.MapGen
                     for (int a = 0; a < w.mainland.Length && room > best.radius; a += 2) room = Math.Min(room, Dist(w.mainland[a] - x, w.mainland[a + 1] - z));
                     if (room > best.radius && !Inside(w.mainland, x, z)) best = new Rose { x = x, z = z, radius = room };
                 }
-            best.radius = Math.Min(best.radius * 0.72f, w.size * 0.05f);
+            best.radius = Math.Min(best.radius * 0.94f, w.size * DialRadius);
             return best;
         }
 
@@ -337,7 +340,7 @@ namespace SailingGame.MapGen
             return inside;
         }
 
-        static void DrawRose(Sheet s, Rose rose)
+        static void DrawWinds(Sheet s, Rose rose)
         {
             float cx = s.X(rose.x), cy = s.X(rose.z), R = rose.radius * s.k;
             if (R < 12f * s.pen) return;
@@ -347,48 +350,6 @@ namespace SailingGame.MapGen
                 float dx = (float)Math.Sin(a), dy = (float)Math.Cos(a);
                 s.Line(cx + dx * R, cy + dy * R, cx + dx * s.n * 1.5f, cy + dy * s.n * 1.5f, 1.4f, q % 4 == 0 ? 0.24f : 0.13f, true);
             }
-            foreach (var (share, width) in new[] { (1f, 2f), (0.94f, 1.2f), (0.55f, 1.2f), (0.3f, 1.5f) })
-                for (int q = 0; q < 96; q++)
-                {
-                    double a = q * Math.PI / 48, b = (q + 1) * Math.PI / 48;
-                    s.Line(cx + (float)Math.Sin(a) * R * share, cy + (float)Math.Cos(a) * R * share, cx + (float)Math.Sin(b) * R * share, cy + (float)Math.Cos(b) * R * share, width, 0.7f);
-                }
-            for (int q = 0; q < 72; q++)
-            {
-                double a = q * Math.PI / 36;
-                float dx = (float)Math.Sin(a), dy = (float)Math.Cos(a);
-                s.Line(cx + dx * R * 0.94f, cy + dy * R * 0.94f, cx + dx * R, cy + dy * R, 1.2f, 0.7f);
-            }
-            for (int pass = 0; pass < 3; pass++)   // sixteen points, the main four on top
-                for (int q = 0; q < 16; q++)
-                {
-                    if ((q % 4 == 0 ? 2 : q % 2 == 0 ? 1 : 0) != pass) continue;
-                    double a = q * Math.PI / 8;
-                    float length = R * (pass == 2 ? 0.92f : pass == 1 ? 0.7f : 0.5f), wide = R * (pass == 2 ? 0.13f : 0.1f);
-                    Point(s, cx, cy, (float)Math.Sin(a), (float)Math.Cos(a), length, wide);
-                }
-        }
-
-        /// <summary>One ray of the star: its left half light, its right half dark.</summary>
-        static void Point(Sheet s, float cx, float cy, float dx, float dy, float length, float wide)
-        {
-            float waist = wide * 1.25f;   // the ray is widest here
-            int box = (int)length + 2;
-            for (int j = -box; j <= box; j++)
-                for (int i = -box; i <= box; i++)
-                {
-                    float along = i * dx + j * dy, side = i * dy - j * dx;
-                    if (along < 0f || along > length) continue;
-                    float room = along < waist ? wide * along / waist : wide * (length - along) / (length - waist);
-                    float over = room - Math.Abs(side) + 0.5f;
-                    if (over <= 0f) continue;
-                    float a = Math.Min(1f, over);
-                    if (side > 0f) s.Blend((int)cx + i, (int)cy + j, 96f, 56f, 32f, a); else s.Blend((int)cx + i, (int)cy + j, 232f, 210f, 166f, a);
-                }
-            float tx = cx + dx * length, ty = cy + dy * length, bx = cx + dx * waist, by = cy + dy * waist;
-            s.Line(tx, ty, bx - dy * wide, by + dx * wide, 1.2f, 0.85f);
-            s.Line(tx, ty, bx + dy * wide, by - dx * wide, 1.2f, 0.85f);
-            s.Line(cx, cy, tx, ty, 1f, 0.7f);
         }
 
         static void Frame(Sheet s)

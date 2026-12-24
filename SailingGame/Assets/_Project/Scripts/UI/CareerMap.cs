@@ -21,8 +21,8 @@ namespace SailingGame.UI
     /// </summary>
     sealed class CareerMap
     {
-        /// <summary>A day's sail, m, and the real seconds it takes at ×1.</summary>
-        const float DaySail = 20000f, DaySeconds = 120f;   // 167 m/s: about ten times the battle's speed
+        /// <summary>The real seconds a day takes at ×1, and how many times faster than in a battle she sails here.</summary>
+        const float DaySeconds = 120f, Faster = 10f;
         public static readonly int[] Speeds = { 1, 2, 4, 8 };
         /// <summary>The first picture, to open the map soon, and the fine one, which takes its place when made: 24 m a pixel, so
         /// the closest view does not stretch it.</summary>
@@ -53,6 +53,10 @@ namespace SailingGame.UI
         List<(float x, float z)> way;
         int next;                // the point of the way ahead of her
         float left;              // m to the end of the way
+        ShipHelmControl helm;    // the active ship's prefab: her speed in this wind
+        string helmOf;
+        float daysFirst, daysAll, nextDays;   // to the first stop and to the end, in the wind of now; counted 4 times a second
+        int daysPoints, daysStops;
         /// <summary>A place on the way she was told to sail to.</summary>
         struct Stop
         {
@@ -78,8 +82,13 @@ namespace SailingGame.UI
         static Texture2D shipPicture, pinPicture;
         static float pinFor;     // the scale it was painted at
         HudShape ink;
-        Label status, tip, scaleText;
+        Label status, tip, scaleText, dayText;
         VisualElement tipBox, statusBox, cross;
+        readonly CareerDial dial = new CareerDial();   // the weather and the hour, in the compass rose's place
+        Image dialView, lantern;
+        static Texture2D lanternPicture;
+        Vector2 windShown;       // the pointer: where the wind blows, as long as it is strong, 0..1; eased
+        bool windKnown;
         float u, laidZoom;
 
         sealed class Mark
@@ -93,8 +102,6 @@ namespace SailingGame.UI
             public VisualElement pin;
         }
         readonly List<Mark> names = new List<Mark>();
-        readonly Label[] winds = new Label[4];
-        static readonly string[] WindNames = { "Пн", "Сх", "Пд", "Зх" };
         readonly List<Rect> taken = new List<Rect>();
 
         public bool Ready => picture != null;
@@ -126,6 +133,7 @@ namespace SailingGame.UI
         {
             if (picture != null) UnityEngine.Object.Destroy(picture);
             picture = null;
+            dial.Dispose();
         }
 
         /// <summary>Takes what the workers have made; true once, when the map can be shown.</summary>
@@ -250,9 +258,15 @@ namespace SailingGame.UI
             marks.usageHints = UsageHints.GroupTransform;
             view.Add(marks);
             marks.Place(0f, 0f, 1f, 1f);
+            lantern = Ui.Picture((VisualElement)null, lanternPicture ??= PaintLantern());
+            lantern.usageHints = UsageHints.DynamicTransform;
+            view.Add(lantern);
+            dialView = Ui.Picture((VisualElement)null, null);
+            dialView.usageHints = UsageHints.DynamicTransform;
+            view.Add(dialView);
+            dayText = Name(view, "", 22, Script);
             ink = new HudShape(view);
 
-            for (int q = 0; q < 4; q++) winds[q] = Name(marks, WindNames[q], 16, Script);
             foreach (var p in world.ports)
             {
                 var m = Add(p.name, 23, p.site.x, p.site.z, 0f, min * 1.5f, Written);
@@ -277,7 +291,7 @@ namespace SailingGame.UI
                 Add(i.name, 25, i.x, south, 1f, Mathf.Max(min * 1.8f, 13f * u / i.radius), Script);
             }
 
-            token = Ui.Picture((VisualElement)null, shipPicture ??= PaintToken());
+            token = Ui.Picture((VisualElement)null, shipPicture ??= Resources.Load<Texture2D>("CareerDial/Ship"));
             token.usageHints = UsageHints.DynamicTransform;
             view.Add(token);
 
@@ -381,42 +395,6 @@ namespace SailingGame.UI
             });
         }
 
-        /// <summary>The player's ship from above, her bow up: a red hull, three light sails across it. Painted once.</summary>
-        static Texture2D PaintToken()
-        {
-            const int n = 128, ss = 3;
-            var px = new Color32[n * n];
-            var sails = new[] { (0.17f, 0.22f), (0.38f, 0.30f), (0.59f, 0.21f) };   // height, half its width
-            // half the hull's beam at a height from the stern (0) to the bow (1)
-            float Beam(float t) => t < 0f || t > 1f ? -1f : 0.15f * Mathf.Min(1f, 0.72f + t * 1.2f) * Mathf.Sqrt(Mathf.Clamp01((1f - t) / 0.5f));
-            for (int j = 0; j < n; j++)
-                for (int i = 0; i < n; i++)
-                {
-                    Color sum = Color.clear;
-                    for (int q = 0; q < ss * ss; q++)
-                    {
-                        float x = (i + (q % ss + 0.5f) / ss) / n - 0.5f, y = (j + (q / ss + 0.5f) / ss) / n;
-                        float t = (y - 0.06f) / 0.88f, inside = Beam(t) - Mathf.Abs(x);
-                        Color c = Color.clear;
-                        if (inside > -0.045f && t > -0.05f && t < 1.05f) c = new Color(1f, 0.96f, 0.86f);   // a light rim: seen on ink too
-                        if (inside > 0f) c = inside < 0.035f ? new Color(0.14f, 0.05f, 0.02f) : new Color(0.72f, 0.13f, 0.08f);
-                        foreach (var (at, half) in sails)
-                        {
-                            // a sail: a bow of canvas, bulging ahead
-                            float bulge = at + 0.07f * (1f - x * x / (half * half)), d = Mathf.Abs(y - bulge);
-                            if (Mathf.Abs(x) < half && d < 0.045f) c = d > 0.022f || Mathf.Abs(x) > half - 0.022f ? new Color(0.14f, 0.05f, 0.02f) : new Color(1f, 0.96f, 0.86f);
-                        }
-                        c.r *= c.a; c.g *= c.a; c.b *= c.a;
-                        sum += c;
-                    }
-                    if (sum.a > 0f) px[j * n + i] = new Color(sum.r / sum.a, sum.g / sum.a, sum.b / sum.a, sum.a / (ss * ss));
-                }
-            var picture = new Texture2D(n, n, TextureFormat.RGBA32, true) { name = "Career ship", hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, ignoreMipmapLimit = true };
-            picture.SetPixels32(px);
-            picture.Apply(true, true);
-            return picture;
-        }
-
         // ------------------------------------------------------------------ every frame
 
         /// <param name="at">the mouse, px, y down</param>
@@ -431,7 +409,7 @@ namespace SailingGame.UI
             WantsIsland = false;
             LookForIsland();
             if (active) { Sail(dt); over = Look(at, free, dt); } else held = dragging = false;
-            Draw();
+            Draw(dt);
             Tell(at, over);
         }
 
@@ -582,7 +560,8 @@ namespace SailingGame.UI
             WorldPlace place;
             if (way != null)
             {
-                if (left > PrepareFor * Speeds[speed] * DaySail / DaySeconds) return;
+                CountDays();
+                if (daysAll * DaySeconds > PrepareFor * Speeds[speed]) return;
                 (x, z) = way[way.Count - 1];
                 goal = WorldTerrain.Nearest(world, x, z, NearCoast);
                 if (goal < 0) return;
@@ -692,15 +671,49 @@ namespace SailingGame.UI
 
         static float Sq(float x, float z) => x * x + z * z;
 
+        /// <summary>Her speed over the map on this course, m/s at ×1: the battle's own for an unhurt ship under full sail in
+        /// this wind (<see cref="ShipHelmControl.AsleepPolarSpeed"/>), <see cref="Faster"/> times over.</summary>
+        float Way(float course, in CareerClimate now)
+        {
+            if (helmOf != career.ActiveShip.shipClass)
+            {
+                helmOf = career.ActiveShip.shipClass;
+                var ship = ShipCard.Find(helmOf)?.player;
+                helm = ship != null ? ship.GetComponent<ShipHelmControl>() : null;
+            }
+            float v = helm != null ? helm.AsleepPolarSpeed(Mathf.Abs(Mathf.DeltaAngle(course, now.windFrom)), now.windSpeed) : 15f;
+            return Mathf.Max(v, 0.5f) * Faster;
+        }
+
+        void CountDays()
+        {
+            if (Time.unscaledTime < nextDays && daysPoints == way.Count && daysStops == stops.Count) return;
+            nextDays = Time.unscaledTime + 0.25f;
+            daysPoints = way.Count;
+            daysStops = stops.Count;
+            var now = career.Climate;
+            float x = (float)career.x, z = (float)career.z, s = 0f;
+            daysFirst = 0f;
+            for (int i = next; i < way.Count; i++)
+            {
+                float dx = way[i].x - x, dz = way[i].z - z;
+                s += Mathf.Sqrt(Sq(dx, dz)) / Way(Mathf.Atan2(dx, dz) * Mathf.Rad2Deg, now);
+                (x, z) = way[i];
+                if (i == stops[0].at) daysFirst = s / DaySeconds;
+            }
+            daysAll = s / DaySeconds;
+        }
+
         void Sail(float dt)
         {
             if (!Sailing) return;
-            double go = dt * Speeds[speed] * DaySail / DaySeconds;
+            double go = dt * Speeds[speed];   // s; the time goes evenly, the wind makes the way longer or shorter
+            var now = career.Climate;
             while (go > 0 && next < way.Count)
             {
                 double dx = way[next].x - career.x, dz = way[next].z - career.z, d = Math.Sqrt(dx * dx + dz * dz);
                 if (d > 1.0) career.heading = (float)(Math.Atan2(dx, dz) * 180.0 / Math.PI);
-                double step = Math.Min(go, d);
+                double v = Way(career.heading, now), step = Math.Min(go * v, d);
                 if (step >= d) 
                 {
                     career.x = way[next].x;
@@ -709,9 +722,9 @@ namespace SailingGame.UI
                     next++;
                 }
                 else { career.x += dx / d * step; career.z += dz / d * step; }
-                career.time += step / DaySail;
+                career.time += step / v / DaySeconds;
                 left -= (float)step;
-                go -= step;
+                go -= step / v;
             }
             if (next < way.Count) return;
             way = null;
@@ -739,7 +752,121 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ drawing
 
-        void Draw()
+        /// <summary>The night's dark over the sheet, with the lantern's light round the ship: clear in the middle, full from the picture's edge.</summary>
+        static Texture2D PaintLantern()
+        {
+            const int n = 256;
+            var px = new Color32[n * n];
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++)
+                {
+                    float x = (i + 0.5f) / n * 2f - 1f, y = (j + 0.5f) / n * 2f - 1f, d = (x * x + y * y) * LanternReach * LanternReach;
+                    px[j * n + i] = new Color(0.07f, 0.05f, 0.08f, 1f - Mathf.Exp(-d));
+                }
+            var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { name = "Career lantern", hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+            t.SetPixels32(px);
+            t.Apply(false, true);
+            return t;
+        }
+        /// <summary>The lantern's picture is this many times wider than its light.</summary>
+        const float LanternReach = 10f;
+
+        /// <summary>The weather dial, the day under it and the light the sheet lies in.</summary>
+        void DrawDial(float hour, float dt)
+        {
+            float night = CareerDial.Night(hour);
+            var paper = Color.Lerp(Color.white, new Color(1f, 0.95f, 0.84f), night);
+            if (sheet.tintColor != paper) sheet.tintColor = paper;
+            Vector2 s = ToScreen((float)career.x, (float)career.z);
+            float light = 0.335f * Screen.height, far = 2.4f * (Screen.width + Screen.height);   // over the screen's edges wherever she is
+            s = new Vector2(Mathf.Clamp(s.x, -3f * light, Screen.width + 3f * light), Mathf.Clamp(s.y, -3f * light, Screen.height + 3f * light));
+            lantern.Show(night > 0f);
+            if (night > 0f)
+            {
+                lantern.PlaceMoving(new Rect(s.x - far * 0.5f, s.y - far * 0.5f, far, far));
+                var dark = new Color(1f, 1f, 1f, 0.42f * night);
+                if (lantern.tintColor != dark) lantern.tintColor = dark;
+            }
+
+            Vector2 mid = ToScreen(rose.x, rose.z);
+            float radius = rose.radius * zoom, half = radius * CareerDial.Half;
+            bool seen = mid.x > -half && mid.y > -half * 1.4f && mid.x < Screen.width + half && mid.y < Screen.height + half;
+            dialView.Show(seen);
+            int size = Mathf.RoundToInt(Mathf.Min(radius * 0.19f, 44f * u));
+            dayText.Show(seen && size >= 9);
+            if (!seen) return;
+            dialView.Picture(dial.Draw(career.Climate, hour, half * 2f, dt));
+            dialView.PlaceMoving(new Rect(mid.x - half, mid.y - half, half * 2f, half * 2f));
+            if (size < 9) return;
+            dayText.Size(size);
+            dayText.Set($"День {career.Day}", Script.ink);
+            dayText.PlaceMoving(new Rect(mid.x - size * 5f, mid.y + half + size * 0.1f, size * 10f, size * 1.7f));
+        }
+
+        /// <summary>The bronze compass (Art/CareerDial, Compass.png): the ring in the left half, its line at RingShare of the half's
+        /// half; then the three pointers up, weak wind first, their feet on the ring at PointerFoot from the top, px of 512.</summary>
+        const float RingShare = 0.782f, PointerCell = 170f, PointerFoot = 390f;
+        static readonly float[] PointerTall = { 210f, 216f, 240f }, WindSteps = { 0.33f, 0.75f };
+        static readonly Color Shade = new Color(0f, 0f, 0f, 0.33f);
+        static Texture2D compassPicture;
+        float flip = 1f;         // the figurine's masts to her left, 1, or to her right, -1; between — turning over
+        bool flipped, shipTurned;
+
+        /// <summary>The wind now, one for the whole world (M22.11): a bronze ring round the ship, north up, and on it a pointer to
+        /// where the wind blows, the larger the stronger it is. It grows with the zoom as she does.</summary>
+        void DrawWind(Vector2 at, float ship, float dt)
+        {
+            var now = career.Climate;
+            float to = (now.windFrom + 180f) * Mathf.Deg2Rad;
+            var aim = new Vector2(Mathf.Sin(to), -Mathf.Cos(to)) * Mathf.Lerp(0.15f, 1f, Mathf.InverseLerp(1.5f, 14f, now.windSpeed));
+            windShown = windKnown ? Vector2.Lerp(windShown, aim, 1f - Mathf.Exp(-3f * dt)) : aim;
+            windKnown = true;
+            float strong = windShown.magnitude;
+            if (compassPicture == null) compassPicture = Resources.Load<Texture2D>("CareerDial/Compass");
+            float r = ship * 0.95f, side = 2f * r / RingShare;
+            var shade = Vector2.one * Mathf.Max(1f, ship * 0.04f);
+            var ring = new Rect(at.x - side * 0.5f, at.y - side * 0.5f, side, side);
+            var half = new Rect(0f, 0f, 0.5f, 1f);
+            ink.Turned(new Rect(ring.position + shade, ring.size), at, 0f, compassPicture, Shade, half);
+            ink.Turned(ring, at, 0f, compassPicture, Color.white, half);
+            if (strong < 0.01f) return;   // the wind turning right round
+            float turn = Mathf.Atan2(windShown.x, -windShown.y) * Mathf.Rad2Deg, tall = r * Mathf.Lerp(0.4f, 1.25f, strong);
+            for (int i = 0; i < 3; i++)
+            {
+                // one of the three pointers, two only while one turns into the next
+                float a = Mathf.Min(i == 0 ? 1f : Mathf.InverseLerp(WindSteps[i - 1] - 0.04f, WindSteps[i - 1] + 0.04f, strong),
+                                    i == 2 ? 1f : Mathf.InverseLerp(WindSteps[i] + 0.04f, WindSteps[i] - 0.04f, strong));
+                if (a <= 0f) continue;
+                float k = tall / PointerTall[i];
+                var cell = new Rect(at.x - PointerCell * k * 0.5f, at.y - r - PointerFoot * k, PointerCell * k, 512f * k);
+                var part = new Rect((512f + PointerCell * i) / 1024f, 0f, PointerCell / 1024f, 1f);
+                ink.Turned(new Rect(cell.position + shade, cell.size), at + shade, turn, compassPicture, new Color(0f, 0f, 0f, Shade.a * a), part);
+                ink.Turned(cell, at, turn, compassPicture, new Color(1f, 1f, 1f, a), part);
+            }
+        }
+
+        /// <summary>The bronze ship in the ring, seen from the side: she turns with her course, and going over from east to west
+        /// she turns over about her keel, so that the masts never hang down.</summary>
+        void DrawShip(Vector2 at, float ship, float dt)
+        {
+            float east = Mathf.Sin(career.heading * Mathf.Deg2Rad);
+            if (Mathf.Abs(east) > 0.12f || !shipTurned) flipped = east < 0f;   // 7° over north or south first: no tumbling there
+            float want = flipped ? -1f : 1f;
+            flip = shipTurned ? Mathf.MoveTowards(flip, want, 7f * dt) : want;
+            shipTurned = true;
+            float w = ship * 1.6f * 512f / 472f, h = w * shipPicture.height / shipPicture.width, turn = career.heading - 90f;
+            var shade = Vector2.one * Mathf.Max(1f, ship * 0.04f);
+            float high = h * Mathf.Abs(flip);
+            ink.Turned(new Rect(at.x + shade.x - w * 0.5f, at.y + shade.y - high * 0.5f, w, high), at + shade, turn, shipPicture, Shade,
+                       flip < 0f ? new Rect(0f, 1f, 1f, -1f) : new Rect(0f, 0f, 1f, 1f));
+            token.PlaceMoving(new Rect(at.x - w * 0.5f, at.y - h * 0.5f, w, h));
+            var turned = new Rotate(new Angle(turn, AngleUnit.Degree));
+            if (token.style.rotate.value != turned) token.style.rotate = turned;
+            var scaled = new Scale(new Vector3(1f, flip, 1f));
+            if (token.style.scale.value != scaled) token.style.scale = scaled;
+        }
+
+        void Draw(float dt)
         {
             float side = world.size * zoom;
             Vector2 origin = ToScreen(0f, 0f);
@@ -747,6 +874,7 @@ namespace SailingGame.UI
             marks.Move(origin.x, origin.y);   // not to whole pixels: the names would jump against the picture
             if (laidZoom != zoom) { laidZoom = zoom; Lay(); }
 
+            DrawDial((float)career.Hour, dt);
             float ship = ShipSide;
             ink.Clear();
             if (way != null)
@@ -768,14 +896,12 @@ namespace SailingGame.UI
                     ink.Stroke(to - new Vector2(arm, -arm), to + new Vector2(arm, -arm), 4f * pen, RedInk);
                 }
             }
+            Vector2 s = ToScreen((float)career.x, (float)career.z);
+            DrawWind(s, ship, dt);
+            DrawShip(s, ship, dt);
             DrawScale();
             ink.Done();
 
-            Vector2 s = ToScreen((float)career.x, (float)career.z);
-            float side0 = Mathf.Round(ship);
-            token.PlaceMoving(new Rect(s.x - side0 * 0.5f, s.y - side0 * 0.5f, side0, side0));
-            var turned = new Rotate(new Angle(career.heading, AngleUnit.Degree));
-            if (token.style.rotate.value != turned) token.style.rotate = turned;
             cross.Show(PadInput.UsingPad);
         }
 
@@ -811,6 +937,8 @@ namespace SailingGame.UI
         void Lay()
         {
             taken.Clear();
+            float dialHalf = rose.radius * zoom * CareerDial.Half;   // no name on the dial or the day under it
+            taken.Add(new Rect(rose.x * zoom - dialHalf, -rose.z * zoom - dialHalf, dialHalf * 2f, dialHalf * 2.35f));
             float s = PinScale, flagW = FlagW * s, flagH = FlagH * s, flagUp = FlagUp * s;
             var grown = new Scale(new Vector2(s, s));
             foreach (var m in names)
@@ -834,31 +962,23 @@ namespace SailingGame.UI
                 taken.Add(r);
                 m.label.Place(Mathf.Round(r.x), Mathf.Round(r.y), Mathf.Round(r.width), Mathf.Round(r.height));
             }
-            int size = Mathf.RoundToInt(Mathf.Min(rose.radius * zoom * 0.2f, 24f * u));   // no name grows with the map without end
-            for (int q = 0; q < 4; q++)
-            {
-                winds[q].Show(size >= 9);
-                if (size < 9) continue;
-                float a = q * Mathf.PI * 0.5f, R = rose.radius * zoom + size * 0.9f, box = size * 3f;
-                winds[q].Size(size);
-                winds[q].Place(rose.x * zoom + Mathf.Sin(a) * R - box * 0.5f, -rose.z * zoom - Mathf.Cos(a) * R - box * 0.5f, box, box);
-            }
         }
 
-        static string Far(float m) => $"{m / 1000f:0} км, {m / DaySail:0.0} дн.";
+        static string Far(float m, float days) => $"{m / 1000f:0} км, {days:0.0} дн.";
 
         void Tell(Vector2 at, Port over)
         {
-            string day = $"День {career.Day}  ·  ", text;
+            string text;
             Color color = Color.white;
             if (NotSaved) { text = "Не вдалося зберегти кар'єру"; color = new Color(1f, 0.55f, 0.45f); }
             else if (way != null)
             {
+                CountDays();
                 float first = left;
                 for (int i = 1; i < stops.Count; i++) first -= stops[i].leg;
                 var goal = stops[0].port;
-                text = (goal != null ? $"До порту {goal.name}: " : "До цілі: ") + Far(first);
-                if (stops.Count > 1) text += $"  ·  усього {Far(left)}";
+                text = (goal != null ? $"До порту {goal.name}: " : "До цілі: ") + Far(first, daysFirst);
+                if (stops.Count > 1) text += $"  ·  усього {Far(left, daysAll)}";
             }
             else if ((plotting != null && !stale) || orders.Count > 0) text = "Прокладаю курс…";
             else if (note.Length > 0) text = note;
@@ -867,8 +987,7 @@ namespace SailingGame.UI
                 var here = Here();
                 text = here != null ? $"Порт {here.name}, {ShipCard.NationName(here.firstOwner)}" : "Вибери, куди плисти";
             }
-            if (Paused && !NotSaved) day += "Пауза  ·  ";
-            status.Set(day + text, color);
+            status.Set(Paused && !NotSaved ? "Пауза  ·  " + text : text, color);
 
             tipBox.Show(over != null);
             if (over == null) return;

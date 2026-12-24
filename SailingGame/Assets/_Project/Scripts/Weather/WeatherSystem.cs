@@ -51,9 +51,8 @@ namespace SailingGame.Weather
         /// <paramref name="clouds"/> — this cloudiness, and (no state chosen) a state that allows it, by the limit as a
         /// random battle's. Null = random. MECHANICS.md M17.4.
         /// </summary>
-        /// <param name="hour">the sun at this solar hour, not at the time of day's own (the career, M22.9)</param>
         /// <param name="withSeed">this seed (the arena's weather seed, M20.10); 0 = <see cref="fixedSeed"/> or a new one</param>
-        public bool BeginRandomBattle(TimeOfDay time = null, WeatherState state = null, Cloudiness clouds = null, int withSeed = 0, float? hour = null)
+        public bool BeginRandomBattle(TimeOfDay time = null, WeatherState state = null, Cloudiness clouds = null, int withSeed = 0)
         {
             if (database == null) { Debug.LogWarning("[Weather] no WeatherDatabase: the wind is left as it is"); return false; }
             int s = withSeed != 0 ? withSeed : fixedSeed != 0 ? fixedSeed : seeds.Next(1, 1 << 24);   // < 2^24: exact as a float in the battle record
@@ -76,10 +75,15 @@ namespace SailingGame.Weather
             if (state != null || time != null || clouds != null) sel = WeatherResolver.Validate(database, sel);
             BattleStart = true;
             if (withSeed != 0 && WindSystem.Instance != null) WindSystem.Instance.RestartClock(s);   // the same wind course too, its own per battle (M20.10)
-            var snap = WeatherResolver.Resolve(sel, rng, limit);
-            if (hour.HasValue) WeatherResolver.SetSun(ref snap, sel, hour.Value);
-            Set(s, sel, snap);
+            Set(s, sel, WeatherResolver.Resolve(sel, rng, limit));
             return true;
+        }
+
+        /// <summary>This weather at once, as a battle's (the career, M22.11).</summary>
+        public void Begin(int withSeed, in WeatherSelection choice, in WeatherSnapshot numbers)
+        {
+            BattleStart = true;
+            Set(withSeed, choice, numbers);
         }
 
         /// <summary>An explicit choice (debug overlay, pre-battle screen): fixed by the rules, its whole wind band.</summary>

@@ -51,6 +51,11 @@ namespace SailingGame.UI
             }
             v.career.atIsland = true;
             v.held = 0f;
+            if (v.career.time - v.weatherAt > 1.0 / 1440.0)   // time has gone on the map: its weather (#311)
+            {
+                Debug.Log("[Career] the weather" + SetWeather(v.career));
+                v.weatherAt = v.career.time;
+            }
             return true;
         }
 
@@ -120,6 +125,7 @@ namespace SailingGame.UI
         Rigidbody body;
         ShipSails sails;
         double middleX, middleZ;
+        double weatherAt;   // the career's time she was last here: the scene keeps its weather meanwhile
         float half, lost, held;
         int frames;
         bool resumed;
@@ -143,6 +149,7 @@ namespace SailingGame.UI
             v.middleZ = WorldTerrain.Z(career.Place, st);
             v.half = IslandMap.Instance.Map.size * 0.5f;
             v.resumed = resumed;
+            v.weatherAt = career.time;
             FarIslands.Begin(career.Place, st);
         }
 
@@ -229,7 +236,7 @@ namespace SailingGame.UI
             career.x = middleX + p.x;
             career.z = middleZ + p.z;
             career.heading = Mathf.Repeat(Mathf.Atan2(bow.x, bow.z) * Mathf.Rad2Deg, 360f);
-            career.time += seconds / 86400.0;
+            weatherAt = career.time += seconds / 86400.0;
             career.sails = sails != null ? sails.Tier : 0;
             career.speed = body != null && !body.isKinematic ? Vector3.Dot(body.linearVelocity, bow) : 0f;
         }
@@ -308,42 +315,33 @@ namespace SailingGame.UI
             caribbean = Instantiate(like);
             caribbean.name = caribbean.displayName = "Caribbean";
             caribbean.latitude = 16f;
-            caribbean.nights = true;   // the moon's: TimeAt leaves out the northern lights
+            caribbean.nights = caribbean.stormyNights = true;
             caribbean.hideFlags = HideFlags.DontSave;
             return caribbean;
         }
 
-        /// <summary>The career's hour as the game's time of day: the nearest one, by daylight with the sun at the hour itself.</summary>
-        internal static TimeOfDay TimeAt(WeatherDatabase db, WeatherBiome biome, float hour, out float? sun)
+        /// <summary>The career's weather and hour into the scene, at once (M22.11); what it is, for the log.</summary>
+        internal static string SetWeather(CareerState career)
         {
-            TimeOfDay best = null;
-            float least = float.MaxValue, first = 12f, last = 12f;
-            foreach (var t in db.times)
+            var ws = WeatherSystem.Instance;
+            if (ws == null || ws.database == null) return "";
+            var biome = Caribbean(ws.database);
+            if (biome == null) return "";
+            var now = career.Climate;
+            var sel = WeatherResolver.Between(ws.database, biome, now.windFrom + 180f, now.windSpeed, now.clouds, (float)career.Hour, out var numbers);
+            // the clouds' and the fog's own places: the same all day, so also after a load
+            ws.Begin(1 + ((career.world.seed ^ career.Day * 7919) & 0x7FFFFF), sel, numbers);
+            if (RainEffect.Instance != null)
             {
-                if (t == null || !biome.Allows(t) || t.night == NightLight.FaintAurora || t.night == NightLight.BrightAurora) continue;
-                float at = SunPosition.BaseHour(biome, t), d = Mathf.Abs(Mathf.DeltaAngle(at * 15f, hour * 15f));
-                if (!t.IsNight) { first = Mathf.Min(first, at); last = Mathf.Max(last, at); }
-                if (d >= least) continue;
-                least = d;
-                best = t;
+                RainEffect.Instance.mode = PrecipitationRules.Rain(now.fall, biome);
+                RainEffect.Instance.force = now.force;
             }
-            sun = best != null && !best.IsNight ? Mathf.Clamp(hour, first, last) : (float?)null;
-            return best;
-        }
-
-        /// <summary>The weather by the battle dice's chances (WeatherDice): the wind, what falls in it, the clouds for both;
-        /// only what this time of day can have.</summary>
-        internal static void Roll(WeatherBiome biome, TimeOfDay time, System.Random rng, out WeatherState wind, out Precipitation fall, out Cloudiness clouds)
-        {
-            var state = wind = WeatherDice.Pick(biome.allowedStates, s => s != null && (time == null || time.Allows(s)), s => WeatherDice.Weight(s), rng);
-            fall = Precipitation.None;
-            clouds = null;
-            if (state == null) return;
-            bool Sky(Cloudiness c, Precipitation p) => c != null && (time == null || time.Allows(c)) && PrecipitationRules.Allows(p, c);
-            var all = (Precipitation[])System.Enum.GetValues(typeof(Precipitation));
-            var falls = fall = WeatherDice.Pick(all, p => PrecipitationRules.Allows(p, time) && PrecipitationRules.Allows(p, state) &&
-                System.Array.Exists(state.allowedCloudiness, c => Sky(c, p)), p => WeatherDice.Weight(p, state), rng);
-            clouds = WeatherDice.Pick(state.allowedCloudiness, c => Sky(c, falls), c => WeatherDice.Weight(c, falls), rng);
+            if (FogEffect.Instance != null)
+            {
+                FogEffect.Instance.level = PrecipitationRules.Fog(now.fall);
+                FogEffect.Instance.force = now.force;
+            }
+            return System.FormattableString.Invariant($", career day {career.time + 1:F2}: {sel}, clouds {now.clouds:F1}, {now.fall} ×{now.force:F2}");
         }
 
         // ------------------------------------------------------------------ the button's picture

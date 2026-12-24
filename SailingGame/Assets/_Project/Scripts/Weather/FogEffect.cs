@@ -19,6 +19,8 @@ namespace SailingGame.Weather
         public static FogEffect Instance { get; private set; }
 
         public FogLevel level = FogLevel.None;
+        /// <summary>How thick it is of its level: × the usual (the career, M22.11).</summary>
+        [System.NonSerialized] public float force = 1f;
         [Tooltip("Off: not drawn (to compare the frame's time)")]
         public bool show = true;
 
@@ -129,7 +131,7 @@ namespace SailingGame.Weather
             // Each battle's own place of the map
             int seed = WeatherSystem.Instance != null ? WeatherSystem.Instance.Seed : 0;
             var start = new Vector2((float)(seed * 0.6180339887 % 1.0), (float)(seed * 0.7548776662 % 1.0)) * Tile;
-            float sigma = 2.9f / Mathf.Max(look.sees, 10f) * Mathf.SmoothStep(0f, 1f, amount);
+            float sigma = 2.9f * force / Mathf.Max(look.sees, 10f) * Mathf.SmoothStep(0f, 1f, amount);
             // the map globally: the vapour over the land lies by it too (WeatherFog.hlsl LandVapour)
             Shader.SetGlobalVector(MapAtId, new Vector4(start.x - moved.x, start.y - moved.y, 1f / Tile, Tile / MapSize));
             material.SetVector(LookId, new Vector4(Mathf.Max(sigma, 1e-5f), look.top.x, look.top.y, clearRound));

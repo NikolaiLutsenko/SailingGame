@@ -378,7 +378,7 @@ namespace SailingGame.World
                              : SailingGame.Career.CareerState.New("bench", SailingGame.MapGen.WorldGenerator.Generate(seed, new SailingGame.MapGen.WorldSettings()));
             if (career == null || (own && career.Place.island < 0)) { Debug.LogWarning("[Capture] no career at an island in slot " + slot); yield break; }
             var world = career.world;
-            if (float.TryParse(Arg("-voyageHour", "17.2"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float hour)) career.time = hour / 24.0;
+            if (float.TryParse(Arg("-voyageHour", "17.2"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float hour)) career.time = (int.TryParse(Arg("-voyageDay", "1"), out int day) ? day - 1 : 0) + hour / 24.0;
             var st = IslandMap.Instance.settings;
             int island = own ? career.Place.island : SailingGame.MapGen.WorldTerrain.Nearest(world, (float)career.x, (float)career.z, 1e6f);
             if (!own && Arg("-voyageAt", "big") == "big")
@@ -389,7 +389,6 @@ namespace SailingGame.World
                 career.z = p.z - p.radius * 0.8f;
             }
             if (!own) career.Place = SailingGame.MapGen.WorldTerrain.PlaceFor(world, island, (float)career.x, (float)career.z, st);
-            if (!own) career.weatherSeed = int.TryParse(Arg("-voyageWeather", "7"), out int w) ? w : 7;
             var big = world.islands[island];
             IslandMap.Instance.StartPlace(world, career.Place);
             bool failed = false;

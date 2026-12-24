@@ -27,6 +27,9 @@ namespace SailingGame.Weather
 
         [Tooltip("Nights can be here, with the northern lights (M17.14)")]
         public bool nights;
+        /// <summary>Any wind, clouds and rain by night too (the career, M22.11); else a night is dry, under thin clouds. Set by
+        /// code, not in the asset.</summary>
+        [System.NonSerialized] public bool stormyNights;
 
         [Header("Precipitation")]
         [Tooltip("Snow instead of heavy rain, a blizzard instead of a thunderstorm (M17.13)")]

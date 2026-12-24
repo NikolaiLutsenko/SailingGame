@@ -272,7 +272,7 @@ namespace SailingGame.Weather
                 sun.transform.rotation = Quaternion.LookRotation(-toSun);
                 sun.color = low ? lowMoonColor : young ? Color.Lerp(moonColor, auroraColor, 0.4f) : moon ? moonColor : auroraColor;
                 sun.intensity = low ? lowMoonIntensity : moon && !young ? moonIntensity : auroraIntensity * Mathf.Lerp(0.6f, 1f, auroraNow);
-                sun.intensity *= nightLight;
+                sun.intensity *= nightLight * Mathf.Lerp(1f, cloudDim, CloudLook.Overcastness(cloudy));   // clouds before the moon: only the career has thick ones by night
                 Shader.SetGlobalVector(GapId, new Vector4(1f, 1f, 1f, 0f));
             }
             else if (sun != null)
@@ -310,7 +310,7 @@ namespace SailingGame.Weather
             bakeMat.SetVector(TwilightId, (low ? duskTwilight : nightTwilight) * dark);
             bakeMat.SetVector(WarmId, low ? duskWarm * dark : Vector3.zero);
             bakeMat.SetVector(NightSunId, SunPosition.Direction(0f, snap.sunAzimuth));   // where the twilight is
-            bakeMat.SetVector(GlowId, (low ? lowMoonGlow : young ? moonGlow * 0.35f : moon ? moonGlow : Vector3.zero) * nightLight);
+            bakeMat.SetVector(GlowId, (low ? lowMoonGlow : young ? moonGlow * 0.35f : moon ? moonGlow : Vector3.zero) * (nightLight * (1f - cloudy)));
             bakeMat.SetVector(AuroraGlowId, auroraGlow * (auroraNow * nightLight));
             if (auroraNow > 0f && Application.isPlaying) DrawAurora();
             for (int f = 0; f < 6; f++) faces[f].SetFloat(ScaleId, look);

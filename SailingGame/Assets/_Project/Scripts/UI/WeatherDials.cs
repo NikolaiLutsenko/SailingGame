@@ -613,7 +613,7 @@ namespace SailingGame.UI
         bool TimeAllowed(TimeOfDay t) => Goes(t) && (kind == null || (t.IsNight && (kind == NightLight.Moon ? !t.IsMidnight || t.night == NightLight.Moon : t.night == kind)));
 
         /// <summary>... with everything but the chosen light of the night.</summary>
-        bool Goes(TimeOfDay t) => PrecipitationAllows(t) && t.Allows(state) && t.Allows(cloudsChoice) && (ringBiome == null || ringBiome.Allows(t));
+        bool Goes(TimeOfDay t) => PrecipitationAllows(t) && t.Allows(state, ringBiome) && t.Allows(cloudsChoice, ringBiome) && (ringBiome == null || ringBiome.Allows(t));
 
         /// <summary>The kinds of midnight together as likely as one other time.</summary>
         float TimeWeight(TimeOfDay t) => t.IsMidnight ? 1f / Mathf.Max(1, nightTime.Length) : 1f;
@@ -644,18 +644,18 @@ namespace SailingGame.UI
         {
             var when = When;
             if (when == null || !when.IsNight) return;
-            if (!when.Allows(state) && ringAllStates != null)
+            if (!when.Allows(state, ringBiome) && ringAllStates != null)
             {
                 WeatherState best = null;
                 foreach (var s in ringAllStates)
-                    if (when.Allows(s) && (best == null || Mathf.Abs(s.beaufort - state.beaufort) < Mathf.Abs(best.beaufort - state.beaufort))) best = s;
+                    if (when.Allows(s, ringBiome) && (best == null || Mathf.Abs(s.beaufort - state.beaufort) < Mathf.Abs(best.beaufort - state.beaufort))) best = s;
                 state = best;
             }
-            if (!when.Allows(cloudsChoice) && ringAllClouds != null)
+            if (!when.Allows(cloudsChoice, ringBiome) && ringAllClouds != null)
             {
                 Cloudiness best = null;
                 foreach (var c in ringAllClouds)
-                    if (when.Allows(c) && (state == null || state.Allows(c)) &&
+                    if (when.Allows(c, ringBiome) && (state == null || state.Allows(c)) &&
                         (best == null || Mathf.Abs(c.level - cloudsChoice.level) < Mathf.Abs(best.level - cloudsChoice.level))) best = c;
                 cloudsChoice = best;
             }
@@ -678,7 +678,7 @@ namespace SailingGame.UI
             time = best;
         }
 
-        bool PrecipitationAllows(TimeOfDay t) => precipitation == null || PrecipitationRules.Allows(precipitation.Value, t);
+        bool PrecipitationAllows(TimeOfDay t) => precipitation == null || PrecipitationRules.Allows(precipitation.Value, t, ringBiome);
 
         /// <summary>The biome changed: a wind it does not have is chosen no more.</summary>
         public void FitBiome(WeatherBiome biome)
@@ -690,11 +690,11 @@ namespace SailingGame.UI
 
         /// <summary>The chosen wind and precipitation allow these clouds.</summary>
         bool CloudsAllowed(Cloudiness c) =>
-            (When == null || When.Allows(c)) && (state == null || state.Allows(c)) && (precipitation == null || PrecipitationRules.Allows(precipitation.Value, c));
+            (When == null || When.Allows(c, ringBiome)) && (state == null || state.Allows(c)) && (precipitation == null || PrecipitationRules.Allows(precipitation.Value, c));
 
         /// <summary>The chosen precipitation and clouds allow this wind; with no clouds chosen, some go with both.</summary>
         bool WindAllowed(WeatherState s) =>
-            (When == null || When.Allows(s)) &&
+            (When == null || When.Allows(s, ringBiome)) &&
             (precipitation == null || PrecipitationRules.Allows(precipitation.Value, s)) &&
             (cloudsChoice != null ? s.Allows(cloudsChoice) : precipitation == null || SomeClouds(s, precipitation.Value));
 
@@ -702,7 +702,7 @@ namespace SailingGame.UI
             System.Array.Exists(s.allowedCloudiness, c => c != null && PrecipitationRules.Allows(p, c));
 
         /// <summary>This precipitation goes with everything else chosen.</summary>
-        bool Fits(Precipitation p) => PrecipitationRules.Allows(p, When) && PrecipitationRules.Allows(p, state) && (cloudsChoice != null
+        bool Fits(Precipitation p) => PrecipitationRules.Allows(p, When, ringBiome) && PrecipitationRules.Allows(p, state) && (cloudsChoice != null
             ? PrecipitationRules.Allows(p, cloudsChoice) : state == null || SomeClouds(state, p));
 
         /// <summary>The precipitation after another choice: one it does not allow gives way (heavy fog to light, a thunderstorm to heavy rain, heavy rain to light, else none).</summary>
@@ -723,13 +723,13 @@ namespace SailingGame.UI
         {
             precipitation = p;
             FitTime();
-            if (!PrecipitationRules.Allows(p, time))
+            if (!PrecipitationRules.Allows(p, time, ringBiome))
             {
                 float from = SunPosition.BaseHour(db.Biome, time), bestGap = float.MaxValue, bestHour = 0f;
                 TimeOfDay best = null;
                 foreach (var t in db.times)
                 {
-                    if (t == null || !PrecipitationRules.Allows(p, t)) continue;
+                    if (t == null || !PrecipitationRules.Allows(p, t, ringBiome)) continue;
                     float hour = SunPosition.BaseHour(db.Biome, t), gap = Mathf.Abs(hour - from);
                     // as near on both sides of noon: the earlier
                     if (best != null && (gap > bestGap + 0.05f || (gap > bestGap - 0.05f && hour > bestHour))) continue;

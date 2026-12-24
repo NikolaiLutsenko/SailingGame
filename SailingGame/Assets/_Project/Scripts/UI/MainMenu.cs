@@ -332,13 +332,13 @@ namespace SailingGame.UI
                 pick -= WeatherDice.Weight(p, sel.state);
                 if (pick <= 0f) { fall = p; break; }
             }
-            if (RainEffect.Instance != null) RainEffect.Instance.mode = PrecipitationRules.Rain(fall, sel.biome);
-            if (FogEffect.Instance != null) FogEffect.Instance.level = PrecipitationRules.Fog(fall);
+            if (RainEffect.Instance != null) { RainEffect.Instance.mode = PrecipitationRules.Rain(fall, sel.biome); RainEffect.Instance.force = 1f; }
+            if (FogEffect.Instance != null) { FogEffect.Instance.level = PrecipitationRules.Fog(fall); FogEffect.Instance.force = 1f; }
             Debug.Log($"[Menu] weather: {sel} (seed {ws.Seed}), precipitation {fall}");
         }
 
         static bool Fits(Precipitation p, WeatherSelection sel) =>
-            PrecipitationRules.Allows(p, sel.time) && PrecipitationRules.Allows(p, sel.state) && PrecipitationRules.Allows(p, sel.cloudiness);
+            PrecipitationRules.Allows(p, sel.time, sel.biome) && PrecipitationRules.Allows(p, sel.state) && PrecipitationRules.Allows(p, sel.cloudiness);
 
         /// <summary>The first battle begins: the ship, the camera, the HUD and the keys go back to the game; the menu is over.</summary>
         internal static void LeaveForBattle()

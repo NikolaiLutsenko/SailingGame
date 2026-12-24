@@ -138,24 +138,26 @@ namespace SailingGame.UI.Toolkit
             Corners(mid - x - y, mid + x - y, mid + x + y, mid - x + y, texture, col);
         }
 
-        /// <summary>A rectangle w × h of the whole texture, turned about <paramref name="pivot"/> by <paramref name="heading"/> deg clockwise.</summary>
-        public void Turned(Rect r, Vector2 pivot, float heading, Texture texture, Color c)
+        /// <summary>A rectangle w × h of the whole texture, turned about <paramref name="pivot"/> by <paramref name="heading"/> deg clockwise;
+        /// <paramref name="part"/> — only this part of the texture, in its shares from the lower left.</summary>
+        public void Turned(Rect r, Vector2 pivot, float heading, Texture texture, Color c, Rect? part = null)
         {
             var col = C(c);
             if (col.a == 0) return;
             float a = heading * Mathf.Deg2Rad, cos = Mathf.Cos(a), sin = Mathf.Sin(a);
             Vector2 T(float px, float py) { var d = new Vector2(px, py) - pivot; return pivot + new Vector2(d.x * cos - d.y * sin, d.x * sin + d.y * cos); }
-            Corners(T(r.x, r.y), T(r.xMax, r.y), T(r.xMax, r.yMax), T(r.x, r.yMax), texture, col);
+            Corners(T(r.x, r.y), T(r.xMax, r.y), T(r.xMax, r.yMax), T(r.x, r.yMax), texture, col, part);
         }
 
-        void Corners(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Texture texture, Color32 col)
+        void Corners(Vector2 a, Vector2 b, Vector2 c, Vector2 d, Texture texture, Color32 col, Rect? part = null)
         {
+            var t = part ?? new Rect(0f, 0f, 1f, 1f);
             Begin(texture, 4, 6);
             int n = points.Count - runs[runs.Count - 1].v0;
-            points.Add(new Vector3(a.x, a.y, Vertex.nearZ)); uvs.Add(new Vector2(0f, 1f));
-            points.Add(new Vector3(b.x, b.y, Vertex.nearZ)); uvs.Add(new Vector2(1f, 1f));
-            points.Add(new Vector3(c.x, c.y, Vertex.nearZ)); uvs.Add(new Vector2(1f, 0f));
-            points.Add(new Vector3(d.x, d.y, Vertex.nearZ)); uvs.Add(new Vector2(0f, 0f));
+            points.Add(new Vector3(a.x, a.y, Vertex.nearZ)); uvs.Add(new Vector2(t.x, t.yMax));
+            points.Add(new Vector3(b.x, b.y, Vertex.nearZ)); uvs.Add(new Vector2(t.xMax, t.yMax));
+            points.Add(new Vector3(c.x, c.y, Vertex.nearZ)); uvs.Add(new Vector2(t.xMax, t.y));
+            points.Add(new Vector3(d.x, d.y, Vertex.nearZ)); uvs.Add(new Vector2(t.x, t.y));
             for (int k = 0; k < 4; k++) colors.Add(col);
             Tris(n);
             End(4, 6);

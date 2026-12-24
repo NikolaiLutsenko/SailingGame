@@ -729,11 +729,11 @@ namespace SailingGame.Audio
 
             // Rain as much as falls round the ear (the rain map, M17.9): its weak share patters, its heavy share pours.
             // Snow is silent
-            Vector2 wet = !snows && rain != null && rain.show && rain.strength > 0f && WeatherClouds.Instance != null
+            Vector2 wet = !snows && rain != null && rain.show && rain.Power > 0f && WeatherClouds.Instance != null
                 ? WeatherClouds.Instance.RainAt(EarPosition) : Vector2.zero;
             // F11's rain strength (0–200%) thickens the rain in the air and its drops: the sound with it. Above 100% the weak
             // rain pours too (2026-12-12, the user: switching it in F11 hardly changed the sound)
-            float power = rain != null ? rain.strength : 0f;
+            float power = rain != null ? rain.Power : 0f;
             float pour = Mathf.SmoothStep(0f, 1f, wet.y * power / Mathf.Max(0.05f, fullDownpour));
             pour = Mathf.Max(pour, Mathf.Clamp01(wet.x) * 0.7f * Mathf.Clamp01(power - 1f));
             float patter = Mathf.Clamp01(wet.x) * Mathf.Min(power, 1f) * (1f - 0.6f * pour);

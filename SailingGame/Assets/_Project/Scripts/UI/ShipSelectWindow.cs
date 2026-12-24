@@ -596,15 +596,10 @@ namespace SailingGame.UI
             var db = weather.database;
             var biome = CareerVoyage.Caribbean(db);
             if (biome != null) db.chosenBiome = biome;
-            else biome = db.Biome;
-            var rng = new System.Random(career.weatherSeed);
-            battle.battleTime = CareerVoyage.TimeAt(db, biome, (float)career.Hour, out battle.battleHour);
-            CareerVoyage.Roll(biome, battle.battleTime, rng, out battle.battleState, out var fall, out battle.battleClouds);
-            battle.battlePrecipitation = fall;
-            battle.weatherSeed = career.weatherSeed;
+            battle.voyageWeather = () => CareerVoyage.SetWeather(career);
             bool started;
             try { started = battle.Begin(BattleManager.BattleMode.Voyage); }
-            finally { battle.weatherSeed = 0; }
+            finally { battle.voyageWeather = null; }
             if (!started) return false;
             career.atIsland = true;
             CareerVoyage.Begin(career, ship, resumed);

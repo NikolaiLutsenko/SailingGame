@@ -37,14 +37,14 @@ namespace SailingGame.Weather
             }
             var sel = new WeatherSelection { biome = biome, time = PickTime(db, biome, state, rng), state = state };
             if (state != null)
-                sel.cloudiness = Pick(System.Array.FindAll(state.allowedCloudiness, c => sel.time == null || sel.time.Allows(c)), rng);
+                sel.cloudiness = Pick(System.Array.FindAll(state.allowedCloudiness, c => sel.time == null || sel.time.Allows(c, biome)), rng);
             return Validate(db, sel);
         }
 
         /// <summary>Any time of day; the kinds of midnight together are as likely as one other time.</summary>
         static TimeOfDay PickTime(WeatherDatabase db, WeatherBiome biome, WeatherState state, System.Random rng)
         {
-            bool Can(TimeOfDay t) => t != null && (!t.IsNight || (biome != null && biome.Allows(t) && t.Allows(state)));
+            bool Can(TimeOfDay t) => t != null && (!t.IsNight || (biome != null && biome.Allows(t) && t.Allows(state, biome)));
             var times = System.Array.FindAll(db.times, t => Can(t) && !t.IsMidnight);
             var midnights = System.Array.FindAll(db.times, t => Can(t) && t.IsMidnight);
             int n = times.Length + (midnights.Length > 0 ? 1 : 0);
@@ -90,9 +90,9 @@ namespace SailingGame.Weather
             if (sel.time == null || (sel.biome != null && !sel.biome.Allows(sel.time))) sel.time = First(db.times);   // a night where there are none
             if (sel.biome != null && !sel.biome.Allows(sel.state))
                 sel.state = Nearest(sel.biome.allowedStates, s => s.beaufort, sel.state != null ? sel.state.beaufort : 4);
-            if (sel.time != null && !sel.time.Allows(sel.state)) sel.time = First(db.times);   // a storm's clouds: no night
-            if (sel.state != null && (!sel.state.Allows(sel.cloudiness) || (sel.time != null && !sel.time.Allows(sel.cloudiness))))
-                sel.cloudiness = Nearest(System.Array.FindAll(sel.state.allowedCloudiness, c => sel.time == null || sel.time.Allows(c)), c => c.level, sel.cloudiness != null ? sel.cloudiness.level : 0);
+            if (sel.time != null && !sel.time.Allows(sel.state, sel.biome)) sel.time = First(db.times);   // a storm's clouds: no night
+            if (sel.state != null && (!sel.state.Allows(sel.cloudiness) || (sel.time != null && !sel.time.Allows(sel.cloudiness, sel.biome))))
+                sel.cloudiness = Nearest(System.Array.FindAll(sel.state.allowedCloudiness, c => sel.time == null || sel.time.Allows(c, sel.biome)), c => c.level, sel.cloudiness != null ? sel.cloudiness.level : 0);
             if (log && !asked.Equals(sel) && asked.biome != null && asked.state != null && asked.cloudiness != null && asked.time != null)
                 Debug.LogWarning($"[Weather] not allowed: {asked} → {sel}");
             return sel;
@@ -139,27 +139,87 @@ namespace SailingGame.Weather
         /// <summary>The colour grade: every layer's Post grade summed (WeatherPost keeps the sum within limits).</summary>
         public static void SetGrade(ref WeatherSnapshot snap, WeatherSelection sel)
         {
-            var g = new PostGrade();
-            if (sel.biome != null) g += sel.biome.post;
-            if (sel.time != null)
-            {
-                // Under an overcast the hour's warm grade goes (a sunset's warmth on a grey sky read pink, 2026-12-09)
-                float keep = sel.cloudiness != null && sel.cloudiness.clouds.IsSet
-                    ? 1f - CloudLook.Overcastness(sel.cloudiness.clouds.Grey()) : 1f;
-                var tp = sel.time.post;
-                tp.temperature *= keep; tp.tint *= keep; tp.saturation *= keep;
-                g += tp;
-            }
-            if (sel.state != null) g += sel.state.post;
-            if (sel.cloudiness != null) g += sel.cloudiness.post;
-            snap.grade = g;
+            snap.grade = Grade(sel.biome, sel.time != null ? sel.time.post : default, sel.state != null ? sel.state.post : default,
+                sel.cloudiness != null ? sel.cloudiness.post : default, sel.cloudiness != null ? sel.cloudiness.clouds : default);
+        }
+
+        static PostGrade Grade(WeatherBiome biome, PostGrade time, PostGrade state, PostGrade cloudiness, in CloudLook clouds)
+        {
+            // Under an overcast the hour's warm grade goes (a sunset's warmth on a grey sky read pink, 2026-12-09)
+            float keep = clouds.IsSet ? 1f - CloudLook.Overcastness(clouds.Grey()) : 1f;
+            time.temperature *= keep; time.tint *= keep; time.saturation *= keep;
+            var sum = time + state + cloudiness;
+            return biome != null ? biome.post + sum : sum;
         }
 
         /// <summary>The clouds: the cloudiness level's look (no level, or one not filled in — the default cumulus).</summary>
         public static void SetClouds(ref WeatherSnapshot snap, WeatherSelection sel)
         {
             snap.clouds = sel.cloudiness != null && sel.cloudiness.clouds.IsSet ? sel.cloudiness.clouds : CloudLook.Default;
-            if (sel.time != null && sel.time.IsNight) { snap.clouds.storms = 0f; snap.clouds.anvils = 0f; }   // a dry night: no far showers either
+            if (sel.time != null && sel.time.IsNight && (sel.biome == null || !sel.biome.stormyNights)) { snap.clouds.storms = 0f; snap.clouds.anvils = 0f; }   // a dry night: no far showers either
+        }
+
+        /// <summary>
+        /// A weather between the fixed ones (the career, M22.11): any wind, clouds between two levels, by day the sun and the
+        /// air at the hour itself. A night is one of the biome's fixed ones, the nearest. The selection has the nearest names.
+        /// </summary>
+        /// <param name="windToward">degrees, as WindSystem</param>
+        /// <param name="clouds">between the levels of Cloudiness</param>
+        public static WeatherSelection Between(WeatherDatabase db, WeatherBiome biome, float windToward, float windSpeed, float clouds, float hour, out WeatherSnapshot snap)
+        {
+            var sel = new WeatherSelection { biome = biome };
+
+            // the hour: the nearest time, and by day the two it lies between
+            var days = new System.Collections.Generic.List<TimeOfDay>();
+            float At(TimeOfDay t) => SunPosition.BaseHour(biome, t);
+            float least = float.MaxValue;
+            foreach (var t in db.times)
+            {
+                if (t == null || t.IsAurora || !biome.Allows(t)) continue;   // no northern lights in the tropics; F11 may still choose them
+                if (!t.IsNight) days.Add(t);
+                float gap = Mathf.Abs(Mathf.DeltaAngle(At(t) * 15f, hour * 15f));
+                if (gap < least) { least = gap; sel.time = t; }
+            }
+            days.Sort((a, b) => At(a).CompareTo(At(b)));
+
+            // the wind: its state, and the next one its speed leans to (whole in the middle of a band)
+            System.Array.ForEach(biome.allowedStates, s => { if (sel.state == null || windSpeed >= s.windSpeed.x) sel.state = s; });
+            float Middle(WeatherState s) => (s.windSpeed.x + s.windSpeed.y) * 0.5f;
+            int at = System.Array.IndexOf(biome.allowedStates, sel.state);
+            var toward = biome.allowedStates[Mathf.Clamp(at + (windSpeed > Middle(sel.state) ? 1 : -1), 0, biome.allowedStates.Length - 1)];
+            float lean = toward == sel.state ? 0f : Mathf.InverseLerp(Middle(sel.state), Middle(toward), windSpeed);
+
+            sel.cloudiness = Nearest(db.cloudiness, c => c.level, Mathf.RoundToInt(clouds));
+            Cloudiness below = Nearest(db.cloudiness, c => c.level, Mathf.FloorToInt(clouds)), above = Nearest(db.cloudiness, c => c.level, Mathf.CeilToInt(clouds));
+            float part = clouds - Mathf.Floor(clouds);
+
+            snap = Resolve(sel, new System.Random(0), NoLimit);
+            var next = sel;
+            next.state = toward;
+            snap = WeatherSnapshot.Lerp(snap, Resolve(next, new System.Random(0), NoLimit), lean);
+            snap.windDirection = Mathf.Repeat(windToward, 360f);
+            snap.windSpeed = windSpeed;
+            next = sel;
+            next.cloudiness = below;
+            SetClouds(ref snap, next);
+            var lower = snap.clouds;
+            next.cloudiness = above;
+            SetClouds(ref snap, next);
+            snap.clouds = CloudLook.Lerp(lower, snap.clouds, part);
+
+            var timePost = sel.time != null ? sel.time.post : default;
+            if (sel.time != null && !sel.time.IsNight)
+            {
+                hour = Mathf.Clamp(hour, At(days[0]), At(days[days.Count - 1]));
+                int i = 1;
+                while (i < days.Count - 1 && hour > At(days[i])) i++;
+                float t = Mathf.InverseLerp(At(days[i - 1]), At(days[i]), hour);
+                SetSun(ref snap, sel, hour);
+                snap.turbidity = Mathf.Lerp(days[i - 1].turbidity, days[i].turbidity, t);
+                timePost = PostGrade.Lerp(days[i - 1].post, days[i].post, t);
+            }
+            snap.grade = Grade(biome, timePost, PostGrade.Lerp(sel.state.post, toward.post, lean), PostGrade.Lerp(below.post, above.post, part), snap.clouds);
+            return sel;
         }
 
         static Vector2 Clip(WeatherState s, Vector2 limit) =>

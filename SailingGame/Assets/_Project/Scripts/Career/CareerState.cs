@@ -29,8 +29,6 @@ namespace SailingGame.Career
         public bool atIsland;
         /// <summary>The square of the world she sails in (<see cref="WorldPlace"/>).</summary>
         public int placeIsland, placeX, placeZ;
-        /// <summary>The weather there.</summary>
-        public int weatherSeed;
         /// <summary>Tiers of sail set, and her way along the bow, m/s.</summary>
         public int sails;
         public float speed;
@@ -43,6 +41,8 @@ namespace SailingGame.Career
         public int Day => (int)Math.Floor(time) + 1;
         /// <summary>Hour of that day, 0…24.</summary>
         public double Hour => (time - Math.Floor(time)) * 24.0;
+        /// <summary>The weather now, one for the whole world.</summary>
+        public CareerClimate Climate => CareerClimate.At(world.seed, world.windAng, time);
         public CareerShip ActiveShip => ships[activeShip];
         public WorldPlace Place
         {

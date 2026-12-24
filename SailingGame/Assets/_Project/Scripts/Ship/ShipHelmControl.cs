@@ -42,6 +42,24 @@ namespace SailingGame.Ship
         /// <summary>The speed this ship makes at a true wind angle with full sail and no damage (the polar x her class).</summary>
         public float PolarSpeed(float trueWindAngle, float windSpeed) => polar.TargetSpeed(trueWindAngle, windSpeed) * ClassSpeed;
 
+        /// <summary>The same for a ship that has not woken (a prefab): the career map sails by it (MECHANICS.md M22.7).</summary>
+        public float AsleepPolarSpeed(float trueWindAngle, float windSpeed)
+        {
+            if (polar == null) polar = SailPolar.CreateDefault();
+            return polar.TargetSpeed(trueWindAngle, windSpeed) * AsleepClass * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Speed);
+        }
+
+        /// <summary>x for her class by the guns set in the prefab, as <see cref="ClassSpeed"/> has it once they are ready.</summary>
+        float AsleepClass
+        {
+            get
+            {
+                var c = GetComponent<ShipCannons>();
+                int guns = c != null ? c.cannons.Length : 0;
+                return guns <= 0 ? 1f : guns >= lineShipGuns ? lineShipSpeed : frigateSpeed;
+            }
+        }
+
         /// <summary>
         /// The main menu's ship card (MECHANICS.md M11.8): her best speed under full sail in this wind, knots, and how
         /// fast she turns at that speed with the helm hard over, degrees a second. The battle's own numbers
@@ -52,12 +70,9 @@ namespace SailingGame.Ship
         {
             var p = polar != null ? polar : SailPolar.CreateDefault();
             var h = GetComponent<ShipHull>();
-            var c = GetComponent<ShipCannons>();
-            int guns = c != null ? c.cannons.Length : 0;
-            float cls = guns <= 0 ? 1f : guns >= lineShipGuns ? lineShipSpeed : frigateSpeed;
             float best = 0f;
             for (float a = 0f; a <= 180f; a += 5f) best = Mathf.Max(best, p.TargetSpeed(a, windSpeed));
-            best *= cls;
+            best *= AsleepClass;
             knots = best / Mathf.Max(p.gameSpeedMultiplier, 0.1f) * 1.94384f;
 
             // Awake sizes the radius and the rate limit by her length: the same here for a ship still asleep

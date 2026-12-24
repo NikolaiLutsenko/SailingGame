@@ -63,7 +63,7 @@ namespace SailingGame.Weather
         static Vector2 Target()
         {
             var rain = RainEffect.Instance;
-            if (rain != null && rain.show && rain.strength > 0f)
+            if (rain != null && rain.show && rain.Power > 0f)
                 switch (rain.mode)
                 {
                     case RainMode.Weak: return new Vector2(0.65f, 0.45f);
@@ -80,7 +80,7 @@ namespace SailingGame.Weather
             var ws = WeatherSystem.Instance;
             if (ws == null || !PrecipitationRules.Snows(ws.Selection.biome)) return Vector4.zero;
             var rain = RainEffect.Instance;
-            if (rain == null || !rain.show || rain.strength <= 0f) return Clear;
+            if (rain == null || !rain.show || rain.Power <= 0f) return Clear;
             return rain.mode switch { RainMode.None => Clear, RainMode.Blizzard => Blizzard, RainMode.Snow => Snow, _ => Vector4.zero };   // rain: wet instead
         }
 

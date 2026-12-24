@@ -36,17 +36,18 @@ namespace SailingGame.Weather
         public const int NightClouds = 2;
 
         public bool IsNight => night != NightLight.None;
+        public bool IsAurora => night == NightLight.FaintAurora || night == NightLight.BrightAurora;
         /// <summary>The middle of the night; the other nights are the twilights on its sides.</summary>
         public bool IsMidnight => IsNight && !IsTwilight(night);
         public static bool IsTwilight(NightLight n) => n == NightLight.DuskMoon || n == NightLight.DawnMoon;
         /// <summary>The sun's elevation in the twilight nights, degrees.</summary>
         public const float TwilightSun = -7f;
 
-        /// <summary>These clouds can be at this time (none chosen — yes).</summary>
-        public bool Allows(Cloudiness c) => !IsNight || c == null || c.level <= NightClouds;
+        /// <summary>These clouds can be at this time in this biome (none chosen — yes).</summary>
+        public bool Allows(Cloudiness c, WeatherBiome biome) => !IsNight || (biome != null && biome.stormyNights) || c == null || c.level <= NightClouds;
 
         /// <summary>This wind has clouds that can be at this time (none chosen — yes).</summary>
-        public bool Allows(WeatherState s) => !IsNight || s == null || System.Array.Exists(s.allowedCloudiness, c => c != null && Allows(c));
+        public bool Allows(WeatherState s, WeatherBiome biome) => !IsNight || s == null || System.Array.Exists(s.allowedCloudiness, c => c != null && Allows(c, biome));
 
         [Header("Air")]
         [Tooltip("Haze (turbidity): 2 — clear morning air, 3.5 — warm, hazy evening")]

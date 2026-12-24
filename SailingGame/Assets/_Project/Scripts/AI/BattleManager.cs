@@ -47,11 +47,12 @@ namespace SailingGame.AI
         /// <summary>The time of day, the wind (weather state) and the clouds chosen in the menu: null = random. MECHANICS.md M17.4.</summary>
         [System.NonSerialized] public SailingGame.Weather.TimeOfDay battleTime;
         /// <summary>The solar hour (the career's); null = the time of day's own.</summary>
-        [System.NonSerialized] public float? battleHour;
         [System.NonSerialized] public SailingGame.Weather.WeatherState battleState;
         [System.NonSerialized] public SailingGame.Weather.Cloudiness battleClouds;
         /// <summary>The precipitation chosen in the menu: null = dry. MECHANICS.md M17.4, M17.9.</summary>
         [System.NonSerialized] public SailingGame.Weather.Precipitation? battlePrecipitation;
+        /// <summary>Sets the career's weather for a voyage and tells of it for the log (M22.11).</summary>
+        [System.NonSerialized] public System.Func<string> voyageWeather;
 
         [Tooltip("The player's guns are held this long after a battle starts, s: the click that started it (or a stray one) fires nothing. MECHANICS.md M11.5")]
         public float startFireHold = 4f;
@@ -294,23 +295,26 @@ namespace SailingGame.AI
                 : mode == BattleMode.Fleet ? $"Fleet {1 + fleetAllies.Count} on {fleetEnemies.Count} ({(mixedStart ? "mixed" : "sides apart")})"
                 : $"{mode}, {(Difficulty != null ? Difficulty.name : "?")}";
             var wind = SailingGame.Wind.WindSystem.Instance;
-            if (randomWind)   // target practice too: its weather is the menu's (2026-12-10, the user)
+            if (mode == BattleMode.Voyage && voyageWeather != null) what += voyageWeather();
+            else if (randomWind)   // target practice too: its weather is the menu's (2026-12-10, the user)
             {
                 var weather = SailingGame.Weather.WeatherSystem.Instance;
                 if (weather == null)
                     Debug.LogWarning("[Battle] no WeatherSystem in the scene (rebuild it: SailingGame → Create … Test Scene): the wind is left as it is");
-                else if (weather.BeginRandomBattle(battleTime, battleState, battleClouds, weatherSeed, battleHour))
+                else if (weather.BeginRandomBattle(battleTime, battleState, battleClouds, weatherSeed))
                     what += $", weather {weather.Selection} (seed {weather.Seed})";
                 var rain = SailingGame.Weather.RainEffect.Instance;
                 if (rain != null)
                 {
                     rain.mode = SailingGame.Weather.PrecipitationRules.Rain(battlePrecipitation, weather != null ? weather.Selection.biome : null);
+                    rain.force = 1f;
                     what += $", rain {rain.mode}";
                 }
                 var fog = SailingGame.Weather.FogEffect.Instance;
                 if (fog != null)
                 {
                     fog.level = SailingGame.Weather.PrecipitationRules.Fog(battlePrecipitation);
+                    fog.force = 1f;
                     what += $", fog {fog.level}";
                 }
             }
