@@ -10,24 +10,37 @@ namespace SailingGame.MapGen
     /// </summary>
     public static class Bc1
     {
-        /// <param name="rgb">3 bytes a pixel, n × n, n a power of two; spoiled: the mips are made in it</param>
-        public static byte[] Pack(byte[] rgb, int n)
+        /// <param name="level">the picture m × m, 3 bytes a pixel, n and its halves; null: halved from the one before</param>
+        /// <param name="n">a power of two</param>
+        public static byte[] Pack(Func<int, byte[]> level, int n)
         {
+            byte[] rgb = null;
             int size = 0;
             for (int m = n; ; m /= 2) { size += Blocks(m) * Blocks(m) * 8; if (m == 1) break; }
             var to = new byte[size];
             int at = 0;
             for (int m = n; ; m /= 2)
             {
+                var own = level(m);
+                if (own != null) rgb = own;
+                else Halve(rgb, m * 2);
+                var p = rgb;
                 int side = m, start = at, b = Blocks(m);
-                Parallel.For(0, b, y => { for (int x = 0; x < b; x++) Block(rgb, side, x, y, to, start + (y * b + x) * 8); });
+                Parallel.For(0, b, MapThreads.Options, y => { for (int x = 0; x < b; x++) Block(p, side, x, y, to, start + (y * b + x) * 8); });
                 at += b * b * 8;
                 if (m == 1) return to;
-                Halve(rgb, m);
             }
         }
 
         static int Blocks(int m) => Math.Max(1, m / 4);
+
+        /// <summary>Bytes of a packed picture n × n with its mips.</summary>
+        public static int Length(int n)
+        {
+            int to = 0;
+            for (int m = n; m >= 1; m /= 2) to += Blocks(m) * Blocks(m) * 8;
+            return to;
+        }
 
         /// <summary>In place, row after row: a row is written only over rows already read.</summary>
         static void Halve(byte[] p, int m)

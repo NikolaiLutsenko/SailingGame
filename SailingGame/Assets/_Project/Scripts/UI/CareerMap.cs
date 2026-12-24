@@ -24,11 +24,10 @@ namespace SailingGame.UI
         /// <summary>The real seconds a day takes at ×1, and how many times faster than in a battle she sails here.</summary>
         const float DaySeconds = 120f, Faster = 10f;
         public static readonly int[] Speeds = { 1, 2, 4, 8 };
-        /// <summary>The first picture, to open the map soon, and the fine one, which takes its place when made: 24 m a pixel, so
-        /// the closest view does not stretch it.</summary>
-        const int QuickSize = 4096, FineSize = 8192;
+        /// <summary>The first picture, to open the map soon while the fine one is not there (<see cref="CareerChartMaker"/>).</summary>
+        const int QuickSize = 2048, FineSize = CareerChartMaker.Size;
         /// <summary>The least of the world the screen's height shows, m.</summary>
-        const float Closest = 30000f;
+        const float Closest = 24400f;
         /// <summary>From this near its coast she can go up to an island, m; its terrain is begun this long before she comes, s.</summary>
         const float NearCoast = 3000f, PrepareFor = 60f;
         /// <summary>She is in port this near its anchorage, m.</summary>
@@ -42,7 +41,8 @@ namespace SailingGame.UI
         readonly WorldData world;
 
         // made on workers; let go once taken (the picture's bytes)
-        Task<(byte[] packed, WorldMapPainter.Rose rose)> painting, fine;
+        Task<(byte[] packed, WorldMapPainter.Rose rose, int size)> painting;
+        Task<(byte[] packed, WorldMapPainter.Rose rose)> fine;   // null: the first one was it, or it is taken
         Task<WorldRoute> charting;
         readonly float since;
         Texture2D picture;
@@ -121,9 +121,12 @@ namespace SailingGame.UI
             world = career.world;
             since = Time.realtimeSinceStartup;
             var w = world;
-            (byte[], WorldMapPainter.Rose) Chart(int size) => (Bc1.Pack(WorldMapPainter.Paint(w, size, out var r), size), r);
-            painting = Task.Run(() => Chart(QuickSize));
-            fine = painting.ContinueWith(_ => Chart(FineSize), TaskScheduler.Default);
+            var shared = CareerChartMaker.Files;
+            painting = Task.Run(() =>
+            {
+                var kept = CareerChartFile.Read(shared.Result.FileOf(w), FineSize, out var r);
+                return kept != null ? (kept, r, FineSize) : (WorldMapPainter.Chart(w, QuickSize, QuickSize / 2, shared.Result.engravings, out r), r, QuickSize);
+            });
             charting = Task.Run(() => new WorldRoute(w));
             cx = (float)career.x;
             cz = (float)career.z;
@@ -133,6 +136,7 @@ namespace SailingGame.UI
         {
             if (picture != null) UnityEngine.Object.Destroy(picture);
             picture = null;
+            CareerChartMaker.Release(world);
             dial.Dispose();
         }
 
@@ -149,10 +153,13 @@ namespace SailingGame.UI
             float made = Time.realtimeSinceStartup;
             sea = charting.Result;
             rose = painting.Result.rose;
-            picture = Take(painting.Result.packed, QuickSize);
+            int size = painting.Result.size;
+            picture = Take(painting.Result.packed, size);
+            if (size == FineSize) CareerChartMaker.Release(world);
+            else fine = CareerChartMaker.Want(world);
             painting = null;
             charting = null;
-            Debug.Log($"[Career] map painted in {made - since:F1} s, picture taken in {(Time.realtimeSinceStartup - made) * 1000f:F0} ms");
+            Debug.Log($"[Career] map {(size == FineSize ? "read" : "painted")} in {made - since:F1} s, picture taken in {(Time.realtimeSinceStartup - made) * 1000f:F0} ms");
             return true;
         }
 
@@ -174,6 +181,8 @@ namespace SailingGame.UI
             if (fine == null || !fine.IsCompleted) return;
             var done = fine;
             fine = null;
+            CareerChartMaker.Release(world);
+            if (done.IsCanceled) return;
             if (done.IsFaulted) { Debug.LogException(done.Exception); return; }   // the quick one stays
             float made = Time.realtimeSinceStartup;
             var old = picture;

@@ -13,6 +13,9 @@ namespace MapGenPreview
     {
         static string Folder => Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../Screenshots/MapGen/Chart"));
 
+        static readonly WorldMapPainter.Engraving[] Engravings = Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "../../../../../SailingGame/Assets/_Project/Art/CareerDial/Resources/CareerChart"), "*.bytes")
+            .OrderBy(f => f, StringComparer.Ordinal).Select(f => new WorldMapPainter.Engraving(Path.GetFileNameWithoutExtension(f), File.ReadAllBytes(f))).ToArray();
+
         /// <summary>The chart as a whole and a piece of it in its own pixels.</summary>
         public static int Charts(int first, int count)
         {
@@ -21,21 +24,25 @@ namespace MapGenPreview
                 var w = WorldGenerator.Generate(seed, new WorldSettings());
                 var t = Stopwatch.StartNew();
                 const int n = 8192;
-                var rgb = WorldMapPainter.Paint(w, n, out var rose);
-                Console.WriteLine($"seed {seed}: painted in {t.ElapsedMilliseconds} ms, rose {rose.radius / 1000f:F1} km");
+                foreach (var (size, relief) in new[] { (2048, 1024), (2048, 1024) })
+                {
+                    t.Restart();
+                    WorldMapPainter.Chart(w, size, relief, Engravings, out _);
+                    Console.WriteLine($"seed {seed}: {size} by {relief} in {t.ElapsedMilliseconds} ms");
+                }
                 t.Restart();
-                var packed = Bc1.Pack((byte[])rgb.Clone(), n);   // as the game shows it
-                Console.WriteLine($"  packed in {t.ElapsedMilliseconds} ms, {packed.Length >> 20} MB");
-                const int f = 6, m = n / f;
-                var whole = new Image(m, m);
-                for (int y = 0; y < m; y++)
-                    for (int x = 0; x < m; x++)
-                    {
-                        float r = 0, g = 0, b = 0;
-                        for (int q = 0; q < f * f; q++) { int k = ((n - 1 - y * f - q / f) * n + x * f + q % f) * 3; r += rgb[k]; g += rgb[k + 1]; b += rgb[k + 2]; }
-                        whole.Set(x, y, r / (f * f), g / (f * f), b / (f * f));
-                    }
-                whole.Save(Path.Combine(Folder, $"chart_{seed}.png"));
+                var packed = WorldMapPainter.Chart(w, n, n, Engravings, out var rose);   // as the game shows it
+                Console.WriteLine($"  the fine one in {t.ElapsedMilliseconds} ms, {packed.Length >> 20} MB, rose {rose.radius / 1000f:F1} km");
+                // every size by itself, as the zoom shows them
+                for (int m = n, at = 0; m >= 1024; at += m * m / 2, m /= 2)
+                {
+                    var level = new byte[m * m / 2];
+                    Array.Copy(packed, at, level, 0, level.Length);
+                    var size = new Image(m, m);
+                    for (int y = 0; y < m; y++)
+                        for (int x = 0; x < m; x++) { var (r, g, b) = Bc1.Read(level, m, x, m - 1 - y); size.Set(x, y, r, g, b); }
+                    size.Save(Path.Combine(Folder, $"chart_{seed}_{m}.png"));
+                }
                 var big = w.islands.OrderByDescending(i => i.radius).First();
                 int cx = (int)((big.x / w.size + 0.5f) * n), cy = (int)((big.z / w.size + 0.5f) * n);
                 var near = new Image(1200, 800);

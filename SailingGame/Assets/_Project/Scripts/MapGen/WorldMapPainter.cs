@@ -5,13 +5,14 @@ using System.Threading.Tasks;
 namespace SailingGame.MapGen
 {
     /// <summary>
-    /// The career world as an old sea chart (MECHANICS.md M22.7): worn paper, brown ink coasts with hatched water, small
-    /// mountains, trees and palms, the lines of the winds from the weather dial's place, a frame. Painted once into a picture; names, ports and
-    /// the ship are drawn over it live. Pure numbers, any thread.
+    /// The career world as an old sea chart (MECHANICS.md M22.7): worn paper, brown ink coasts, contour lines and washes of
+    /// ink for the heights, woods as a flat wash, dotted shoals, the lines of the winds from the weather dial's place, a frame.
+    /// Every size of the picture that the zoom shows is painted by itself (#327): the farther, the simpler the coasts and the
+    /// heavier the pen for them. Names, ports and the ship are drawn over it live. Pure numbers, any thread.
     /// </summary>
-    public static class WorldMapPainter
+    public static partial class WorldMapPainter
     {
-        /// <summary>How far from a coast its colours reach. All sizes here are for a sheet of 4096 px; a finer one takes them × <see cref="Sheet.pen"/>.</summary>
+        /// <summary>How far from the mainland's coast its colours reach. All sizes here are for a sheet of 4096 px; a finer one takes them × <see cref="Sheet.pen"/>.</summary>
         const int Reach = 20;
         const int Noise = 1024;
         /// <summary>The frame's width, share of the side.</summary>
@@ -22,11 +23,13 @@ namespace SailingGame.MapGen
 
         sealed class Sheet
         {
-            public int n;
-            public float k, half;          // world m → px
+            public int n;                  // px a side
+            public float k;                // world m → px
             public float pen;              // px of this sheet in one of a sheet of 4096
-            public byte[] rgb, land, dist; // land: 2 = the mainland; dist: from the coast × 8 / pen, 255 = far
-            public float X(float world) => world * k + half;
+            public Hand hand;
+            public byte[] noise;           // Noise × Noise, for a sheet of 4096
+            public byte[] rgb, land, dist; // land: 1 = an island, 2 = the mainland; dist: from the mainland's coast × 8 / pen, 255 = far
+            public float At(float world) => world * k + n * 0.5f;
 
             public void Blend(int x, int y, float r, float g, float b, float a)
             {
@@ -67,41 +70,77 @@ namespace SailingGame.MapGen
             }
         }
 
-        /// <summary>RGB, 3 bytes a pixel, <paramref name="n"/> × n, row 0 = south (as Unity's textures).</summary>
-        public static byte[] Paint(WorldData w, int n, out Rose rose)
+        /// <summary>How a sheet n × n is drawn: widths in its own px.</summary>
+        readonly struct Hand
         {
-            var s = new Sheet { n = n, pen = n / 4096f, k = n / w.size, half = n * 0.5f, rgb = new byte[n * n * 3], land = new byte[n * n], dist = new byte[n * n] };
-            Parallel.ForEach(WorldRaster.Lands(w), rings => WorldRaster.Fill(rings, w.size, n, s.land, 1));   // no two overlap
+            public readonly float coast, line, step;   // the coast's pen, the contours', m between them (0: none)
+            public readonly bool shoalLine, dots;
+            Hand(float coast, float line, float step, bool shoalLine, bool dots) { this.coast = coast; this.line = line; this.step = step; this.shoalLine = shoalLine; this.dots = dots; }
+            public static Hand For(int n) => n >= 8192 ? new Hand(1.3f, 0.9f, 100f, true, true) : n >= 4096 ? new Hand(1.45f, 1f, 100f, true, false)
+                                           : n >= 2048 ? new Hand(1.6f, 0.9f, 200f, false, false) : n >= 1024 ? new Hand(1.8f, 0.8f, 400f, false, false) : new Hand(1.55f, 0.7f, 0f, false, false);
+        }
+        /// <summary>Smaller sheets are only this one made smaller.</summary>
+        const int Smallest = 512;
+        /// <summary>The line round the shoals, m deep.</summary>
+        const float ShoalLine = 6f;
+
+        /// <summary>The chart packed with all its sizes (<see cref="Bc1"/>), row 0 = south (as Unity's textures).</summary>
+        /// <param name="n">the largest, px a side</param>
+        /// <param name="relief">the islands' heights are taken for a sheet of this size, n or less: a rough one is sooner made</param>
+        public static byte[] Chart(WorldData w, int n, int relief, Engraving[] engravings, out Rose rose)
+        {
+            var place = rose = FindRose(w);
+            var beasts = Place(w, rose, engravings);
+            var noise = MakeNoise(MapHash.Hash((ulong)(uint)w.seed, 0x9A9E5UL));
+            var main = new Mainland(w);
+            var isles = WorldRelief.Raise(w, relief);
+            for (int m = relief; m < n; m *= 2) isles = Each(isles, p => p.Twice());
+            return Bc1.Pack(m =>
+            {
+                if (m < Smallest) return null;
+                if (m < n) isles = Each(isles, p => p.Half());
+                return Paint(w, m, place, noise, main, isles, beasts);
+            }, n);
+        }
+
+        static WorldRelief.Patch[] Each(WorldRelief.Patch[] all, Func<WorldRelief.Patch, WorldRelief.Patch> make)
+        {
+            var to = new WorldRelief.Patch[all.Length];
+            Parallel.For(0, all.Length, MapThreads.Options, i => to[i] = make(all[i]));
+            return to;
+        }
+
+        static byte[] Paint(WorldData w, int n, Rose rose, byte[] noise, Mainland main, WorldRelief.Patch[] isles, List<Beast> beasts)
+        {
+            var s = new Sheet { n = n, pen = n / 4096f, k = n / w.size, hand = Hand.For(n), noise = noise, rgb = new byte[n * n * 3], land = new byte[n * n], dist = new byte[n * n] };
             WorldRaster.Fill(new[] { w.mainland }, w.size, n, s.land, 2);
             Coasts(w, s);
-            Colours(w, s);
-            rose = FindRose(w);
-            DrawWinds(s, rose);
-            for (int i = 0; i < w.islands.Count; i++) Pictures(s, w.islands[i], MapHash.Hash((ulong)(uint)w.seed, (ulong)i));
-            MainlandPictures(w, s);
+            Colours(s, main);
+            Parallel.For(0, isles.Length, MapThreads.Options, i => Isle(s, isles[i]));   // no two share a pixel they colour
+            foreach (var b in beasts) Draw(s, b);
+            DrawWinds(s, rose);   // not over the beasts
             Frame(s);
             return s.rgb;
         }
 
-        /// <summary>Distance to the nearest coast for the pixels near one.</summary>
+        /// <summary>Distance to the mainland's coast for the pixels near it.</summary>
         static void Coasts(WorldData w, Sheet s)
         {
             int n = s.n;
             float reach = Reach * s.pen, unit = 8f / s.pen;
             const int strips = 32;
-            Parallel.For(0, strips, q =>
+            Parallel.For(0, strips, MapThreads.Options, q =>
             {
                 int top = n * q / strips, end = n * (q + 1) / strips;
                 for (int i = top * n; i < end * n; i++) s.dist[i] = 255;
-                foreach (var rings in WorldRaster.Lands(w))
-                    foreach (var r in rings)
+                var r = w.mainland;
                         for (int a = 0; a < r.Length; a += 2)
                         {
                             int b = a + 2 < r.Length ? a + 2 : 0;
-                            float y0 = s.X(r[a + 1]) - 0.5f, y1 = s.X(r[b + 1]) - 0.5f;
+                            float y0 = s.At(r[a + 1]) - 0.5f, y1 = s.At(r[b + 1]) - 0.5f;
                             int ya = Math.Max(top, (int)(Math.Min(y0, y1) - reach)), yb = Math.Min(end - 1, (int)(Math.Max(y0, y1) + reach));
                             if (ya > yb) continue;
-                            float x0 = s.X(r[a]) - 0.5f, x1 = s.X(r[b]) - 0.5f, dx = x1 - x0, dy = y1 - y0, len2 = Math.Max(1e-6f, dx * dx + dy * dy);
+                            float x0 = s.At(r[a]) - 0.5f, x1 = s.At(r[b]) - 0.5f, dx = x1 - x0, dy = y1 - y0, len2 = Math.Max(1e-6f, dx * dx + dy * dy);
                             int xa = Math.Max(0, (int)(Math.Min(x0, x1) - reach)), xb = Math.Min(n - 1, (int)(Math.Max(x0, x1) + reach));
                             for (int y = ya; y <= yb; y++)
                                 for (int x = xa; x <= xb; x++)
@@ -121,7 +160,7 @@ namespace SailingGame.MapGen
         static byte[] MakeNoise(ulong seed)
         {
             var t = new byte[Noise * Noise];
-            Parallel.For(0, Noise, y =>
+            Parallel.For(0, Noise, MapThreads.Options, y =>
             {
                 for (int x = 0; x < Noise; x++)
                 {
@@ -143,13 +182,14 @@ namespace SailingGame.MapGen
             }
         }
 
-        static void Colours(WorldData w, Sheet s)
+        static void Colours(Sheet s, Mainland main)
         {
             int n = s.n, margin = (int)(n * Margin);
-            var noise = MakeNoise(MapHash.Hash((ulong)(uint)w.seed, 0x9A9E5UL));
-            Parallel.For(0, n, y =>
+            var noise = s.noise;
+            float rough = 0.035f * Math.Min(1f, s.pen);   // a small sheet has the paper's grain evened out
+            Parallel.For(0, n, MapThreads.Options, y =>
             {
-                int v = (int)(y / s.pen);   // the paper and the hatching as on a sheet of 4096
+                int v = (int)(y / s.pen);   // the paper as on a sheet of 4096
                 uint grain = (uint)y * 2654435761u + 12345u;
                 for (int x = 0; x < n; x++)
                 {
@@ -157,155 +197,186 @@ namespace SailingGame.MapGen
                     grain ^= grain << 13; grain ^= grain >> 17; grain ^= grain << 5;
                     float fine = noise[(v & Noise - 1) * Noise + (h & Noise - 1)] / 255f - 0.5f;
                     float wide = noise[((v >> 2) + 311 & Noise - 1) * Noise + ((h >> 2) + 97 & Noise - 1)] / 255f - 0.5f;
-                    float light = 1f + fine * 0.10f + wide * 0.22f + ((grain & 255) / 255f - 0.5f) * 0.035f;
+                    float light = 1f + fine * 0.10f + wide * 0.22f + ((grain & 255) / 255f - 0.5f) * rough;
                     // darker and browner to the sheet's edges
                     float edge = Math.Min(Math.Min(x, n - 1 - x), Math.Min(y, n - 1 - y)) / (n * 0.06f) + wide * 0.8f;
                     float worn = edge < 1f ? (1f - Math.Max(0f, edge)) * 0.3f : 0f;
-                    float d = s.dist[i] / 8f;
                     // outside the frame bare paper: the mainland goes on past it
-                    bool sheet = x >= margin && y >= margin && x < n - margin && y < n - margin;
+                    bool sheet = x >= margin && y >= margin && x < n - margin && y < n - margin, land = s.land[i] != 0;
                     bool near = sheet && s.dist[i] != 255;
-                    float r, g, b;
-                    if (!sheet || s.land[i] != 0)
+                    float d = near ? s.dist[i] / 8f : 1000f;   // px of a sheet of 4096
+                    Tint c;
+                    if (!sheet) c = Ground;
+                    else if (land)
                     {
-                        r = 236f; g = 214f; b = 168f;
-                        float wash = near ? Math.Max(0f, 1f - d / 9f) * 0.45f : 0f;   // a wash of brown inside the coast
-                        r += (186f - r) * wash; g += (142f - g) * wash; b += (86f - b) * wash;
+                        c = Ground;
+                        main.At((x + 0.5f) / n, (y + 0.5f) / n, 1f / n, out float high, out float steep, out float wood);
+                        OnLand(ref c, s, h, v, high, steep, wood, 1f, near ? MapMath.Saturate((d * s.pen - s.hand.coast) * 0.5f) : 1f);
                     }
                     else
                     {
-                        r = 208f; g = 196f; b = 160f;
-                        float wash = near ? (1f - d / Reach) * 0.42f : 0f;
-                        r += (140f - r) * wash; g += (158f - g) * wash; b += (142f - b) * wash;
+                        c = Sea;
+                        c.To(Shoal, MapMath.Saturate(1f - d / 13f) * 0.55f);
+                        c.To(Pen, MapMath.Saturate(1f - d / 6f) * 0.13f);
                     }
                     light *= 1f - worn;
-                    r *= light; g *= light * (1f - worn * 0.25f); b *= light * (1f - worn * 0.6f);
-                    float ink = 0f;
-                    if (near)
-                    {
-                        ink = Math.Min(1f, Math.Max(0f, (1.3f - d) * s.pen + 0.5f)) * 0.9f;
-                        // the water hatched along the coast, each line its own length
-                        if (s.land[i] == 0 && v % 5 == 0)
-                        {
-                            float length = 5f + 12f * noise[(v * 37 & Noise - 1) * Noise + (h >> 3 & Noise - 1)] / 255f;
-                            ink = Math.Max(ink, d < length ? 0.38f * Math.Min(1f, (length - d) * 0.5f) : 0f);
-                        }
-                    }
-                    r += (74f - r) * ink; g += (47f - g) * ink; b += (27f - b) * ink;
+                    c.r *= light; c.g *= light * (1f - worn * 0.25f); c.b *= light * (1f - worn * 0.6f);
+                    if (near) c.To(Pen, MapMath.Saturate(s.hand.coast * 0.5f + 0.5f - d * s.pen) * 0.95f);
                     int q = i * 3;
-                    s.rgb[q] = B(r); s.rgb[q + 1] = B(g); s.rgb[q + 2] = B(b);
+                    s.rgb[q] = B(c.r); s.rgb[q + 1] = B(c.g); s.rgb[q + 2] = B(c.b);
                 }
             });
+        }
+
+        struct Tint
+        {
+            public float r, g, b;
+            public Tint(float r, float g, float b) { this.r = r; this.g = g; this.b = b; }
+            public void To(Tint c, float a) { r += (c.r - r) * a; g += (c.g - g) * a; b += (c.b - b) * a; }
+        }
+        static readonly Tint Pen = new Tint(74f, 47f, 27f), Sea = new Tint(208f, 196f, 160f), Ground = new Tint(236f, 216f, 172f),
+                             Wood = new Tint(126f, 124f, 78f), Shoal = new Tint(168f, 188f, 164f);
+
+        /// <summary>What lies on the land: the woods as one flat wash, darker along its edge; the heights, each step one more wash
+        /// of ink, with contour lines.</summary>
+        /// <param name="steep">how fast the height goes, m a pixel</param>
+        /// <param name="on">how much of the pixel is land</param>
+        /// <param name="lines">how much of the contour lines is seen: none by the coast</param>
+        static void OnLand(ref Tint c, Sheet s, int h, int v, float high, float steep, float wood, float on, float lines)
+        {
+            float blot = s.noise[((v << 1) + 53 & Noise - 1) * Noise + ((h << 1) + 611 & Noise - 1)] / 255f - 0.5f;
+            float woods = MapMath.Saturate((wood - 0.42f) / 0.14f), rim = MapMath.Saturate(1f - Math.Abs(wood - 0.47f) / 0.07f);
+            c.To(Wood, MapMath.Saturate(woods * (0.40f + 0.35f * blot) + rim * 0.12f) * on);
+            for (float l = 200f; l < 900f && high > l - 5f; l += 150f) c.To(Pen, MapMath.Saturate((high - l) / 9f + 0.5f) * 0.115f * on);
+            float step = s.hand.step;
+            if (step <= 0f || lines <= 0f) return;
+            int which = (int)(high / step + 0.5f);
+            if (which == 0) return;
+            bool main = (which & 1) == 0;
+            float away = Math.Abs(high - which * step) / Math.Max(steep, step * 0.004f);
+            c.To(Pen, MapMath.Saturate(s.hand.line * (main ? 1.25f : 0.8f) * 0.5f + 0.5f - away) * (main ? 0.62f : 0.42f) * lines * on);
+        }
+
+        /// <summary>The mainland's heights and woods. Only the world's edge, it has no passport (M22.1): these are made up, from
+        /// how far the sea is and noise.</summary>
+        sealed class Mainland
+        {
+            const int Res = 2048, Coarse = 512;
+            readonly float[] high = new float[Res * Res], wood = new float[Res * Res];
+
+            public Mainland(WorldData w)
+            {
+                var cells = new byte[Coarse * Coarse];
+                WorldRaster.Fill(new[] { w.mainland }, w.size, Coarse, cells, 1);
+                var water = new bool[cells.Length];
+                for (int q = 0; q < cells.Length; q++) water[q] = cells[q] == 0;
+                var inland = new float[cells.Length];
+                DistanceField.Compute(water, Coarse, inland, new int[cells.Length]);
+                float cell = w.size / Coarse;
+                ulong seed = MapHash.Hash((ulong)(uint)w.seed, 0x3A1DUL);
+                Parallel.For(0, Res, MapThreads.Options, j =>
+                {
+                    for (int i = 0; i < Res; i++)
+                    {
+                        float u = (i + 0.5f) / Res, v = (j + 0.5f) / Res, d = Sample(inland, Coarse, u, v) * cell;
+                        if (d <= 0f || d > 1e6f) continue;
+                        float x = u * w.size, z = v * w.size;
+                        float hills = 0.55f + 0.7f * Noise2D.Fbm(seed, x / 16000f, z / 16000f, 4);
+                        high[j * Res + i] = Math.Max(0f, 900f * (1f - (float)Math.Exp(-d / 9000f)) * hills) * MapMath.Smoothstep(0f, 1500f, d);
+                        wood[j * Res + i] = MapMath.Smoothstep(-0.12f, 0.12f, Noise2D.Fbm(seed + 1, x / 14000f, z / 14000f, 3) + 0.3f) * MapMath.Smoothstep(200f, 700f, d);
+                    }
+                });
+            }
+
+            /// <summary>At a share of the side from the south-western corner; <paramref name="px"/> — a pixel of the sheet, a share too.</summary>
+            public void At(float u, float v, float px, out float h, out float steep, out float woods)
+            {
+                h = Sample(high, Res, u, v);
+                woods = Sample(wood, Res, u, v);
+                float gx = Sample(high, Res, u + px, v) - h, gy = Sample(high, Res, u, v + px) - h;
+                steep = (float)Math.Sqrt(gx * gx + gy * gy);
+            }
+
+            static float Sample(float[] a, int res, float u, float v)
+            {
+                float x = Math.Max(0f, Math.Min(res - 1.001f, u * res - 0.5f)), y = Math.Max(0f, Math.Min(res - 1.001f, v * res - 0.5f));
+                int i = (int)x, j = (int)y, q = j * res + i;
+                x -= i; y -= j;
+                return (a[q] * (1f - x) + a[q + 1] * x) * (1f - y) + (a[q + res] * (1f - x) + a[q + res + 1] * x) * y;
+            }
+        }
+
+        // ------------------------------------------------------------------ an island
+
+        static void Isle(Sheet s, WorldRelief.Patch p)
+        {
+            int res = p.res, n = s.n, margin = (int)(n * Margin);
+            float own = n / 8192f;   // the softness is in metres, down to what a pixel can show
+            var land = WorldRelief.Blur(p.land, res, Math.Max(0.8f, Math.Min(1f, 0.7f + own)));
+            var high = WorldRelief.Blur(p.high, res, Math.Max(0.8f, 1.5f * own));
+            var wood = WorldRelief.Blur(p.wood, res, Math.Max(0.7f, 3.2f * own));
+            var deep = WorldRelief.Blur(p.deep, res, Math.Max(0.7f, 1.2f * own));
+            var round = WorldRelief.Blur(p.land, res, Math.Max(0.8f, 5f * own));
+            // an island smaller than the pen stays a dot
+            float most = 0f;
+            for (int q = 0; q < land.Length; q++) most = Math.Max(most, land[q]);
+            if (most < 0.7f && most > 0.01f) for (int q = 0; q < land.Length; q++) land[q] *= 0.7f / most;
+
+            for (int j = 1; j < res - 1; j++)
+            {
+                int y = p.y0 + j;
+                if (y < margin || y >= n - margin) continue;
+                int v = (int)(y / s.pen);
+                for (int i = 1; i < res - 1; i++)
+                {
+                    int x = p.x0 + i, q = j * res + i;
+                    if (x < margin || x >= n - margin || s.land[y * n + x] == 2) continue;
+                    float f = land[q], d = deep[q];
+                    if (f <= 0f && d < -11f && round[q] <= 0.003f) continue;
+                    int h = (int)(x / s.pen), at = (y * n + x) * 3;
+                    float on = MapMath.Saturate((f - 0.42f) / 0.16f);
+                    var c = new Tint(s.rgb[at], s.rgb[at + 1], s.rgb[at + 2]);
+                    if (on < 1f)
+                    {
+                        float edge = MapMath.Saturate((Math.Min(Math.Min(i, res - 1 - i), Math.Min(j, res - 1 - j)) - 1) / 8f);   // a shoal wider than the patch fades out
+                        float blot = s.noise[(v + 211 & Noise - 1) * Noise + (h + 401 & Noise - 1)] / 255f - 0.5f;
+                        c.To(Shoal, MapMath.Saturate((11f + d) / 8f) * (0.55f + 0.35f * blot) * (1f - on) * edge);
+                        c.To(Pen, round[q] * (1f - on) * 0.16f);
+                        if (on < 0.02f && s.hand.shoalLine)
+                        {
+                            float gx = (deep[q + 1] - deep[q - 1]) * 0.5f, gy = (deep[q + res] - deep[q - res]) * 0.5f;
+                            float away = Math.Abs(d + ShoalLine) / Math.Max(0.02f, (float)Math.Sqrt(gx * gx + gy * gy));
+                            if ((x + 2 * y) / 5 % 2 == 0) c.To(Pen, MapMath.Saturate(s.hand.line * 0.5f + 0.5f - away) * 0.6f * edge);
+                            if (s.hand.dots && d > -4.2f && Dot(x, y)) c.To(Pen, 0.5f);
+                        }
+                    }
+                    if (on > 0f)
+                    {
+                        // the ground on the same paper: its light and stains stay
+                        c.To(new Tint(c.r * Ground.r / Sea.r, c.g * Ground.g / Sea.g, c.b * Ground.b / Sea.b), on);
+                        float gx = (high[q + 1] - high[q - 1]) * 0.5f, gy = (high[q + res] - high[q - res]) * 0.5f;
+                        OnLand(ref c, s, h, v, high[q], (float)Math.Sqrt(gx * gx + gy * gy), wood[q], on, MapMath.Saturate((f - 0.75f) / 0.2f));
+                        if (on > 0.5f) s.land[y * n + x] = 1;
+                    }
+                    if (Math.Abs(f - 0.5f) < 0.45f)
+                    {
+                        float gx = (land[q + 1] - land[q - 1]) * 0.5f, gy = (land[q + res] - land[q - res]) * 0.5f;
+                        float away = Math.Abs(f - 0.5f) / Math.Max(0.03f, (float)Math.Sqrt(gx * gx + gy * gy));
+                        c.To(Pen, MapMath.Saturate(s.hand.coast * 0.5f + 0.5f - away) * 0.95f);
+                    }
+                    s.rgb[at] = B(c.r); s.rgb[at + 1] = B(c.g); s.rgb[at + 2] = B(c.b);
+                }
+            }
+        }
+
+        /// <summary>The shoals are dotted: one pixel in every square of 6, anywhere in it.</summary>
+        static bool Dot(int x, int y)
+        {
+            ulong a = MapHash.Hash((ulong)(x / 6), (ulong)(y / 6));
+            return x % 6 == (int)(a % 6) && y % 6 == (int)(a / 6 % 6);
         }
 
         static byte B(float v) => (byte)(v < 0f ? 0f : v > 255f ? 255f : v);
-
-        // ------------------------------------------------------------------ the pictures on the land
-
-        static void Pictures(Sheet s, IslandPassport isl, ulong seed)
-        {
-            bool sandy = isl.type == IslandArchetype.Cay || isl.type == IslandArchetype.Atoll || isl.type == IslandArchetype.Skerries;
-            bool high = !sandy && (isl.type == IslandArchetype.Mountain || isl.type == IslandArchetype.Ridge || isl.volcano || isl.peak > 260f);
-            var r = new MapRandom(seed);
-            float size = 1f + Math.Min(0.6f, isl.peak / 1600f);
-            if (isl.volcano) Mountain(s, s.X(isl.x), s.X(isl.z) - 8f * s.pen, 15f * size * s.pen, r, true);
-            Scatter(s, isl.x, isl.z, isl.radius, r, sandy ? 11f : high ? 20f : 16f, (x, y, d) =>
-            {
-                if (isl.volcano && Math.Abs(x - s.X(isl.x)) < 26f * s.pen && Math.Abs(y - s.X(isl.z)) < 20f * s.pen) return;
-                if (sandy) { if (d > 2.5f && r.Range(0f, 1f) < 0.55f) Palm(s, x, y, r); }
-                else if (high && d > 9f && r.Range(0f, 1f) < 0.8f) Mountain(s, x, y, r.Range(9f, 13f) * size * s.pen, r, false);
-                else if (d > 5f && r.Range(0f, 1f) < 0.6f) Tree(s, x, y, r);
-            });
-        }
-
-        static void MainlandPictures(WorldData w, Sheet s)
-        {
-            var r = new MapRandom(MapHash.Hash((ulong)(uint)w.seed, 0x3A1DUL));
-            Scatter(s, 0f, 0f, w.size * 0.5f, r, 40f, (x, y, d) =>
-            {
-                if (s.land[(int)y * s.n + (int)x] != 2 || d < 7f) return;
-                if (d > 19f && r.Range(0f, 1f) < 0.45f) Mountain(s, x, y, r.Range(13f, 21f) * s.pen, r, false);
-                else if (r.Range(0f, 1f) < 0.6f) Tree(s, x, y, r);
-            });
-        }
-
-        /// <summary>Points over the land within a circle, from north to south: what is nearer covers what is behind.</summary>
-        static void Scatter(Sheet s, float wx, float wz, float radius, MapRandom r, float step, Action<float, float, float> put)
-        {
-            r = new MapRandom(r.NextULong());   // its own numbers: the caller goes on with a copy of the same ones
-            float cx = s.X(wx), cy = s.X(wz), reach = radius * s.k;
-            step *= s.pen;
-            bool odd = false;
-            for (float y = cy + reach; y >= cy - reach; y -= step * 0.7f)
-            {
-                odd = !odd;
-                for (float x = cx - reach + (odd ? step * 0.5f : 0f); x <= cx + reach; x += step)
-                {
-                    float px = x + r.Range(-0.3f, 0.3f) * step, py = y + r.Range(-0.2f, 0.2f) * step;
-                    int i = (int)px, j = (int)py;
-                    if (i < 0 || j < 0 || i >= s.n || j >= s.n || s.land[j * s.n + i] == 0) continue;
-                    int edge = (int)(s.n * Margin + 22 * s.pen);   // whole pictures only, inside the frame
-                    if (i < edge || j < edge || i >= s.n - edge || j >= s.n - edge) continue;
-                    put(px, py, s.dist[j * s.n + i] == 255 ? Reach : s.dist[j * s.n + i] / 8f);
-                }
-            }
-        }
-
-        /// <summary>A hill drawn as on old charts: two slopes, the right one in shade; a volcano has a flat top and smoke.</summary>
-        static void Mountain(Sheet s, float x, float y, float h, MapRandom r, bool volcano)
-        {
-            float half = h * r.Range(0.62f, 0.8f), top = volcano ? h * 0.16f : 0f, lean = volcano ? 0f : r.Range(-0.12f, 0.12f) * h;
-            float px = x + lean, py = y + h;
-            for (int j = 0; j <= (int)h; j++)   // the paper inside: hides what is behind
-            {
-                float t = j / h, l = x - half + (px - top - x + half) * t, e = x + half + (px + top - x - half) * t, m = x + (px - x) * t;
-                for (int i = (int)Math.Ceiling(l); i <= e; i++)
-                    if (i > m) s.Blend(i, (int)y + j, 178f, 140f, 92f, 0.85f); else s.Blend(i, (int)y + j, 238f, 217f, 174f, 0.9f);
-            }
-            float bend = h * 0.07f;
-            s.Line(x - half, y, (x - half + px - top) * 0.5f + bend, (y + py) * 0.5f - bend, 1.5f, 0.85f);
-            s.Line((x - half + px - top) * 0.5f + bend, (y + py) * 0.5f - bend, px - top, py, 1.5f, 0.85f);
-            s.Line(px + top, py, (x + half + px + top) * 0.5f - bend, (y + py) * 0.5f - bend, 1.8f, 0.95f);
-            s.Line((x + half + px + top) * 0.5f - bend, (y + py) * 0.5f - bend, x + half, y, 1.8f, 0.95f);
-            for (int q = 1; q <= 2; q++)
-            {
-                float t = q / 3f;
-                s.Line(px + top + half * t * 0.55f, py - h * (0.2f + t * 0.5f), px + half * t * 0.75f, y + h * 0.1f, 1f, 0.5f);
-            }
-            if (!volcano) return;
-            s.Line(px - top, py, px + top, py - s.pen, 1.5f, 0.9f);
-            float sx = px, sy = py + 2f * s.pen;
-            for (int q = 0; q < 4; q++)
-            {
-                float nx = sx + (q % 2 == 0 ? 3f : -1.5f) * s.pen, ny = sy + 4f * s.pen;
-                s.Line(sx, sy, nx, ny, 2.2f + q * 0.7f, 0.42f - q * 0.07f);
-                sx = nx; sy = ny;
-            }
-        }
-
-        static void Tree(Sheet s, float x, float y, MapRandom r)
-        {
-            float p = s.pen, a = r.Range(2.2f, 3.2f) * p, line = 0.9f * p;
-            int box = (int)Math.Ceiling(4f * p), up = (int)(5f * p);
-            for (int j = -box; j <= box; j++)
-                for (int i = -box; i <= box; i++)
-                {
-                    float d = (float)Math.Sqrt(i * i + j * j);
-                    if (d <= a + 0.5f) s.Blend((int)x + i, (int)y + up + j, 142f, 138f, 84f, 0.75f * Math.Min(1f, a + 0.5f - d));
-                    if (Math.Abs(d - a) < line) s.Ink((int)x + i, (int)y + up + j, (i > 0 || j < 0 ? 0.75f : 0.4f) * Math.Min(1f, (line - Math.Abs(d - a)) / 0.9f));
-                }
-            s.Line(x, y, x, y + 5f * p - a, 1.2f, 0.8f);
-        }
-
-        static void Palm(Sheet s, float x, float y, MapRandom r)
-        {
-            float p = s.pen, tx = x + r.Range(-2f, 2f) * p, ty = y + 6f * p;
-            s.Line(x, y, tx, ty, 1.2f, 0.8f);
-            s.Line(tx, ty, tx - 3.4f * p, ty - 0.6f * p, 1.2f, 0.75f);
-            s.Line(tx, ty, tx + 3.4f * p, ty - 0.6f * p, 1.2f, 0.75f);
-            s.Line(tx, ty, tx - 2f * p, ty + 2.4f * p, 1.2f, 0.75f);
-            s.Line(tx, ty, tx + 2f * p, ty + 2.4f * p, 1.2f, 0.75f);
-        }
 
         // ------------------------------------------------------------------ the rose and the frame
 
@@ -342,7 +413,7 @@ namespace SailingGame.MapGen
 
         static void DrawWinds(Sheet s, Rose rose)
         {
-            float cx = s.X(rose.x), cy = s.X(rose.z), R = rose.radius * s.k;
+            float cx = s.At(rose.x), cy = s.At(rose.z), R = rose.radius * s.k;
             if (R < 12f * s.pen) return;
             for (int q = 0; q < 32; q++)   // the lines of the winds over the whole sea
             {
@@ -359,17 +430,15 @@ namespace SailingGame.MapGen
             foreach (var (at, width) in new[] { (a, 3f), (b, 2f), (c, 1.4f) })
             {
                 float e = n - 1 - at;
-                s.Line(at, at, e, at, width, 0.85f); s.Line(at, e, e, e, width, 0.85f);
-                s.Line(at, at, at, e, width, 0.85f); s.Line(e, at, e, e, width, 0.85f);
+                Side(at, at, e, at, width); Side(at, e, e, e, width); Side(at, at, at, e, width); Side(e, at, e, e, width);
             }
             float step = (n - 2 * a) / 40f;   // every 5 km another colour, as the degrees of a chart
             for (int q = 0; q < 40; q += 2)
                 for (int t = (int)(a + q * step); t < a + (q + 1) * step; t++)
-                    for (int d = (int)a; d < b; d++)
-                    {
-                        s.Ink(t, d, 0.7f); s.Ink(t, n - 1 - d, 0.7f);
-                        s.Ink(d, t, 0.7f); s.Ink(n - 1 - d, t, 0.7f);
-                    }
+                    for (int d = (int)a; d < b; d++) { Dark(t, d); Dark(t, n - 1 - d); Dark(d, t); Dark(n - 1 - d, t); }
+
+            void Side(float x0, float y0, float x1, float y1, float width) => s.Line(x0, y0, x1, y1, width, 0.85f);
+            void Dark(int x, int y) => s.Ink(x, y, 0.7f);
         }
     }
 }

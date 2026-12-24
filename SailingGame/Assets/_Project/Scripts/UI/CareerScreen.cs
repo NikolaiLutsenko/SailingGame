@@ -219,10 +219,55 @@ namespace SailingGame.UI
             Build();
         }
 
+        // ------------------------------------------------------------------ the map's picture ahead of time
+
+        /// <summary>The menu's first seconds are left to the menu.</summary>
+        const float AheadAfter = 3f;
+        Task<WorldData> lastWorld;   // of the last save, being read
+        bool lastDone;
+        float menuFor;
+        Task<WorldData> aheadWorld;  // the new career's, made while its name is typed
+        int aheadSeed;
+        bool aheadBegun;
+
+        /// <summary>In the menus the map's picture is painted before it is asked for (<see cref="CareerChartMaker"/>); a battle stops that.</summary>
+        void PaintAhead()
+        {
+            CareerChartMaker.Tidy();
+            if (!open && !MainMenu.IsOpen)
+            {
+                if (CareerChartMaker.Stop()) lastDone = false;   // from the start the next time
+                lastWorld = null;
+                menuFor = 0f;
+                return;
+            }
+            menuFor += Time.unscaledDeltaTime;
+            if (page == Page.New && open)
+            {
+                if (aheadBegun || aheadWorld == null || aheadWorld.Status != TaskStatus.RanToCompletion) return;
+                aheadBegun = true;
+                CareerChartMaker.Ahead(aheadWorld.Result);
+                return;
+            }
+            if (open && page != Page.Slots) return;
+            if (lastWorld != null)
+            {
+                if (!lastWorld.IsCompleted) return;
+                if (lastWorld.Status == TaskStatus.RanToCompletion && lastWorld.Result != null) CareerChartMaker.Ahead(lastWorld.Result);
+                lastWorld = null;
+            }
+            else if (!lastDone && menuFor > AheadAfter)
+            {
+                lastDone = true;
+                lastWorld = CareerChartMaker.LastWorld();
+            }
+        }
+
         // ------------------------------------------------------------------ every frame
 
         void Update()
         {
+            PaintAhead();
             if (!open || resuming >= 0f) return;
             if (SettingsWindow.IsOpen && !MainMenu.IsOpen && PadInput.Cancel()) SettingsWindow.Close();   // else the main menu does
             if (page == Page.Making)
@@ -370,6 +415,9 @@ namespace SailingGame.UI
             newSlot = slot;
             nameField.text = nameField.empty = "Кар'єра " + slot;
             seedField.text = "";
+            lastDone = aheadBegun = false;   // the last save's picture, if stopped, after coming back
+            int seed = aheadSeed = new System.Random().Next(1, 1000000000);
+            aheadWorld = Task.Run(() => { MapThreads.InBackground(); return WorldGenerator.Generate(seed, new WorldSettings()); });
             Go(Page.New);
             Listen(Keyboard.current);
         }
@@ -377,9 +425,10 @@ namespace SailingGame.UI
         void Make()
         {
             int seed = int.TryParse(seedField.text, NumberStyles.None, CultureInfo.InvariantCulture, out int typed)
-                ? typed : new System.Random().Next(1, 1000000000);
+                ? typed : aheadSeed;
             madeSince = Time.unscaledTime;
-            making = Task.Run(() => WorldGenerator.Generate(seed, new WorldSettings()));
+            making = seed == aheadSeed && aheadWorld != null ? aheadWorld : Task.Run(() => WorldGenerator.Generate(seed, new WorldSettings()));
+            aheadWorld = null;
             Go(Page.Making);
         }
 

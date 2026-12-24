@@ -23,15 +23,18 @@ namespace SailingGame.MapGen
 
         static readonly ParallelOptions all = new ParallelOptions();
         static readonly ParallelOptions few = new ParallelOptions { MaxDegreeOfParallelism = Few };
-        static readonly AsyncLocal<bool> background = new AsyncLocal<bool>();
+        static readonly AsyncLocal<ParallelOptions> background = new AsyncLocal<ParallelOptions>();   // null: every core
         static long hurryUntil;
 
         /// <summary>The options for a loop of the map's making on this thread (flows into its tasks and loops).</summary>
         public static ParallelOptions Options =>
-            background.Value && Stopwatch.GetTimestamp() >= Interlocked.Read(ref hurryUntil) ? few : all;
+            background.Value == null || (background.Value == few && Stopwatch.GetTimestamp() < Interlocked.Read(ref hurryUntil)) ? all : background.Value;
 
         /// <summary>The work begun on this thread from now on (its tasks and loops too) is made in the background.</summary>
-        public static void InBackground() => background.Value = true;
+        public static void InBackground() => background.Value = few;
+
+        /// <summary>The same with options of its own, which no hurry changes; their cores may be changed as it goes.</summary>
+        public static void InBackground(ParallelOptions own) => background.Value = own;
 
         /// <summary>Someone waits for a map: for the next <see cref="HurrySeconds"/> its loops take every core.</summary>
         public static void Hurry() =>
