@@ -55,8 +55,10 @@ Shader "Hidden/SailingGame/FarHorizon"
                     float t = max(d - along, 300.0), shore = clamp(v.w * 1000.0 - along, 200.0, t);
                     float cover = saturate(((v.x * d - eye) / t - slope) / px + 0.5);
                     // its foot sharp: a half-seen row hid the sea behind it by its depth, and was a strip of sky along the shore.
-                    // Upside down 2 rows past the water's line, for the ripples and the halved picture
-                    cover *= step(_FarFlip > 0.5 ? -2.0 * px : 0.0, slope + eye / shore);
+                    // Upside down up to 2 rows past the water's line, for the ripples and the halved picture, but no more than it
+                    // stands over it: of an island under the horizon there was a mirror and no island (#320)
+                    float past = _FarFlip > 0.5 ? clamp((v.x * d - eye) / t + eye / shore, 0.0, 2.0 * px) : 0.0;
+                    cover *= step(-past, slope + eye / shore);
                     // a low top before a farther island, both under the horizon: the same strip, the same cure
                     if (_FarFlip < 0.5 && slope < 0.0) cover = step(0.5, cover);
                     [branch] if (cover > 0.004)

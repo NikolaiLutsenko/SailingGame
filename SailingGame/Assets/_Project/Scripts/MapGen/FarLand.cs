@@ -81,7 +81,7 @@ namespace SailingGame.MapGen
                 Math.Max(Math.Abs(x - hole.x), Math.Abs(z - hole.z)) + radius < hole.half;
 
             /// <summary>The whole island as triangles about its middle: x, y, z and normal x, y, z per vertex, its cover
-            /// (rock, sand, grass, the light left in the valleys) and the indices.</summary>
+            /// (rock, sand, grass, the light left in the valleys), how wet it is with the highest ground round it, m, and the indices.</summary>
             public void Model(out float[] vertices, out byte[] cover, out float[] moist, out int[] indices)
             {
                 var at = new int[res * res];
@@ -99,7 +99,7 @@ namespace SailingGame.MapGen
                     }
                 vertices = new float[list.Count * 6];
                 cover = new byte[list.Count * 4];
-                moist = new float[list.Count];
+                moist = new float[list.Count * 2];
                 for (int n = 0; n < list.Count; n++)
                 {
                     int k = list[n], i = k % res, j = k / res;
@@ -109,7 +109,11 @@ namespace SailingGame.MapGen
                     int q = n * 6;
                     vertices[q] = x0 + i * cell - x; vertices[q + 1] = h[k]; vertices[q + 2] = z0 + j * cell - z;
                     vertices[q + 3] = -gx * up; vertices[q + 4] = up; vertices[q + 5] = -gz * up;
-                    moist[n] = wet[k] / 255f;
+                    moist[n * 2] = wet[k] / 255f;
+                    float top = h[k];
+                    for (int b = Math.Max(0, j - 3); b <= Math.Min(res - 1, j + 3); b++)
+                        for (int a = Math.Max(0, i - 3); a <= Math.Min(res - 1, i + 3); a++) top = Math.Max(top, h[b * res + a]);
+                    moist[n * 2 + 1] = top;
                     cover[n * 4] = rock[k]; cover[n * 4 + 1] = sand[k]; cover[n * 4 + 2] = grass[k]; 
                     float shut = 0f;   // how far it lies below the ground round it
                     for (int ring = 0; ring < 2; ring++)

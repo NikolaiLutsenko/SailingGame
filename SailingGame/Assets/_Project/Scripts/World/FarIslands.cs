@@ -339,7 +339,7 @@ namespace SailingGame.World
                     var wet = new Vector2[p.Length];
                     for (int i = 0; i < p.Length; i++)
                     {
-                        wet[i] = new Vector2(moist[i], 0f);
+                        wet[i] = new Vector2(moist[i * 2], moist[i * 2 + 1]);
                         p[i] = new Vector3(floats[i * 6], floats[i * 6 + 1], floats[i * 6 + 2]);
                         n[i] = new Vector3(floats[i * 6 + 3], floats[i * 6 + 4], floats[i * 6 + 5]);
                         c[i] = new Color32(cover[i * 4], cover[i * 4 + 1], cover[i * 4 + 2], cover[i * 4 + 3]);
