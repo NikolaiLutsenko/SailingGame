@@ -283,7 +283,7 @@ namespace SailingGame.Audio
         // ---------------------------------------------------------------- one-shots
 
         /// <summary>Plays a variation of <paramref name="id"/> at a point (3D) or, for 2D sounds, anywhere.</summary>
-        public void Play(string id, Vector3 position, float volume = 1f, float pitchScale = 1f, float delay = 0f)
+        public void Play(string id, Vector3 position, float volume = 1f, float pitchScale = 1f, float delay = 0f, float muffle = 0f)
         {
             if (bank == null || volume <= 0.001f) return;
             var e = bank.Get(id);
@@ -307,6 +307,7 @@ namespace SailingGame.Audio
             s.volume = e.volume * volume * Bus(e.bus);
             s.pitch = Random.Range(e.pitch.x, e.pitch.y) * pitchScale;
             ApplyDistance(s, e);
+            Muffle(s, muffle);
             double start = AudioSettings.dspTime + delay;
             s.PlayScheduled(start);
             v.id = e.id;
@@ -378,7 +379,8 @@ namespace SailingGame.Audio
         public void SetLoop(Object owner, string id, Vector3 position, float volume) => SetLoop(owner, id, position, volume, id);
 
         /// <summary>The same, keyed by <paramref name="key"/> but playing <paramref name="sound"/> (one sound in two roles per owner).</summary>
-        void SetLoop(Object owner, string key0, Vector3 position, float volume, string sound)
+        /// <param name="muffle">what is over this many Hz is lost behind a wall; 0 = nothing is</param>
+        void SetLoop(Object owner, string key0, Vector3 position, float volume, string sound, float muffle = 0f)
         {
             if (bank == null) return;
             var key = (owner != null ? owner.GetInstanceID() : 0, key0);
@@ -392,6 +394,7 @@ namespace SailingGame.Audio
                 s.clip = e.Pick();
                 s.loop = true;
                 ApplyDistance(s, e);
+                Muffle(s, muffle);
                 s.pitch = Random.Range(e.pitch.x, e.pitch.y);
                 s.volume = 0f;
                 if (s.clip.loadState == AudioDataLoadState.Loaded)
@@ -402,6 +405,18 @@ namespace SailingGame.Audio
             l.target = volume;
             l.touched = Time.frameCount;
             l.src.transform.position = l.entry.spatialBlend > 0.01f ? position : EarPosition;
+        }
+
+        /// <summary>A filter only on the sources that need it: the rest cost what they did.</summary>
+        static void Muffle(AudioSource s, float over)
+        {
+            if (!s.TryGetComponent(out AudioLowPassFilter f))
+            {
+                if (over <= 0f) return;
+                f = s.gameObject.AddComponent<AudioLowPassFilter>();
+            }
+            f.enabled = over > 0f;
+            if (over > 0f) f.cutoffFrequency = over;
         }
 
         void UpdateLoops()
@@ -624,6 +639,13 @@ namespace SailingGame.Audio
             using var perfTimer = SailingGame.Core.PerfTimer.Measure("Audio");
             PlaceEar();
             if (Time.unscaledTime >= nextScan) Scan();
+            if (InCabin)   // the scene under the career's map is not heard
+            {
+                CabinAmbience();
+                UpdateLoops();
+                AudioListener.volume = master * SailingGame.Core.GameSettings.Loudness;
+                return;
+            }
             RunScheduled();
             Whistles();
             Ambience();
@@ -762,6 +784,66 @@ namespace SailingGame.Audio
             // while the crew is at repairs, with their hammers and saws: Ships())
         }
 
+        // ---------------------------------------------------------------- the captain's cabin (the career's map, M22.13)
+
+        /// <summary>The career's weather as it is over the cabin.</summary>
+        public struct CabinWeather
+        {
+            /// <summary>m/s: the mean, and with its puffs.</summary>
+            public float wind, gust;
+            /// <summary>The rain's weak and heavy share, 0..1.</summary>
+            public float patter, pour;
+            /// <summary>The water along her side, 0..1.</summary>
+            public float way;
+        }
+        CabinWeather cabin;
+        int cabinFrame = -9;
+        bool InCabin => Time.frameCount - cabinFrame <= 1;
+        /// <summary>What is lost over these, Hz: the sea and the wind behind the side, the rain on the deck overhead.</summary>
+        const float BehindSide = 1100f, OnDeck = 2600f;
+
+        /// <summary>To be told every frame while the career's map is open: its weather is heard, not that of the scene under it.</summary>
+        public static void Cabin(in CabinWeather weather)
+        {
+            if (Instance == null) return;
+            Instance.cabin = weather;
+            Instance.cabinFrame = Time.frameCount;
+        }
+
+        public static void CabinThunder(bool near)
+        {
+            var a = Instance;
+            if (a == null) return;
+            if (near) a.Play("thunder_close", a.EarPosition, Random.Range(0.6f, 0.8f), 0.95f, Random.Range(0.3f, 1f), OnDeck);
+            else a.Play("thunder_far", a.EarPosition, Random.Range(0.35f, 0.55f), 0.9f, Random.Range(1.5f, 3f), BehindSide);
+        }
+
+        /// <summary>The same beds as on deck (M17.17), through the planks; the hull itself is near.</summary>
+        void CabinAmbience()
+        {
+            float rough = Band(roughSea, cabin.wind), storm = Band(stormSea, cabin.wind), strong = Band(strongWind, cabin.gust), gale = Band(stormWind, cabin.gust);
+            void Outside(string id, float volume, float over) => SetLoop(this, "cabin " + id, EarPosition, volume, id, over);
+            Outside("sea_loop", 0.75f * (1f - 0.7f * rough), BehindSide);
+            Outside("sea_rough_loop", rough * (1f - 0.6f * storm), BehindSide);
+            Outside("sea_storm_loop", storm, BehindSide);
+            Outside("wind_light_loop", 0.5f * Mathf.Clamp01(cabin.gust / Mathf.Max(1f, strongWind.x)) * (1f - strong), BehindSide);
+            Outside("wind_strong_loop", 0.9f * strong * (1f - 0.5f * gale), BehindSide);
+            Outside("wind_storm_loop", gale, BehindSide * 1.4f);
+            Outside("rain_light_loop", cabin.patter * (1f - 0.6f * cabin.pour), OnDeck);
+            Outside("rain_heavy_loop", cabin.pour, OnDeck);
+            Outside("hull_water_loop", 0.45f * cabin.way, OnDeck);
+            // The timbers creak now and then, oftener in a sea: a steady creak grates (the user, 2026-12-09, and again 2026-12-24)
+            float working = Mathf.InverseLerp(6f, 15f, cabin.wind), swell = Mathf.PerlinNoise(Time.unscaledTime * 0.17f, 3.7f);
+            float quiet = Mathf.Lerp(0.74f, 0.58f, working);
+            Outside("hull_creak_loop", 0.18f * working * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(quiet, quiet + 0.15f, swell)), OnDeck);
+
+            if (Time.unscaledTime < nextCabinGulls) return;
+            bool first = nextCabinGulls <= 0f;
+            nextCabinGulls = Time.unscaledTime + Random.Range(gullsEvery.x, gullsEvery.y) * (first ? 0.4f : 1f);
+            if (!first && strong < 0.3f && cabin.patter + cabin.pour < 0.2f) Play("gulls", EarPosition, Random.Range(0.35f, 0.7f), 1f, 0f, OnDeck);
+        }
+        float nextCabinGulls;
+
         static float Band(Vector2 band, float x) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(band.x, band.y, x));
 
         /// <summary>
@@ -770,6 +852,7 @@ namespace SailingGame.Audio
         /// </summary>
         void OnThunder(Lightning.Strike s)
         {
+            if (InCabin) return;
             var bolts = Lightning.Instance;
             Vector2 range = bolts != null ? bolts.distance : new Vector2(1500f, 10000f);
             float far = Mathf.InverseLerp(range.x, range.y, s.distance);

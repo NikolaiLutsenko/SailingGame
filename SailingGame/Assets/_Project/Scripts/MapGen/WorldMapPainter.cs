@@ -120,6 +120,7 @@ namespace SailingGame.MapGen
             foreach (var b in beasts) Draw(s, b);
             DrawWinds(s, rose);   // not over the beasts
             Frame(s);
+            Wear(s, w.seed);
             return s.rgb;
         }
 

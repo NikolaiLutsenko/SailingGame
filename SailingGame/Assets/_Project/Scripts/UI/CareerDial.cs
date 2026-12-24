@@ -19,7 +19,7 @@ namespace SailingGame.UI
         // What the weather shows now, eased
         float level, speed, rain, downpour, thunder, mist, thickFog;
         bool begun;
-        float course, fall, clock, drift, flash, nextBolt = 1.5f, boltSide = 1f, boltAt = 75f;
+        float course, fall, clock, drift, flash = 9f, boltSide = 1f, boltAt = 75f;
 
         readonly Material mat;
         RenderTexture picture;
@@ -120,6 +120,9 @@ namespace SailingGame.UI
             return picture;
         }
 
+        /// <summary>A bolt now (the cabin's lightning, <see cref="CareerCabin"/>).</summary>
+        public void Strike() { flash = 0f; boltSide = Random.value < 0.5f ? -1f : 1f; boltAt = Random.Range(60f, 190f); }
+
         void Ease(in CareerClimate now, float dt)
         {
             bool wet = PrecipitationRules.IsRain(now.fall), foggy = PrecipitationRules.IsFog(now.fall);
@@ -139,9 +142,7 @@ namespace SailingGame.UI
             course = (course + dt * Mathf.Lerp(0.7f, 2.0f, strength)) % (2000f * Mathf.PI);
             fall = (fall + dt * Mathf.Lerp(260f, 520f, downpour)) % 100000f;
             drift += dt * Mathf.Lerp(2f, 14f, strength);
-            // a bolt every few seconds: two flickers, then it fades
-            flash += dt;
-            if (thunder > 0.5f && (nextBolt -= dt) <= 0f) { flash = 0f; nextBolt = Random.Range(2.5f, 6f); boltSide = Random.value < 0.5f ? -1f : 1f; boltAt = Random.Range(60f, 190f); }
+            flash += dt;   // a bolt: two flickers, then it fades
         }
 
         void Set(float hour, int size)

@@ -85,8 +85,8 @@ namespace SailingGame.UI
         Label status, tip, scaleText, dayText;
         VisualElement tipBox, statusBox, cross;
         readonly CareerDial dial = new CareerDial();   // the weather and the hour, in the compass rose's place
-        Image dialView, lantern;
-        static Texture2D lanternPicture;
+        Image dialView, light, table;
+        readonly CareerCabin cabin = new CareerCabin();   // the light over it all, and what is heard
         Vector2 windShown;       // the pointer: where the wind blows, as long as it is strong, 0..1; eased
         bool windKnown;
         float u, laidZoom;
@@ -138,6 +138,7 @@ namespace SailingGame.UI
             picture = null;
             CareerChartMaker.Release(world);
             dial.Dispose();
+            cabin.Dispose();
         }
 
         /// <summary>Takes what the workers have made; true once, when the map can be shown.</summary>
@@ -250,10 +251,10 @@ namespace SailingGame.UI
             u = scale;
             laidZoom = 0f;
             names.Clear();
-            float min = MinZoom;
+            float min = Screen.height * 0.98f / world.size;   // the sheet fills the screen's height: the names are counted from it
             if (zoom <= 0f) zoom = zoomTo = Mathf.Min(MaxZoom, min * 2.6f);
-            zoom = Mathf.Clamp(zoom, min, MaxZoom);
-            zoomTo = Mathf.Clamp(zoomTo, min, MaxZoom);
+            zoom = Mathf.Clamp(zoom, MinZoom, MaxZoom);
+            zoomTo = Mathf.Clamp(zoomTo, MinZoom, MaxZoom);
 
             if (pinPicture == null || pinFor != u) { if (pinPicture != null) UnityEngine.Object.Destroy(pinPicture); pinPicture = PaintPin(); pinFor = u; }
             view = Ui.Box(root, null, "Map");
@@ -263,13 +264,14 @@ namespace SailingGame.UI
             sheet = Ui.Picture((VisualElement)null, picture);
             sheet.usageHints = UsageHints.DynamicTransform;
             view.Add(sheet);
+            // over the sheet, with a hole for it: things lie on the map's worn edges
+            table = Ui.Picture((VisualElement)null, CareerCabin.Table);
+            table.usageHints = UsageHints.DynamicTransform;
+            view.Add(table);
             marks = Ui.Box(null);
             marks.usageHints = UsageHints.GroupTransform;
             view.Add(marks);
             marks.Place(0f, 0f, 1f, 1f);
-            lantern = Ui.Picture((VisualElement)null, lanternPicture ??= PaintLantern());
-            lantern.usageHints = UsageHints.DynamicTransform;
-            view.Add(lantern);
             dialView = Ui.Picture((VisualElement)null, null);
             dialView.usageHints = UsageHints.DynamicTransform;
             view.Add(dialView);
@@ -303,6 +305,10 @@ namespace SailingGame.UI
             token = Ui.Picture((VisualElement)null, shipPicture ??= Resources.Load<Texture2D>("CareerDial/Ship"));
             token.usageHints = UsageHints.DynamicTransform;
             view.Add(token);
+            light = Ui.Picture((VisualElement)null, null);
+            light.usageHints = UsageHints.DynamicTransform;
+            view.Add(light);
+            light.Place(0f, 0f, Screen.width, Screen.height);
 
             cross = Ui.Box(view);   // the pad's aim: the middle of the screen
             float c = Mathf.Round(18f * u);
@@ -347,7 +353,8 @@ namespace SailingGame.UI
         float FlagUp => Mathf.Round(9f * PinU);
         float PinLeft => Mathf.Round(6f * PinU);
         float PinTop => Mathf.Round(38f * PinU);
-        float MinZoom => Screen.height * 0.98f / world.size;
+        /// <summary>From farthest the whole sheet is seen lying on the table.</summary>
+        float MinZoom => Screen.height * CareerCabin.PaperOnTable / world.size;
         float MaxZoom => Screen.height / Closest;
 
         Vector2 ToScreen(float x, float z) => new Vector2(Screen.width * 0.5f + (x - cx) * zoom, Screen.height * 0.5f - (z - cz) * zoom);
@@ -761,42 +768,9 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ drawing
 
-        /// <summary>The night's dark over the sheet, with the lantern's light round the ship: clear in the middle, full from the picture's edge.</summary>
-        static Texture2D PaintLantern()
-        {
-            const int n = 256;
-            var px = new Color32[n * n];
-            for (int j = 0; j < n; j++)
-                for (int i = 0; i < n; i++)
-                {
-                    float x = (i + 0.5f) / n * 2f - 1f, y = (j + 0.5f) / n * 2f - 1f, d = (x * x + y * y) * LanternReach * LanternReach;
-                    px[j * n + i] = new Color(0.07f, 0.05f, 0.08f, 1f - Mathf.Exp(-d));
-                }
-            var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { name = "Career lantern", hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
-            t.SetPixels32(px);
-            t.Apply(false, true);
-            return t;
-        }
-        /// <summary>The lantern's picture is this many times wider than its light.</summary>
-        const float LanternReach = 10f;
-
-        /// <summary>The weather dial, the day under it and the light the sheet lies in.</summary>
+        /// <summary>The weather dial and the day under it.</summary>
         void DrawDial(float hour, float dt)
         {
-            float night = CareerDial.Night(hour);
-            var paper = Color.Lerp(Color.white, new Color(1f, 0.95f, 0.84f), night);
-            if (sheet.tintColor != paper) sheet.tintColor = paper;
-            Vector2 s = ToScreen((float)career.x, (float)career.z);
-            float light = 0.335f * Screen.height, far = 2.4f * (Screen.width + Screen.height);   // over the screen's edges wherever she is
-            s = new Vector2(Mathf.Clamp(s.x, -3f * light, Screen.width + 3f * light), Mathf.Clamp(s.y, -3f * light, Screen.height + 3f * light));
-            lantern.Show(night > 0f);
-            if (night > 0f)
-            {
-                lantern.PlaceMoving(new Rect(s.x - far * 0.5f, s.y - far * 0.5f, far, far));
-                var dark = new Color(1f, 1f, 1f, 0.42f * night);
-                if (lantern.tintColor != dark) lantern.tintColor = dark;
-            }
-
             Vector2 mid = ToScreen(rose.x, rose.z);
             float radius = rose.radius * zoom, half = radius * CareerDial.Half;
             bool seen = mid.x > -half && mid.y > -half * 1.4f && mid.x < Screen.width + half && mid.y < Screen.height + half;
@@ -804,6 +778,7 @@ namespace SailingGame.UI
             int size = Mathf.RoundToInt(Mathf.Min(radius * 0.19f, 44f * u));
             dayText.Show(seen && size >= 9);
             if (!seen) return;
+            if (cabin.Struck) dial.Strike();
             dialView.Picture(dial.Draw(career.Climate, hour, half * 2f, dt));
             dialView.PlaceMoving(new Rect(mid.x - half, mid.y - half, half * 2f, half * 2f));
             if (size < 9) return;
@@ -880,10 +855,20 @@ namespace SailingGame.UI
             float side = world.size * zoom;
             Vector2 origin = ToScreen(0f, 0f);
             sheet.PlaceMoving(new Rect(origin.x - side * 0.5f, origin.y - side * 0.5f, side, side));
+            // the table round it: not seen once the sheet is over the whole screen
+            float tall = side / CareerCabin.PaperOnTable;
+            var lies = new Rect(origin.x - tall * CareerCabin.TableWide * 0.5f, origin.y - tall * 0.5f, tall * CareerCabin.TableWide, tall);
+            bool bare = origin.x - side * 0.5f > 0f || origin.y - side * 0.5f > 0f || origin.x + side * 0.5f < Screen.width || origin.y + side * 0.5f < Screen.height;
+            table.Show(bare);
+            if (bare) table.PlaceMoving(lies);
             marks.Move(origin.x, origin.y);   // not to whole pixels: the names would jump against the picture
             if (laidZoom != zoom) { laidZoom = zoom; Lay(); }
 
-            DrawDial((float)career.Hour, dt);
+            float hour = (float)career.Hour;
+            cabin.Tick(career.Climate, Sailing, dt);
+            light.Picture(cabin.Draw(hour, lies, bare));
+            light.style.backgroundColor = cabin.Tint;
+            DrawDial(hour, dt);
             float ship = ShipSide;
             ink.Clear();
             if (way != null)
