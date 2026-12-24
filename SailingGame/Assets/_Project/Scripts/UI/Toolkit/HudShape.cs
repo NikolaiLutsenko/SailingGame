@@ -161,6 +161,40 @@ namespace SailingGame.UI.Toolkit
             End(4, 6);
         }
 
+        /// <summary>
+        /// A straight stroke <paramref name="wide"/> px wide with smooth edges at any angle and between pixels: its colour fades out
+        /// over the pixel at its edge. For lines that turn or move; what lies on whole pixels is a <see cref="Fill(Rect, Color)"/>.
+        /// </summary>
+        public void Stroke(Vector2 a, Vector2 b, float wide, Color c)
+        {
+            float length = (b - a).magnitude;
+            if (length < 0.01f || wide <= 0f) return;
+            c.a *= Mathf.Min(1f, length) * Mathf.Min(1f, wide);   // thinner than a pixel: fainter, not wider
+            var col = C(c);
+            if (col.a == 0) return;
+            var clear = col;
+            clear.a = 0;
+            Begin(null, 8, 30);
+            int n = points.Count - runs[runs.Count - 1].v0;
+            Vector2 mid = (a + b) * 0.5f, along = (b - a) / length, across = new Vector2(-along.y, along.x);
+            void Ring(float grow, Color32 tint)
+            {
+                Vector2 x = along * Mathf.Max(0f, length * 0.5f + grow), y = across * Mathf.Max(0f, wide * 0.5f + grow);
+                Add(mid - x - y); Add(mid + x - y); Add(mid + x + y); Add(mid - x + y);
+                void Add(Vector2 p) { points.Add(new Vector3(p.x, p.y, Vertex.nearZ)); uvs.Add(Vector2.zero); colors.Add(tint); }
+            }
+            Ring(0.5f, clear);
+            Ring(-0.5f, col);
+            Tris(n + 4);
+            for (int k = 0; k < 4; k++)
+            {
+                int o = n + k, p = n + (k + 1) % 4;
+                corners.Add((ushort)o); corners.Add((ushort)p); corners.Add((ushort)(p + 4));
+                corners.Add((ushort)o); corners.Add((ushort)(p + 4)); corners.Add((ushort)(o + 4));
+            }
+            End(8, 30);
+        }
+
         void Tris(int n)
         {
             corners.Add((ushort)n); corners.Add((ushort)(n + 1)); corners.Add((ushort)(n + 2));

@@ -61,7 +61,7 @@ namespace SailingGame.UI
             public float leg;    // m from the stop before
         }
         readonly List<Stop> stops = new List<Stop>();   // still ahead
-        readonly Queue<(Vector2 to, Port port)> orders = new Queue<(Vector2, Port)>();
+        readonly List<(Vector2 to, Port port)> orders = new List<(Vector2, Port)>();   // not plotted yet
         Task<List<(float x, float z)>> plotting;
         Port plottingTo;
         bool stale;
@@ -259,7 +259,8 @@ namespace SailingGame.UI
                 m.port = p;
                 m.pin = Ui.Picture(marks, pinPicture);
                 var cloth = Ui.Picture(m.pin, ShipPennants.EnsignPicture(p.firstOwner));
-                cloth.Place(PinLeft + FlagX + 1f, PinTop - FlagUp - FlagH + 1f, FlagW - 2f, FlagH - 2f);
+                cloth.Place(PinLeft + FlagX + PinEdge, PinTop - FlagUp - FlagH + PinEdge, FlagW - 2f * PinEdge, FlagH - 2f * PinEdge);
+                m.pin.style.transformOrigin = new TransformOrigin(PinLeft, PinTop);   // its point stays in its place
             }
             foreach (var a in world.archipelagos)
             {
@@ -307,13 +308,22 @@ namespace SailingGame.UI
             }
         }
 
-        float FlagW => Mathf.Round(27f * u);
-        float FlagH => Mathf.Round(18f * u);
+        const float ShipLeast = 26f, ShipMost = 46f, ShipUsual = 32f;
+        /// <summary>The ship's side on the map, px. Small over the whole world, so the islands under her are seen; larger near by,
+        /// but far less than they grow. The way and the ports' pins grow as she does.</summary>
+        float ShipSide => Mathf.Lerp(ShipLeast, ShipMost, Mathf.InverseLerp(Mathf.Log(MinZoom), Mathf.Log(MaxZoom), Mathf.Log(zoom))) * u;
+
+        // a pin is painted at its largest and shown at PinScale of it
+        float PinU => u * ShipMost / ShipUsual;
+        float PinScale => ShipSide / (ShipMost * u);
+        float PinEdge => Mathf.Max(1f, PinU);
+        float FlagW => Mathf.Round(27f * PinU);
+        float FlagH => Mathf.Round(18f * PinU);
         // the pin's picture, px: its point is PinLeft from the left edge and PinTop from the top; the flag hangs FlagUp over the point
-        float FlagX => Mathf.Max(1f, Mathf.Round(u));
-        float FlagUp => Mathf.Round(9f * u);
-        float PinLeft => Mathf.Round(6f * u);
-        float PinTop => Mathf.Round(38f * u);
+        float FlagX => Mathf.Max(1f, Mathf.Round(PinU));
+        float FlagUp => Mathf.Round(9f * PinU);
+        float PinLeft => Mathf.Round(6f * PinU);
+        float PinTop => Mathf.Round(38f * PinU);
         float MinZoom => Screen.height * 0.98f / world.size;
         float MaxZoom => Screen.height / Closest;
 
@@ -355,16 +365,17 @@ namespace SailingGame.UI
             return t;
         }
 
-        /// <summary>A port's pin, stuck into the sheet: a steel needle with a brass head and the paper of its flag. The flag's cloth is put over it. Painted at the size it is shown.</summary>
+        /// <summary>A port's pin, stuck into the sheet: a steel needle with a brass head and the paper of its flag. The flag's cloth is put over it. Painted at the largest size it is shown.</summary>
         Texture2D PaintPin()
         {
+            float u = PinU, edge = PinEdge;
             float x0 = PinLeft, foot = Mathf.Round(2f * u), w = FlagW, h = FlagH, ball = 3.6f * u, needle = Mathf.Max(0.8f, 0.9f * u), left = FlagX, up = FlagUp, top = up + h + 1.5f * u;
             return PaintSmall("Career pin", Mathf.RoundToInt(PinLeft + FlagX + w), Mathf.RoundToInt(PinTop + foot), (px, py) =>
             {
                 float x = px - x0, y = py - foot;
                 Color c = Color.clear;
                 if (x >= left && x < left + w && y >= up && y < up + h)
-                    c = x < left + 1f || x >= left + w - 1f || y < up + 1f || y >= up + h - 1f ? new Color(Ink.r, Ink.g, Ink.b, 1f) : Paper;
+                    c = x < left + edge || x >= left + w - edge || y < up + edge || y >= up + h - edge ? new Color(Ink.r, Ink.g, Ink.b, 1f) : Paper;
                 if (y >= 0f && y < top && Mathf.Abs(x) < needle * Mathf.Clamp01(0.35f + y / (4f * u))) c = x < 0f ? new Color(0.62f, 0.60f, 0.56f) : new Color(0.24f, 0.22f, 0.20f);
                 return Over(c, Ball(x / ball, (y - top) / ball));
             });
@@ -443,6 +454,7 @@ namespace SailingGame.UI
                     heldAt = at;
                 }
                 if (free && !dragging) over = PortAt(at);
+                if (free && mouse.rightButton.wasPressedThisFrame) TakeBack(kb == null || !kb.shiftKey.isPressed);
                 if (mouse.leftButton.wasReleasedThisFrame)
                 {
                     if (held && !dragging && free) SailTo(at, over, kb != null && kb.shiftKey.isPressed);
@@ -475,6 +487,7 @@ namespace SailingGame.UI
                 if (z != 0f) Zoom(Mathf.Exp(z * dt * 2.5f), middle);
                 over = PortAt(middle);
                 if (PadInput.Take(pad.buttonSouth)) SailTo(middle, over, PadInput.LookHeld);   // L2 held: another stop
+                if (PadInput.Take(pad.rightStickButton)) TakeBack(!PadInput.LookHeld);   // L2 held: only the last stop
                 if (PadInput.Take(pad.buttonWest)) PauseOrGo();
                 if (PadInput.Take(pad.buttonNorth)) following = true;
                 if (PadInput.Take(pad.rightTrigger)) WantsIsland = Near >= 0;
@@ -512,11 +525,12 @@ namespace SailingGame.UI
 
         Port PortAt(Vector2 at)
         {
+            float s = PinScale, w = FlagW * s, h = FlagH * s, up = FlagUp * s;
             foreach (var m in names)
             {
                 if (m.port == null) continue;
                 Vector2 p = ToScreen(m.x, m.z);
-                var r = new Rect(p.x - 7f * u, p.y - FlagH - 11f * u, FlagW + 14f * u, FlagH + 18f * u);
+                var r = new Rect(p.x - 7f * u, p.y - h - up - 2f * u, w + 14f * u, h + up + 9f * u);
                 if (r.Contains(at)) return m.port;
             }
             return null;
@@ -574,12 +588,38 @@ namespace SailingGame.UI
         /// <summary>She leaves the map for the island: her course is over.</summary>
         public void Leave()
         {
-            orders.Clear();
-            stale = plotting != null;
-            way = null;
-            stops.Clear();
+            Forget();
             note = "";
             WantsIsland = false;
+        }
+
+        /// <summary>No course any more: she stands where she is.</summary>
+        void Forget()
+        {
+            orders.Clear();
+            stale = plotting != null;   // what is being plotted is not wanted any more
+            way = null;
+            stops.Clear();
+        }
+
+        /// <summary>Takes back the last place she was told to sail to, be its course plotted or not yet; <paramref name="all"/> —
+        /// every one. With none left she stands.</summary>
+        void TakeBack(bool all)
+        {
+            note = "";
+            bool sailed = way != null;
+            if (all) Forget();
+            else if (orders.Count > 0) orders.RemoveAt(orders.Count - 1);
+            else if (plotting != null && !stale) stale = true;
+            else if (stops.Count > 1)
+            {
+                int end = stops[stops.Count - 2].at + 1;
+                left -= stops[stops.Count - 1].leg;
+                way.RemoveRange(end, way.Count - end);
+                stops.RemoveAt(stops.Count - 1);
+            }
+            else Forget();
+            if (sailed && way == null) Save();   // as when she arrives
         }
 
         /// <summary>She is back on the map, where she sailed to.</summary>
@@ -597,14 +637,8 @@ namespace SailingGame.UI
         {
             Vector2 to = port != null ? new Vector2(port.site.anchorX, port.site.anchorZ) : ToWorld(at);
             note = "";
-            if (!append)
-            {
-                orders.Clear();
-                stale = plotting != null;   // what is being plotted is not wanted any more
-                way = null;                 // she waits for her new course
-                stops.Clear();
-            }
-            orders.Enqueue((to, port));
+            if (!append) Forget();   // she waits for her new course
+            orders.Add((to, port));
         }
 
         /// <summary>One course at a time: takes the finished one, starts the next.</summary>
@@ -619,7 +653,8 @@ namespace SailingGame.UI
                 stale = false;
             }
             if (plotting != null || orders.Count == 0) return;
-            var (to, port) = orders.Dequeue();
+            var (to, port) = orders[0];
+            orders.RemoveAt(0);
             plottingTo = port;
             float x = (float)career.x, z = (float)career.z;
             if (way != null) (x, z) = way[way.Count - 1];
@@ -703,10 +738,12 @@ namespace SailingGame.UI
             marks.Move(origin.x, origin.y);   // not to whole pixels: the names would jump against the picture
             if (laidZoom != zoom) { laidZoom = zoom; Lay(); }
 
+            float ship = ShipSide;
             ink.Clear();
             if (way != null)
             {
-                float dash = 11f * u, gap = 7f * u, wide = Mathf.Max(2f, 3f * u);
+                float pen = ship / ShipUsual;   // the way grows as she does
+                float dash = 11f * pen, gap = 7f * pen, wide = Mathf.Max(2f, 3f * pen);
                 // counted from the end: the dashes stay where they are while she sails over them
                 float phase = 0f;
                 for (int i = way.Count - 1; i >= next; i--)
@@ -717,16 +754,16 @@ namespace SailingGame.UI
                 foreach (var stop in stops)
                 {
                     Vector2 to = ToScreen(way[stop.at].x, way[stop.at].z);
-                    ink.Turned(new Rect(to.x - 11f * u, to.y - 2f * u, 22f * u, 4f * u), to, 45f, null, RedInk);
-                    ink.Turned(new Rect(to.x - 11f * u, to.y - 2f * u, 22f * u, 4f * u), to, -45f, null, RedInk);
+                    float arm = 11f * pen * 0.7071f;
+                    ink.Stroke(to - new Vector2(arm, arm), to + new Vector2(arm, arm), 4f * pen, RedInk);
+                    ink.Stroke(to - new Vector2(arm, -arm), to + new Vector2(arm, -arm), 4f * pen, RedInk);
                 }
             }
             DrawScale();
             ink.Done();
 
             Vector2 s = ToScreen((float)career.x, (float)career.z);
-            // small over the whole world, so the islands under her are seen; larger near by, but far less than they grow
-            float side0 = Mathf.Round(Mathf.Lerp(26f, 46f, Mathf.InverseLerp(Mathf.Log(MinZoom), Mathf.Log(MaxZoom), Mathf.Log(zoom))) * u);
+            float side0 = Mathf.Round(ship);
             token.PlaceMoving(new Rect(s.x - side0 * 0.5f, s.y - side0 * 0.5f, side0, side0));
             var turned = new Rotate(new Angle(career.heading, AngleUnit.Degree));
             if (token.style.rotate.value != turned) token.style.rotate = turned;
@@ -738,14 +775,13 @@ namespace SailingGame.UI
             float length = (b - a).magnitude, period = dash + gap;
             if (length < 0.01f) return phase;
             Vector2 d = (b - a) / length;
-            float turn = Mathf.Atan2(d.y, d.x) * Mathf.Rad2Deg;
             for (float t = -phase; t < length; t += period)
             {
                 float from = Mathf.Max(0f, t), to = Mathf.Min(length, t + dash);
                 if (to <= from) continue;
                 Vector2 m = a + d * ((from + to) * 0.5f);
                 if (m.x < -20f || m.y < -20f || m.x > Screen.width + 20f || m.y > Screen.height + 20f) continue;
-                ink.Turned(new Rect(m.x - (to - from) * 0.5f, m.y - wide * 0.5f, to - from, wide), m, turn, null, RedInk);
+                ink.Stroke(a + d * from, a + d * to, wide, RedInk);
             }
             return (phase + length) % period;
         }
@@ -766,18 +802,21 @@ namespace SailingGame.UI
         void Lay()
         {
             taken.Clear();
+            float s = PinScale, flagW = FlagW * s, flagH = FlagH * s, flagUp = FlagUp * s;
+            var grown = new Scale(new Vector2(s, s));
             foreach (var m in names)
                 if (m.port != null)
                 {
                     float px = Mathf.Round(m.x * zoom), py = Mathf.Round(-m.z * zoom);
-                    var f = new Rect(px + FlagX, py - FlagUp - FlagH, FlagW, FlagH);
+                    var f = new Rect(px + FlagX * s, py - flagUp - flagH, flagW, flagH);
                     m.pin.Place(px - PinLeft, py - PinTop, pinPicture.width, pinPicture.height);
+                    m.pin.style.scale = grown;
                     taken.Add(f);
                 }
             foreach (var m in names)
             {
                 float x = m.x * zoom, y = -m.z * zoom;
-                var r = m.port != null ? new Rect(x + FlagW + 5f * u, y - FlagUp - FlagH * 0.5f - m.height * 0.5f, m.width, m.height)
+                var r = m.port != null ? new Rect(x + flagW + 5f * u, y - flagUp - flagH * 0.5f - m.height * 0.5f, m.width, m.height)
                     : new Rect(x - m.width * 0.5f, m.below > 0f ? y + 2f * u : y - m.height * 0.5f, m.width, m.height);
                 bool shown = zoom >= m.from;
                 for (int i = 0; shown && i < taken.Count; i++) shown = !taken[i].Overlaps(r);
@@ -812,7 +851,7 @@ namespace SailingGame.UI
                 text = (goal != null ? $"До порту {goal.name}: " : "До цілі: ") + Far(first);
                 if (stops.Count > 1) text += $"  ·  усього {Far(left)}";
             }
-            else if (plotting != null) text = "Прокладаю курс…";
+            else if ((plotting != null && !stale) || orders.Count > 0) text = "Прокладаю курс…";
             else if (note.Length > 0) text = note;
             else
             {
