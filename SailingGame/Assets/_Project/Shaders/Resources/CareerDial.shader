@@ -34,6 +34,7 @@ Shader "Hidden/SailingGame/CareerDial"
             float4 _RainInk;      // rgb, w: how strong
             float4 _Bolts;        // x: the flash, 0..1, y: mirrored (-1), z: to the side
             float4 _Sea;          // rgb; w: density
+            float4 _SeaShine;   // rgb: the moonlight on the crests, w: how much of it
             float4 _SeaLook;      // x: the ink's strength, y: foam, z: how high it rolls, w: its course
             float4 _SeaOf;        // how much of each of the four seas
             float4 _Ship;         // x: its middle, y: up or down, zw: the sine and the cosine of its heel
@@ -157,6 +158,13 @@ Shader "Hidden/SailingGame/CareerDial"
                     float2 w = Sea(p);
                     float3 water = paper * (1.0 - saturate(_Sea.w * (1.0 + grain * 0.17)) * (1.0 - _Sea.rgb));
                     s = lerp(s, water * lerp(float3(0.14, 0.17, 0.24), 1.0, 1.0 - (1.0 - w.r) * _SeaLook.x), w.g);
+                    // by night the ink is as dark as the water: a thin light over each stroke and along the crests against the sky
+                    if (_SeaShine.w > 0.0)
+                    {
+                        float2 below = Sea(p + float2(0.0, 3.0)), above = Sea(p - float2(0.0, 3.0));
+                        float rim = saturate((w.r - below.r) * _SeaLook.x * 1.7) * below.g + 0.7 * saturate(w.g - above.g);
+                        s = lerp(s, _SeaShine.rgb, saturate(rim) * w.g * _SeaShine.w);
+                    }
                     s = lerp(s, paper, smoothstep(0.86, 0.97, w.r) * w.g * _SeaLook.y * smoothstep(H + 95.0, H + 60.0, p.y));
 
                     // the ship, 282 long: she turns about her waterline's middle

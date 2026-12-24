@@ -209,6 +209,7 @@ namespace SailingGame.UI
             float roll = Mathf.Lerp(1.2f, 7f, Mathf.InverseLerp(1.5f, 14f, speed));
             mat.SetVector("_SeaOf", seas);
             mat.SetVector("_Sea", water);
+            mat.SetVector("_SeaShine", new Vector4(0.66f, 0.72f, 0.84f, 0.85f * night * (1f - 0.15f * dull)));
             mat.SetVector("_SeaLook", new Vector4(Mathf.Lerp(WaterInk[n], WaterInk[n + 1], t), 0.6f * Mathf.InverseLerp(5.5f, 8.5f, speed), roll, course));
 
             // The ship rides the swell that is under her; in a storm she heels and carries two topsails
