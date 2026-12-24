@@ -59,8 +59,8 @@ namespace SailingGame.UI.Toolkit
             return l;
         }
 
-        /// <summary>A plain box (a line struck through a text).</summary>
-        public void Box(Rect r, Color color)
+        /// <summary>A plain box (a line struck through a text), its corners rounded by <paramref name="radius"/> px.</summary>
+        public void Box(Rect r, Color color, float radius = 0f)
         {
             if (root == null) return;
             VisualElement b;
@@ -70,6 +70,7 @@ namespace SailingGame.UI.Toolkit
             b.Show(true);
             b.PlaceMoving(r);
             b.Fill(color);
+            b.Round(radius);
         }
 
         /// <summary>How wide the text is at that size, px (padding included, as the GUI's CalcSize).</summary>

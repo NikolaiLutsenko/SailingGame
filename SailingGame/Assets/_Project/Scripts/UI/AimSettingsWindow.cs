@@ -68,7 +68,7 @@ namespace SailingGame.UI
             Styles();
             GUI.depth = -210;
 
-            const float w = 600f, pad = 30f, top = 64f, bottom = 80f, content = 640f;
+            const float w = 600f, pad = 30f, top = 64f, bottom = 80f, content = 780f;
             float inner = w - 2f * pad;
             float h = Mathf.Min(top + content + bottom, Screen.height - 20f);
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
@@ -83,21 +83,35 @@ namespace SailingGame.UI
             scroll = GUI.BeginScrollView(view, scroll, new Rect(0f, 0f, w - 20f, content));
             float y = 0f;
 
+            // The aim itself (#321): each keeps its own switches below
+            GUI.Label(new Rect(pad, y, inner, 28f), "Приціл", section);
+            y += 30f;
+            float aw = (inner - 6f) / 2f;
+            if (PadNav.Button(new Rect(pad, y, aw, rowH), "Аркадний", AimAssist.Arcade ? chosen : button)) AimAssist.Mode = AimAssist.AimMode.Arcade;
+            if (PadNav.Button(new Rect(pad + aw + 6f, y, aw, rowH), "Симуляційний (поки V2)", AimAssist.Arcade ? button : chosen)) AimAssist.Mode = AimAssist.AimMode.Sim;
+            y += rowH + 4f;
+            GUI.Label(new Rect(pad, y, inner, 34f), AimAssist.Arcade
+                ? "Навів — стрельнув: висота за снарядом, ПКМ міняє ширину зони (точка / пів борту / борт)."
+                : "Висота колесом, ПКМ закріплює зону, протягування задає її форму.", hint);
+            y += 40f;
+
             // The sets
             GUI.Label(new Rect(pad, y, inner, 28f), "Набори", section);
             y += 30f;
-            float bw = (inner - 12f) / 3f;
-            if (PadNav.Button(new Rect(pad, y, bw, rowH), "Усе", AimAssist.IsAll() ? chosen : button)) AimAssist.All();
-            if (PadNav.Button(new Rect(pad + bw + 6f, y, bw, rowH), "Мінімум", AimAssist.IsMinimum() ? chosen : button)) AimAssist.Minimum();
-            if (PadNav.Button(new Rect(pad + 2f * (bw + 6f), y, bw, rowH), "Без упередження", AimAssist.IsNoLead() ? chosen : button)) AimAssist.NoLead();
+            float bw = (inner - 18f) / 4f;
+            if (PadNav.Button(new Rect(pad, y, bw, rowH), "Типово", AimAssist.IsDefaults() ? chosen : button)) AimAssist.Defaults();
+            if (PadNav.Button(new Rect(pad + bw + 6f, y, bw, rowH), "Усе", AimAssist.IsAll() ? chosen : button)) AimAssist.All();
+            if (PadNav.Button(new Rect(pad + 2f * (bw + 6f), y, bw, rowH), "Мінімум", AimAssist.IsMinimum() ? chosen : button)) AimAssist.Minimum();
+            if (PadNav.Button(new Rect(pad + 3f * (bw + 6f), y, bw, rowH), "Без випередж.", AimAssist.IsNoLead() ? chosen : button)) AimAssist.NoLead();
             y += rowH + 4f;
-            GUI.Label(new Rect(pad, y, inner, 34f), "Без упередження: конус і дуга без відхилення від ходу корабля, шпиль ворога — по його центру.", hint);
+            GUI.Label(new Rect(pad, y, inner, 34f), "Без випередження: конус і дуга без відхилення від ходу корабля, шпиль ворога — по його центру.", hint);
             y += 40f;
 
             GUI.Label(new Rect(pad, y, inner, 28f), "Куди полетить", section);
             y += 30f;
             y = Toggle(pad, y, inner, AimAssist.Cone, "Конус залпу", v => AimAssist.Cone = v);
             y = Toggle(pad, y, inner, AimAssist.ConeLines, "Лінії конуса на воді й по кораблю", v => AimAssist.ConeLines = v);
+            y = Toggle(pad, y, inner, AimAssist.HitFill, "Заливка всього, у що влучить залп", v => AimAssist.HitFill = v);
             y = Toggle(pad, y, inner, AimAssist.SingleArc, "Дуга польоту одиночної гармати", v => AimAssist.SingleArc = v);
             y = Toggle(pad, y, inner, AimAssist.Drift, "Відхилення конуса й дуги від ходу корабля", v => AimAssist.Drift = v);
             const float nameW = 200f;

@@ -1952,6 +1952,16 @@ namespace SailingGame.Ship
         // range. PanelFade: the whole panel a little see-through
         const float PlanWidthOfScreen = 0.169f, PanelFade = 0.85f;
 
+        Rect panelAt;   // her panel with the name over it, screen px, y down; empty — not shown
+
+        /// <summary>A ship's panel is under this point (mouse px, y up): the aim leaves the cursor to the UI.</summary>
+        public static bool PanelBlocks(Vector2 mouseScreen)
+        {
+            var p = new Vector2(mouseScreen.x, Screen.height - mouseScreen.y);
+            foreach (var d in All) if (d != null && d.panelAt.Contains(p)) return true;
+            return false;
+        }
+
         /// <summary>Her HUD shows: the ship the camera follows, or the enemy the player has picked (M10.6); allies have none (2026-12-19).</summary>
         public bool InFocus
         {
@@ -2052,7 +2062,7 @@ namespace SailingGame.Ship
             // Two panels at most (2026-12-19, the user): the ship the camera follows in the lower-left corner, the picked
             // enemy in the lower-right, the same size (#220). #293: a ship's panel is made only once she is in focus
             bool shown = showStatus && cam != null && InFocus;
-            if (!shown) { view?.root.Show(false); return; }
+            if (!shown) { view?.root.Show(false); panelAt = default; return; }
             var v = View();
             if (v == null) return;
             v.root.Show(true);
@@ -2093,6 +2103,7 @@ namespace SailingGame.Ship
             float cx = px + plateW * 0.5f;
             // Everything of the panel from here is placed from the plate's corner
             v.root.Place(px, py, plateW, plateH);
+            panelAt = new Rect(px, py - nameH, plateW, plateH + nameH);
             v.plate.Place(0f, 0f, plateW, plateH);
             v.plate.Round(7f * u);
             v.plate.Fill(Faded(SailingGame.UI.ShipStatusPanel.PlateColor));

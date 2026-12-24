@@ -186,6 +186,141 @@ namespace SailingGame.Combat
         float pixelSize;
         SailingGame.UI.Toolkit.HudLabels labels;   // #293: the texts beside the marks, UI Toolkit
 
+        // ------------------------------------------------------------------ the arcade aim (#321)
+
+        // Point and shoot: nothing pinned, the guns always follow the aim; its height comes with the shot, RMB steps the
+        // zone's width. Out of the fan (over the sky too) the aim waits on the nearest edge and still fires
+        const float ArcadeRound = 3f, ArcadeGrape = 4f, ArcadeChain = 15f;   // m over the sea (user 2026-12-24)
+        const float ArcadeFar = 5000f;        // m: the cursor at or over the horizon points this far out
+        const float ArcadeEdge = 0.3f;        // deg: kept this far inside the traverse limit, so the end guns still bear
+        static readonly string[] WidthNames = { "a point", "half the side", "the whole side" };
+        static int arcadeWidth = 1;           // 0 a point, 1 half the side's gun span, 2 all of it; kept between battles
+        AimAssist.AimMode modeNow;
+
+        static bool Arcade => AimAssist.Arcade;
+
+        static float ArcadeHeight(AmmoType ammo) => ammo == null ? ArcadeRound
+            : ammo.kind == AmmoKind.Chain ? ArcadeChain : ammo.kind == AmmoKind.Grape ? ArcadeGrape : ArcadeRound;
+
+        // Close in the guns fire parallel, deck over deck: each laid on its own height, all met at one and crossed past it (user
+        // 2026-12-24). m from the ship to the aim: parallel up to ParallelFull, converged on the aim's height from ParallelEnd
+        const float ParallelFull = 100f, ParallelEnd = 200f;
+        float[] levelY = new float[0];
+
+        static float ParallelShare(float range) => Arcade ? 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(ParallelFull, ParallelEnd, range)) : 0f;
+
+        // Closer still round shot and grape go level, straight abeam, each gun at its own height (user 2026-12-24: over the last
+        // metres a small difference in height is a steep angle, they fired at the sky); chain goes on aiming up at the masts
+        const float LevelFull = 50f, LevelStart = 100f;
+
+        static float LevelShare(AmmoType ammo, float range) => Arcade && ammo != null && ammo.kind != AmmoKind.Chain
+            ? 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(LevelFull, LevelStart, range)) : 0f;
+
+        /// <summary>The aim's height with the level fire in it: toward where the middle gun's ball, fired level, is there.</summary>
+        float LevelOff(Broadside side, Vector3 water, float height)
+        {
+            var ammo = cannons.LoadedAmmo(side);
+            float share = LevelShare(ammo, Flat(water - transform.position));
+            int i = share > 0f ? MiddleGunIndex(side) : -1;
+            if (i < 0) return height;
+            var mid = cannons.cannons[i];
+            RangeYaw(mid, water, out float r, out float yaw);
+            float at = CalmHeight(mid, cannons.HeightAtRange(mid, ammo, 0f, yaw, Mathf.Max(r, 0f)));
+            return float.IsInfinity(at) || float.IsNaN(at) ? height : Mathf.Lerp(height, Mathf.Max(at, 0.3f), share);
+        }
+
+        /// <summary>How far over the aim's height each firing gun of the side is laid (<see cref="levelY"/>), for an aim point in
+        /// the ship's frame: its muzzle's height off the side's mean one, by <see cref="ParallelShare"/>; none under the sea.</summary>
+        void Levels(Broadside side, Vector3 c)
+        {
+            int len = cannons.cannons.Length;
+            if (levelY.Length != len) levelY = new float[len];
+            System.Array.Clear(levelY, 0, len);
+            float share = ParallelShare(Flat(c));
+            if (share <= 0f) return;
+            float sum = 0f, low = float.MaxValue;
+            int n = 0;
+            for (int i = 0; i < len; i++)
+            {
+                var g = cannons.cannons[i];
+                if (g.side != side || g.pivot == null || !cannons.CanFire(i)) continue;
+                levelY[i] = CalmHeight(g, g.MuzzlePosition.y);
+                sum += levelY[i]; low = Mathf.Min(low, levelY[i]); n++;
+            }
+            if (n == 0) return;
+            float mean = sum / n, lift = Mathf.Max(0f, 0.3f - (c.y + (low - mean) * share));   // all raised together: still parallel
+            for (int i = 0; i < len; i++)
+            {
+                var g = cannons.cannons[i];
+                if (g.side != side || g.pivot == null || !cannons.CanFire(i)) continue;
+                levelY[i] = (levelY[i] - mean) * share + lift;
+            }
+        }
+
+        // The width picked, under the ring: a dot, a dash, a longer dash, round-ended (user 2026-12-24: the zone's own width
+        // changes with the place in the fan, so it does not tell). px
+        const float WidthMarkSize = 4f, WidthMarkGap = 8f;
+        static readonly float[] WidthMarkLength = { 4f, 11f, 21f };
+
+        void WidthMark(float x, float y)
+        {
+            float w = WidthMarkLength[arcadeWidth], h = WidthMarkSize;
+            var r = new Rect(Mathf.Round(x - 0.5f * w), Mathf.Round(y), w, h);
+            labels.Box(new Rect(r.x - 1f, r.y - 1f, w + 2f, h + 2f), new Color(0f, 0f, 0f, 0.55f), 0.5f * h + 1f);
+            labels.Box(r, KeyColor, 0.5f * h);
+        }
+
+        /// <summary>The height asked for; the arcade aim's own is never shown as missed (the player did not set it).</summary>
+        float WantedHeight => Arcade ? shownHeight : setHeight;
+
+        /// <summary>The sides' shapes as the mode has them, the locks laid anew with them.</summary>
+        void ResetShapes(float sea)
+        {
+            for (int s = 0; s < 2; s++)
+            {
+                var side = (Broadside)s;
+                shapes[s] = Arcade ? BaseShape(side) * arcadeWidth : BaseShape(side);   // the base: half the span across
+                if (locks[s].set) Commit(side, BuildLock(side, locks[s].c, shapes[s], sea), sea, true);
+            }
+        }
+
+        /// <summary>The aim switched in the settings: nothing pinned or half drawn is left of the other one.</summary>
+        void SwitchMode(float sea)
+        {
+            modeNow = AimAssist.Mode;
+            pressing = dragShown = false;
+            pinned[0] = pinned[1] = false;
+            setHeight = 0f;
+            solvedTime = float.NegativeInfinity;
+            ResetShapes(sea);
+            Debug.Log($"[GunLaying] the aim: {modeNow}");
+        }
+
+        void NextWidth(float sea)
+        {
+            arcadeWidth = (arcadeWidth + 1) % WidthNames.Length;
+            ResetShapes(sea);
+            Debug.Log($"[GunLaying] the zone's width: {WidthNames[arcadeWidth]}");
+        }
+
+        /// <summary>Where the cursor points on the flat sea. The arcade aim: at or over the horizon too, far out that way.</summary>
+        bool CursorWater(Vector2 pos, float sea, out Vector3 water)
+        {
+            Ray ray = cam.ScreenPointToRay(pos);
+            bool down = ray.direction.y < -1e-4f;
+            water = down ? ray.origin + ray.direction * ((sea - ray.origin.y) / ray.direction.y) : Vector3.zero;
+            if (!Arcade) return down;
+            if (down && Flat(water - ray.origin) <= ArcadeFar) return true;
+            Vector3 flat = new Vector3(ray.direction.x, 0f, ray.direction.z);
+            if (flat.sqrMagnitude < 1e-6f) return false;
+            water = ray.origin + flat.normalized * ArcadeFar;
+            water.y = sea;
+            return true;
+        }
+
+        /// <summary>The aim held in the side's fan and its reach.</summary>
+        Vector3 HoldInFan(Broadside side, Vector3 p) => ClampToFan(side, p, fanOuter * ReachShare, Arcade);
+
         // ------------------------------------------------------------------ the battle
 
         /// <summary>A battle starts (BattleManager): on — the player's ship gets it, every gun at 0° / 0°; off — gone.</summary>
@@ -232,6 +367,8 @@ namespace SailingGame.Combat
             LayBase(Broadside.Port, sea);
             LayBase(Broadside.Starboard, sea);
             setHeight = 0f;
+            modeNow = AimAssist.Mode;
+            ResetShapes(sea);
             hasCandidate = hadCandidate = hasDeckPoint = false;
             pressing = dragShown = false;
             singleGun = -1;
@@ -321,6 +458,7 @@ namespace SailingGame.Combat
             // locked point is the side's aim (convergence, M5.6, sees it ride with the ship)
             bool onDeck = shipCamera != null && shipCamera.Mode == SailingGame.CameraControl.CameraMode.Aim;
             EnsureArrays();
+            if (modeNow != AimAssist.Mode) SwitchMode(sea);
             // The cone stays until the broadside's last ball is down: when the last gun has fired, its flight to the water
             // (its order, no spread) from now
             if (coneOn)
@@ -334,6 +472,13 @@ namespace SailingGame.Combat
             {
                 if (!locks[s].set) continue;
                 var side = (Broadside)s;
+                // The arcade aim: another shot loaded — its height, on the side not aimed at now too
+                if (Arcade && solvedAmmo[s] != cannons.LoadedAmmoIndex(side) &&
+                    World(new Vector3(locks[s].c.x, 0f, locks[s].c.z), sea) is var under && Limits(side, under, out float lowest, out float highest))
+                {
+                    locks[s].c.y = LevelOff(side, under, HoldHeight(ArcadeHeight(cannons.LoadedAmmo(side)), lowest, highest));
+                    locks[s].version = ++lockCounter;
+                }
                 if (solvedVersion[s] != locks[s].version || solvedAmmo[s] != cannons.LoadedAmmoIndex(side)) Order(side, sea);
                 AimAt(side, LockCentre(locks[s], sea));
                 UpdateLanding(side, sea);   // the locked centre (not the fitted / shifted zone's)
@@ -412,7 +557,7 @@ namespace SailingGame.Combat
             }
             else
             {
-                free = !windows && PointerFree(pos);
+                free = !windows && !WindowOpen() && PointerFree(pos);
                 // The system cursor hidden while RMB is held and inside a side's fan (the aim marks are the cursor); shown over
                 // the UI, outside the fans and out of battle (user 2026-12-14). Hysteresis at the fan's edge: hidden once the
                 // whole cross of CursorEdgePixels round the cursor is in, shown once none of it is
@@ -425,9 +570,9 @@ namespace SailingGame.Combat
             // Wheel without Ctrl / Shift: the height, HeightStep a notch
             var kb = Keyboard.current;
             float sv = mouse.scroll.ReadValue().y;
-            if (free && Mathf.Abs(sv) > 0.01f && (kb == null || (!kb.ctrlKey.isPressed && !kb.shiftKey.isPressed)))
+            if (!Arcade && free && Mathf.Abs(sv) > 0.01f && (kb == null || (!kb.ctrlKey.isPressed && !kb.shiftKey.isPressed)))
                 setHeight = Mathf.Clamp(setHeight + Mathf.Sign(sv) * HeightStep, 0f, MaxAimHeight);
-            if (free && padLook)   // the pad: L2 + D-pad up / down, a notch each
+            if (!Arcade && free && padLook)   // the pad: L2 + D-pad up / down, a notch each
             {
                 if (SailingGame.Core.PadInput.Take(gp.dpad.up)) setHeight = Mathf.Clamp(setHeight + HeightStep, 0f, MaxAimHeight);
                 if (SailingGame.Core.PadInput.Take(gp.dpad.down)) setHeight = Mathf.Clamp(setHeight - HeightStep, 0f, MaxAimHeight);
@@ -444,27 +589,32 @@ namespace SailingGame.Combat
             }
             else if (looking) hasCandidate = hadCandidate;
             else if (gp != null) hasCandidate = PadPoint(free ? padStick : Vector2.zero, sea);
-            else if (cam.ScreenPointToRay(pos) is var ray && ray.direction.y < -1e-4f)   // not above the horizon
+            else if (CursorWater(pos, sea, out Vector3 water))
             {
-                Vector3 water = ray.origin + ray.direction * ((sea - ray.origin.y) / ray.direction.y);
                 candSide = Facing(water);
                 // Over the own ship the aim is gone; elsewhere it stays in the zone: past its edge or reach it waits on the
                 // edge where the cursor left it (user 2026-12-14)
-                hasCandidate = candSide != Broadside.Other && !InOwnHull(water);
+                hasCandidate = candSide != Broadside.Other && (Arcade || !InOwnHull(water));
                 if (hasCandidate)
                 {
-                    candidate = transform.position + Heading() * ClampToFan(candSide, ToShip(water), fanOuter * ReachShare);
+                    candidate = transform.position + Heading() * HoldInFan(candSide, ToShip(water));
                     candidate.y = sea;
                 }
             }
             hadCandidate = hasCandidate;
+            // Over the UI the cursor is the UI's: no aim, though a fan lies under it (user 2026-12-24)
+            if (!free && !onDeck && gp == null && !looking) hasCandidate = false;
             if (hasCandidate)
             {
+                if (Arcade) setHeight = ArcadeHeight(cannons.LoadedAmmo(candSide));
                 SolveReach(sea);
+                // The arcade aim: RMB (the pad's R3) steps the zone's width, nothing is pinned
+                if (Arcade && free && !looking &&
+                    (mouse.rightButton.wasPressedThisFrame || (gp != null && SailingGame.Core.PadInput.Take(gp.rightStickButton)))) NextWidth(sea);
                 // RMB press: lock (pin) the point (in the active pause too: it is an order) — a click ends there, and a click
                 // on a pinned side unpins it (its zone follows the crosshair again); dragged, the release sets the side's new
                 // shape (below), pinned. LMB: one gun at the crosshair (Q / E: the broadside into the zone)
-                if (free && !looking && mouse.rightButton.wasPressedThisFrame)
+                if (!Arcade && free && !looking && mouse.rightButton.wasPressedThisFrame)
                 {
                     pressUnpins = pinned[(int)candSide];
                     pinned[(int)candSide] = true;
@@ -477,7 +627,7 @@ namespace SailingGame.Combat
                     endSolveTime = float.NegativeInfinity;
                 }
                 // the pad's R3: a click of RMB — pin the point here; on a pinned side, unpin it
-                if (gp != null && free && !looking && !pressing && SailingGame.Core.PadInput.Take(gp.rightStickButton))
+                if (!Arcade && gp != null && free && !looking && !pressing && SailingGame.Core.PadInput.Take(gp.rightStickButton))
                 {
                     bool unpin = pinned[(int)candSide];
                     pinned[(int)candSide] = true;
@@ -553,8 +703,8 @@ namespace SailingGame.Combat
             padPoint.y = 0f;
             Vector3 world = World(padPoint, sea);
             candSide = Facing(world);
-            if (candSide == Broadside.Other || InOwnHull(world)) return false;
-            padPoint = ClampToFan(candSide, padPoint, fanOuter * ReachShare);
+            if (candSide == Broadside.Other || (!Arcade && InOwnHull(world))) return false;
+            padPoint = HoldInFan(candSide, padPoint);
             candidate = World(padPoint, sea);
             return true;
         }
@@ -579,7 +729,7 @@ namespace SailingGame.Combat
         /// </summary>
         /// <summary>A side's lock drawn: pinned, or following the crosshair while the cursor is over that side's fan (user
         /// 2026-12-14: the aim not pinned hidden once the mouse leaves the fan).</summary>
-        bool Shown(int s) => pinned[s] || (cursorInFan && hasCandidate && (int)candSide == s) || (pressing && s == (int)dragSide);
+        bool Shown(int s) => pinned[s] || ((cursorInFan || Arcade) && hasCandidate && (int)candSide == s) || (pressing && s == (int)dragSide);
 
         void FollowCrosshair(float sea)
         {
@@ -589,7 +739,7 @@ namespace SailingGame.Combat
             int s = (int)candSide;
             Vector3 centre = ClampToFan(candSide, ToShip(candidate));
             centre.y = shownHeight;
-            if (locks[s].set && (locks[s].c - centre).sqrMagnitude < 0.09f) return;
+            if (locks[s].set && (locks[s].c - centre).sqrMagnitude < 0.09f && Mathf.Abs(locks[s].shape.x - shapes[s].x) < 0.01f) return;
             followTime = now;
             Commit(candSide, BuildLock(candSide, centre, shapes[s], sea), sea, true);
         }
@@ -791,7 +941,7 @@ namespace SailingGame.Combat
 
         static bool PointerFree(Vector2 p) =>
             !SailingGame.UI.GameMenu.Blocks(p) && !SailingGame.UI.BattleMinimap.Blocks(p) && !SailingGame.UI.CrewOrdersHud.Blocks(p) && !SailingGame.UI.CareerVoyage.Blocks(p) &&
-            !SailingGame.UI.CheckListPanel.Blocks(p) && !SailingGame.UI.WeatherOverlay.Blocks(p) && !SailingGame.UI.BattleSummaryWindow.Blocks(p);
+            !SailingGame.UI.CheckListPanel.Blocks(p) && !SailingGame.UI.AmmoHud.Blocks(p) && !ShipDamage.PanelBlocks(p) && !SailingGame.UI.WeatherOverlay.Blocks(p) && !SailingGame.UI.BattleSummaryWindow.Blocks(p);
 
         void AimAt(Broadside side, Vector3 p)
         {
@@ -887,7 +1037,12 @@ namespace SailingGame.Combat
         /// <summary>The set height held between the floor and the ceiling. The same in the frames between two workings-out
         /// (they used to skip the floor, so near the side the point jumped between 0 and the floor every few frames, user
         /// 2026-12-14); a floor under <see cref="FloorDeadband"/> m (the gun's heave on the waves) is not held at all.</summary>
-        float ShownHeight() => outOfReach ? 0f : HoldHeight(setHeight, floorHeight, ceiling);
+        float ShownHeight()
+        {
+            if (outOfReach) return 0f;
+            float h = HoldHeight(setHeight, floorHeight, ceiling);
+            return Arcade ? LevelOff(candSide, candidate, h) : h;
+        }
 
         static float HoldHeight(float h, float floor, float ceil) =>
             Mathf.Clamp(h, floor > FloorDeadband ? Mathf.Min(floor, ceil) : 0f, ceil);
@@ -909,6 +1064,16 @@ namespace SailingGame.Combat
             // now (the floor near the side used to jump 0 ↔ 1–2 m with every wave, user 2026-12-14)
             hi = CalmHeight(top, hi);
             lo = CalmHeight(low, lo);
+            // Fired parallel, the aim is where the middle of the side lands: no lower than its guns can go
+            float share = ParallelShare(Flat(water - transform.position));
+            int middle = share > 0f ? MiddleGunIndex(side) : -1;
+            if (middle >= 0)
+            {
+                var mid = cannons.cannons[middle];
+                RangeYaw(mid, water, out r, out y);
+                float at = CalmHeight(mid, cannons.HeightAtRange(mid, ammo, lim.x, y, r));
+                if (!float.IsInfinity(at) && !float.IsNaN(at)) lo = Mathf.Max(lo, Mathf.Lerp(lo, at, share));
+            }
             if (float.IsInfinity(hi) || float.IsNaN(hi) || hi < 0f) return false;
             ceil = hi;
             floor = float.IsInfinity(lo) || float.IsNaN(lo) ? 0f : Mathf.Max(0f, lo);
@@ -963,10 +1128,12 @@ namespace SailingGame.Combat
 
         /// <summary>The deck view frees the cursor (and stops aiming) over these: the menu, any window, the active pause, the
         /// battle's summary (the check list does not).</summary>
-        static bool DeckHeld() =>
+        static bool DeckHeld() => WindowOpen() || SailingGame.UI.WeatherOverlay.IsOpen || SailingGame.UI.ActivePause.On;
+
+        static bool WindowOpen() =>
             SailingGame.UI.GameMenu.IsOpen || SailingGame.UI.SettingsWindow.IsOpen || SailingGame.UI.CaptainBuilderWindow.IsOpen ||
-            SailingGame.UI.MainMenu.IsOpen || SailingGame.UI.CareerScreen.IsOpen || SailingGame.UI.BattleSummaryWindow.IsOpen || SailingGame.UI.WeatherOverlay.IsOpen ||
-            SailingGame.UI.ActivePause.On || SailingGame.UI.SnapshotEditor.Busy;
+            SailingGame.UI.MainMenu.IsOpen || SailingGame.UI.CareerScreen.IsOpen || SailingGame.UI.BattleSummaryWindow.IsOpen ||
+            SailingGame.UI.SnapshotEditor.Busy;
 
         /// <summary>The deck view's OS cursor: hidden and locked (on) or back as it was (off, only if we locked it). Not while
         /// the camera looks round: it holds the cursor itself, and lets it go when done (then it is locked again here).</summary>
@@ -1023,7 +1190,7 @@ namespace SailingGame.Combat
             deckPoint.y = 0f;
             candSide = Facing(World(deckPoint, sea));
             if (candSide == Broadside.Other) return false;
-            deckPoint = ClampToFan(candSide, deckPoint, fanOuter * ReachShare);   // kept clamped: it waits on the edge
+            deckPoint = HoldInFan(candSide, deckPoint);   // kept clamped: it waits on the edge
             candidate = World(deckPoint, sea);
             return true;
         }
@@ -1162,6 +1329,32 @@ namespace SailingGame.Combat
             return full;
         }
 
+        struct EasedBox { public int frame; public float x0, x1, y0, y1; }
+        readonly EasedBox[] easedBoxes = new EasedBox[4];   // side × (as aimed, where the balls land)
+
+        /// <summary>The arcade aim's box: its size, taken <see cref="ZonePace"/> times a second, eased every frame (#321: the
+        /// fill jumped with it). Not drawn last frame — as it is.</summary>
+        Box Eased(Box b, int k)
+        {
+            var e = easedBoxes[k];
+            if (e.frame == Time.frameCount - 1)
+            {
+                b.x0 = Mathf.Lerp(e.x0, b.x0, Ease); b.x1 = Mathf.Lerp(e.x1, b.x1, Ease);
+                b.y0 = Mathf.Lerp(e.y0, b.y0, Ease); b.y1 = Mathf.Lerp(e.y1, b.y1, Ease);
+            }
+            easedBoxes[k] = new EasedBox { frame = Time.frameCount, x0 = b.x0, x1 = b.x1, y0 = b.y0, y1 = b.y1 };
+            return b;
+        }
+
+        /// <summary>A side's box carried to another aim point near its own (ship frame), its size kept.</summary>
+        Box Moved(Box b, Broadside side, Vector3 c, float sea)
+        {
+            b.P = World(c, sea);
+            Face(side, b.P);
+            b.centre = Bend(b.P, 0.5f * (b.x0 + b.x1)) + Vector3.up * (0.5f * (b.y0 + b.y1));
+            return b;
+        }
+
         /// <summary>
         /// The zone of a lock (aim point c, ship frame, and its shape): each live gun's own point of the shape, turned no more
         /// than ±traverseLimit off its line of fire (as LayFor lays it), so inside the fan; the box round all of them, held
@@ -1177,6 +1370,7 @@ namespace SailingGame.Combat
             var f = Frame(side);
             if (!f.ok) return b;
             Places(side, shape, effX, effY);
+            Levels(side, c);
             float T = cannons.TraverseLimit;
             bool any = false;
             int order = 0;   // the gun's place in the broadside's ripple (bow to stern, the guns that fire)
@@ -1186,7 +1380,7 @@ namespace SailingGame.Combat
             {
                 var g = cannons.cannons[i];
                 if (g.side != side || g.pivot == null || !cannons.CanFire(i)) continue;
-                Vector3 p = ShapePoint(side, c, f, shape.x * effX[i], shape.y * effY[i], sea);
+                Vector3 p = ShapePoint(side, c, f, shape.x * effX[i], shape.y * effY[i] + levelY[i], sea);
                 Vector3 m = g.MuzzlePosition, to = p - m;
                 to.y = 0f;
                 float yaw = to.sqrMagnitude > 1e-4f ? Mathf.Clamp(Vector3.SignedAngle(cannons.FireLine(g), to, Vector3.up), -T, T) : 0f;
@@ -1426,8 +1620,10 @@ namespace SailingGame.Combat
         /// <summary>
         /// Into the side's fan (its guns from the foremost to the aftmost, each turned up to the traverse limit): along the
         /// side, at that distance out, no farther than the end guns reach; at least <see cref="MinOut"/> out.
+        /// <paramref name="radial"/> (the arcade aim): past the reach the bearing is kept, and the fan's far corners are held
+        /// where every gun of the side still reaches, so the aim on the edge fires.
         /// </summary>
-        Vector3 ClampToFan(Broadside side, Vector3 p, float maxOut = 0f)
+        Vector3 ClampToFan(Broadside side, Vector3 p, float maxOut = 0f, bool radial = false)
         {
             Quaternion inv = Quaternion.Inverse(Heading());
             Vector3 refPos = Vector3.zero, dir = Vector3.zero;
@@ -1453,10 +1649,27 @@ namespace SailingGame.Combat
                 float a = Vector3.Dot(ToShip(c.MuzzlePosition) - refPos, along);
                 aMin = Mathf.Min(aMin, a); aMax = Mathf.Max(aMax, a);
             }
-            float o = Mathf.Max(MinOut, Vector3.Dot(p - refPos, dir));
-            if (maxOut > MinOut) o = Mathf.Min(o, maxOut);
-            float spread = o * Mathf.Tan(cannons.TraverseLimit * Mathf.Deg2Rad);
-            float al = Mathf.Clamp(Vector3.Dot(p - refPos, along), aMin - spread, aMax + spread);
+            float o = Mathf.Max(MinOut, Vector3.Dot(p - refPos, dir)), x = Vector3.Dot(p - refPos, along);
+            float limit = cannons.TraverseLimit;
+            bool held = maxOut > MinOut;
+            if (radial)
+            {
+                limit = Mathf.Max(limit - ArcadeEdge, 0f);
+                // A gun at the other end sees the edge farther along its line, by its share of the span
+                if (held) maxOut = Mathf.Max(MinOut, Mathf.Min(maxOut, maxOut / ReachShare - (aMax - aMin) * Mathf.Sin(limit * Mathf.Deg2Rad) - 2f));
+                if (held && o > maxOut) x *= maxOut / o;
+            }
+            if (held) o = Mathf.Min(o, maxOut);
+            float spread = o * Mathf.Tan(limit * Mathf.Deg2Rad);
+            // The arcade aim: seen from the middle of the side within the guns' traverse. Up to the end guns' own edges, an aim
+            // close in stood off the ship's end and the cone ran along her side, where no gun turns (user 2026-12-24)
+            if (radial) aMin = aMax = 0f;
+            float al = Mathf.Clamp(x, aMin - spread, aMax + spread);
+            if (radial && held)
+            {
+                float end = Mathf.Clamp(al, aMin, aMax), past = al - end, dist = Mathf.Sqrt(o * o + past * past);
+                if (dist > maxOut) { o *= maxOut / dist; al = end + past * maxOut / dist; }
+            }
             Vector3 q = refPos + dir * o + along * al;
             q.y = 0f;
             return q;
@@ -1481,23 +1694,29 @@ namespace SailingGame.Combat
             var l = locks[s];
             var f = Frame(side);
             Places(side, l.shape, placeX, placeY);
+            Levels(side, l.c);
+            float level = LevelShare(ammo, Flat(l.c));
             // No allowance for the drift (user 2026-12-14): the guns fire where they are laid; the cone shows where the
             // ship's way then carries the balls (UpdateLanding), the zone stays where they are aimed
             for (int i = 0; i < cannons.cannons.Length; i++)
             {
                 var c = cannons.cannons[i];
                 if (c.side != side || c.pivot == null) continue;
-                Vector3 p = ShapePoint(side, l.c, f, l.shape.x * placeX[i], l.shape.y * placeY[i], sea);
+                Vector3 p = ShapePoint(side, l.c, f, l.shape.x * placeX[i], l.shape.y * placeY[i] + levelY[i], sea);
                 float hint = sameAmmo ? LastElev(i) : float.NaN;
                 cannons.LayFor(c, ammo, p, out float e, out float y, hint);
+                SetLastElev(i, e);
+                e = Mathf.Lerp(e, 0f, level);
                 Vector3 to = p - c.MuzzlePosition;
                 cannons.SetOrder(i, e, y, new Vector2(to.x, to.z).magnitude);
-                SetLastElev(i, e);
             }
         }
 
         readonly Vector3[] landOff = new Vector3[2];   // where the middle gun's ball lands now off its point of the zone (flat)
+        readonly Vector3[] landNew = new Vector3[2];   // as last reckoned; the arcade aim's landOff eases to it
         readonly float[] landAt = { -1f, -1f };
+        const float EaseTime = 0.08f;                  // s
+        static float Ease => 1f - Mathf.Exp(-Time.unscaledDeltaTime / EaseTime);
         const float LandRate = 10f;                    // a second
 
         /// <summary>
@@ -1509,21 +1728,31 @@ namespace SailingGame.Combat
         {
             int s = (int)side;
             var l = locks[s];
-            if (!l.set || !AimAssist.Drift) { landOff[s] = Vector3.zero; return; }
+            if (!l.set || !AimAssist.Drift) { landOff[s] = landNew[s] = Vector3.zero; return; }
+            // The arcade aim: eased to the last reckoning every frame — taken as reckoned, ten times a second, the fill jumped (#321)
+            if (Arcade) landOff[s] = Vector3.Lerp(landOff[s], landNew[s], Ease);
             if (Time.unscaledTime - landAt[s] < 1f / LandRate) return;
             landAt[s] = Time.unscaledTime;
             int i = MiddleGunIndex(side);
             if (i < 0 || !cannons.TryGetOrder(i, out float e, out float yaw, out _)) { landOff[s] = Vector3.zero; return; }
             var c = cannons.cannons[i];
             Places(side, l.shape, zoneX, zoneY);
-            Vector3 P = ShapePoint(side, l.c, Frame(side), l.shape.x * zoneX[i], l.shape.y * zoneY[i], sea);
+            Levels(side, l.c);
+            Vector3 P = ShapePoint(side, l.c, Frame(side), l.shape.x * zoneX[i], l.shape.y * zoneY[i] + levelY[i], sea);
+            var ammo = cannons.LoadedAmmo(side);
+            if (Arcade)   // laid on the point now: the order is up to 50 ms old, and with the mouse moving its lag showed as drift
+            {
+                cannons.LayFor(c, ammo, P, out e, out yaw, e);
+                e = Mathf.Lerp(e, 0f, LevelShare(ammo, Flat(l.c)));
+            }
             Vector3 line = cannons.FireLine(c, yaw);
             float range = Vector3.Dot(P - c.MuzzlePosition, line);
             if (range < 1f) { landOff[s] = Vector3.zero; return; }
-            cannons.Predict(c, cannons.LoadedAmmo(side), e, 0f, yaw, out Vector3 hit, out _, null, 0.08f, range);
+            cannons.Predict(c, ammo, e, 0f, yaw, out Vector3 hit, out _, null, 0.08f, range);
             Vector3 d = hit - P;
             d.y = 0f;
-            landOff[s] = d;
+            landNew[s] = d;
+            if (!Arcade) landOff[s] = d;
         }
 
         /// <summary>The live gun of the side nearest the middle of its guns (null: none).</summary>
@@ -1587,14 +1816,25 @@ namespace SailingGame.Combat
                 // ship's way carrying them (UpdateLanding) — but not while a new zone is being stretched
                 bool stretching = pressing && dragShown && side == dragSide;
                 var box = ZoneBoxPaced(side, l.c, l.shape, sea, false);
+                Box lands = !coneOn || stretching ? box : ZoneBoxPaced(side, l.c, l.shape, sea, true);
+                // Following the crosshair: drawn at it every frame. The guns are laid there only 20 times a second, and between
+                // two layings the lock rode with the ship and jumped back: the aim trembled (#321)
+                if (!pinned[s] && !pressing && side == candSide && hasCandidate && !outOfReach)
+                {
+                    l.c = ToShip(candidate);
+                    l.c.y = shownHeight;
+                    if (Arcade) { box = Eased(box, s * 2); lands = Eased(lands, s * 2 + 1); }
+                    box = Moved(box, side, l.c, sea);
+                    lands = Moved(lands, side, l.c, sea);
+                }
                 Vector3 p = LockCentre(l, sea), w = p;   // the ring and the label stay where it was locked (user 2026-12-14)
                 lockMark[s] = p;
-                if (coneOn) Cone(side, stretching ? box : ZoneBoxPaced(side, l.c, l.shape, sea, true), sea);
+                if (coneOn) Cone(side, lands, sea);
                 w.y = sea + WaterLift;
                 Segment(w, p, LinePixels, WithAlpha(AimLineColor, 0.7f));
                 float r = AtLeastPixels(p, SpreadRadius(side, Flat(p - transform.position)));
                 if (AimAssist.ZoneOutline) ZoneOutline(side, box, r, false);
-                SetShape(side, l, box, r);
+                if (!Arcade) SetShape(side, l, box, r);
                 Face(side, p);
                 GunRing(p, r, side);
                 Spike(p, r);
@@ -1640,6 +1880,11 @@ namespace SailingGame.Combat
         // Alpha ∝ 1 / the section's area: the fully converged zone's section ConeAlphaRef, held in ConeAlphaMin .. ConeAlphaMax
         const float ConeAlphaRef = 0.07f, ConeAlphaMin = 0.012f, ConeAlphaMax = 0.11f;
         const float ConeClear = 100f, ConeFade = 60f; // m from the guns: nothing up to ConeClear, full ConeFade m later
+        const float ArcadeBefore = 100f, ArcadeFade = 20f;   // the arcade aim: shown from this far before the aim, full ArcadeFade m later
+        float nearFrom = ConeClear, nearFade = ConeFade;
+        // The arcade aim close in: the cone and its fill fade out over FarFade m past the aim (user 2026-12-24)
+        const float FarFade = 100f, FarFadeFull = 100f, FarFadeStart = 150f;
+        float farFrom, farShare;
         const float ConeSafety = 1.5f;                // a safety end only: this × the shot's reach (never met in play)
         static readonly Color ConeColor = new Color(0.86f, 0.9f, 0.97f, 1f);
         // Its outline on the sea, as thin and faint as the ship line of the shader (user 2026-12-14: was 1 px, 0.5 — thicker
@@ -1648,11 +1893,17 @@ namespace SailingGame.Combat
         const float ConeWaterPixels = 0.6f, ConeWaterMin = 0.15f;
 
         static readonly Color ConeEdgeColor = new Color(1f, 0.97f, 0.9f, 0.3f);   // the shader's ship line (its default)
-        static readonly int EdgeColorId = Shader.PropertyToID("_EdgeColor"), SurfaceShareId = Shader.PropertyToID("_SurfaceShare");
+        static readonly int EdgeColorId = Shader.PropertyToID("_EdgeColor"), SurfaceShareId = Shader.PropertyToID("_SurfaceShare"),
+            FillColorId = Shader.PropertyToID("_FillColor"), HitAId = Shader.PropertyToID("_HitA"), HitBId = Shader.PropertyToID("_HitB"),
+            HitRightId = Shader.PropertyToID("_HitRight"), HitOutId = Shader.PropertyToID("_HitOut");
+        static readonly Color ConeGrey = new Color(0.66f, 0.68f, 0.72f, 1f);       // the side can't fire now (#321)
+        const float ArcadeEdgeAlpha = 0.6f, FillReady = 0.24f, FillGrey = 0.2f;    // the outline on a ship; the fill, ready / not
+        readonly Vector4[][] hitA = new Vector4[3][], hitB = new Vector4[3][];
         readonly MaterialPropertyBlock[] coneProps = new MaterialPropertyBlock[3];   // one a cone: drawn later (AimOverlay)
 
-        /// <summary>The cone shows from the side being loaded through its whole broadside, until its last gun has fired.</summary>
-        bool ConeTime(Broadside side) => cannons.CanBroadside(side) || Firing(side);
+        /// <summary>The cone shows from the side being loaded through its whole broadside, until its last gun has fired;
+        /// the arcade aim's always (grey while the side can't fire, #321).</summary>
+        bool ConeTime(Broadside side) => Arcade || cannons.CanBroadside(side) || Firing(side);
 
         /// <summary>The side's broadside is going off or its balls are still in the air (approximately, <see cref="LastFlight"/>).</summary>
         bool Firing(Broadside side) => cannons.RipplePending(side) || Time.time < coneHoldUntil[(int)side];
@@ -1677,13 +1928,15 @@ namespace SailingGame.Combat
             return 0f;
         }
 
-        static bool coneOn => AimAssist.Cone || AimAssist.ConeLines;   // the broadside's cone: its surface or its lines (#154)
+        static bool coneOn => AimAssist.Cone || AimAssist.ConeLines || AimAssist.HitFill;   // the broadside's cone: its surface or its lines (#154)
         Material coneMaterial;
         bool coneNoShader;
         readonly Mesh[] coneMesh = new Mesh[3];   // port, starboard, the single gun (step 6)
         readonly bool[] coneShown = new bool[3];
         readonly float[] coneBuilt = { float.NegativeInfinity, float.NegativeInfinity, float.NegativeInfinity }, coneElev = { float.NaN, float.NaN, float.NaN };
         readonly int[] coneKey = new int[3];
+        readonly float[] conePad = new float[3];
+        int arcSeg = 1;   // the arc's piece last asked for: the next is near it
         readonly List<Vector4>[] coneWater = { new List<Vector4>(32), new List<Vector4>(32), new List<Vector4>(32) };   // its outline on the sea, ship frame; w = alpha (< 0: none)
         readonly List<Vector3> coneV = new List<Vector3>(ConeRings * ConeQuarter * 4), coneArc = new List<Vector3>(128);
         readonly List<Color> coneC = new List<Color>(ConeRings * ConeQuarter * 4);
@@ -1713,13 +1966,16 @@ namespace SailingGame.Combat
             Vector3 lc = Quaternion.Inverse(Heading()) * (b.centre - transform.position);
             // The spread now; during the broadside the one it was fired at (the firing reset the convergence)
             float pad = SpreadRadius(side, Flat(b.centre - transform.position)) *
-                        (Firing(side) ? cannons.FiringSpread(side) : cannons.SpreadScale(side));
+                        ((Arcade ? cannons.RipplePending(side) : Firing(side)) ? cannons.FiringSpread(side) : cannons.SpreadScale(side));
             int key = System.HashCode.Combine(Mathf.RoundToInt(lc.x * 10f), Mathf.RoundToInt((b.centre.y - sea) * 10f), Mathf.RoundToInt(lc.z * 10f),
                                               Mathf.RoundToInt((b.x1 - b.x0) * 10f), Mathf.RoundToInt((b.y1 - b.y0) * 10f), Mathf.RoundToInt(pad * 20f),
                                               System.HashCode.Combine(cannons.LoadedAmmoIndex(side), cannons.FirableCount(side),
-                                                  Mathf.RoundToInt(LocalVelocity().z * 4f), Mathf.RoundToInt(YawRate() * 4f), AimAssist.Drift));   // her way bends it (#154: if shown)
+                                                  Mathf.RoundToInt(LocalVelocity().z * 4f), Mathf.RoundToInt(YawRate() * 4f), AimAssist.Drift, Arcade));   // her way bends it (#154: if shown)
             float now = Time.unscaledTime;
-            if (coneShown[s] && (key == coneKey[s] || now - coneBuilt[s] < ConeRebuild)) return;
+            // The arcade aim's every frame: its fill lies on the ship aimed at, where any step shows
+            if (!Arcade && coneShown[s] && (key == coneKey[s] || now - coneBuilt[s] < ConeRebuild)) return;
+            if (Arcade && coneShown[s]) pad = Mathf.Lerp(conePad[s], pad, Ease);
+            conePad[s] = pad;
             using var perf = PerfTimer.Measure("GunLaying.Cone");
             coneShown[s] = BuildCone(s, side, b, pad, sea);
             coneKey[s] = key;
@@ -1777,6 +2033,10 @@ namespace SailingGame.Combat
             Vector3 C = b.centre;
             float D = Flat(C - G);
             if (D < 1f) return false;
+            nearFrom = Arcade ? Mathf.Max(D - ArcadeBefore, MinOut) : ConeClear;
+            nearFade = Arcade ? ArcadeFade : ConeFade;
+            farFrom = D;
+            farShare = Arcade ? 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(FarFadeFull, FarFadeStart, D)) : 0f;
             float gx = 0.5f * Mathf.Abs(Vector3.Dot(fore.MuzzlePosition - aft.MuzzlePosition, right)), gy = 0.5f * (hHi - hLo);
             float bx = 0.5f * (b.x1 - b.x0), by = 0.5f * (b.y1 - b.y0);
             float rFull = SpreadRadius(side, Flat(C - transform.position));
@@ -1786,7 +2046,8 @@ namespace SailingGame.Combat
             var ammo = cannons.LoadedAmmo(side);
             cannons.LayFor(mid, ammo, C - (s < 2 ? landOff[s] : Vector3.zero), out float e, out float yaw, coneElev[s]);   // the gun laid at the zone, its ball carried to C
             coneElev[s] = e;
-            coneArc.Clear(); arcAlong.Clear(); arcH.Clear(); arcLat.Clear();
+            if (s < 2) e = Mathf.Lerp(e, 0f, LevelShare(ammo, Flat(C - transform.position)));   // as the guns are ordered (Order)
+            coneArc.Clear(); arcAlong.Clear(); arcH.Clear(); arcLat.Clear(); arcSeg = 1;
             cannons.Predict(mid, ammo, e, 0f, yaw, out _, out _, coneArc, 0.05f);
             Vector3 m = mid.MuzzlePosition, line = cannons.FireLine(mid, yaw), across = Vector3.Cross(Vector3.up, line);
             foreach (var p in coneArc) { arcAlong.Add(Vector3.Dot(p - m, line)); arcH.Add(p.y - sea); arcLat.Add(Vector3.Dot(p - m, across)); }
@@ -1800,10 +2061,21 @@ namespace SailingGame.Combat
             // too; a safety end far past the shot's reach
             float dMax = Mathf.Max(ConeSafety * cannons.Reach(ammo), 2f * D), step = (dMax - D) / 400f;
             float dWater = dMax;
-            for (float d = D; d <= dMax; d += step) if (Centre(d) < 0f) { dWater = d; break; }
+            // (between two steps by the slope: taken in whole steps the far end jumped by metres)
+            for (float d = D, was = 0f; d <= dMax; d += step)
+            {
+                float h = Centre(d);
+                if (h < 0f) { dWater = d > D ? d - step * h / Mathf.Min(h - was, -1e-4f) : d; break; }
+                was = h;
+            }
             float uWater = dWater / D;
             float dEnd = dMax;
-            for (float d = D; d <= dMax; d += step) if (Centre(d) + HalfH(d) < 0f) { dEnd = d; break; }
+            for (float d = D, was = 0f; d <= dMax; d += step)
+            {
+                float h = Centre(d) + HalfH(d);
+                if (h < 0f) { dEnd = d > D ? d - step * h / Mathf.Min(h - was, -1e-4f) : d; break; }
+                was = h;
+            }
             int before = Mathf.Clamp(Mathf.RoundToInt((ConeRings - 1) * D / dEnd), 6, ConeRings - 3), after = ConeRings - 1 - before;
             for (int i = 0; i < ConeRings; i++)
                 ringD[i] = i <= before ? D * i / before : D + (dEnd - D) * (i - before) / after;
@@ -1814,6 +2086,10 @@ namespace SailingGame.Combat
             float areaRef = Mathf.Max(4f * aRef * bRef - (4f - Mathf.PI) * rRef * rRef, 1e-3f);
             coneV.Clear(); coneC.Clear(); coneUV.Clear(); coneT.Clear();
             const int M = 4 * ConeQuarter;
+            // The sections for the fill (the shader's pass Hit): all in planes across the same normal, the ship's frame
+            var ringsA = hitA[s] ??= new Vector4[ConeRings];
+            var ringsB = hitB[s] ??= new Vector4[ConeRings];
+            Vector3 rightS = toShip.MultiplyVector(right), outS = Vector3.Cross(rightS, Vector3.up);
             Vector3 Gf = new Vector3(G.x, 0f, G.z), Cf = new Vector3(C.x, 0f, C.z);
             for (int i = 0; i < ConeRings; i++)
             {
@@ -1827,6 +2103,9 @@ namespace SailingGame.Combat
                 centre.y = sea + Centre(d);
                 float area = 4f * a * bb - (4f - Mathf.PI) * R * R;
                 float near = Near(d);
+                Vector3 cs = toShip.MultiplyPoint3x4(centre);
+                ringsA[i] = new Vector4(Vector3.Dot(cs, outS), Vector3.Dot(cs, rightS), cs.y, near);
+                ringsB[i] = new Vector4(a, bb, 0f, 0f);
                 float alpha = Mathf.Clamp(ConeAlphaRef * areaRef / Mathf.Max(area, 1e-3f), ConeAlphaMin, ConeAlphaMax) * near;
                 Color col = ConeColor;
                 col.a = alpha;
@@ -1852,6 +2131,24 @@ namespace SailingGame.Combat
                     coneT.Add(r0 + j1); coneT.Add(r1 + j); coneT.Add(r1 + j1);
                 }
             }
+            // Closed at both ends: the fill is drawn on the far wall, so every line of sight has to meet one
+            for (int cap = 0; cap < 2; cap++)
+            {
+                int first = cap == 0 ? 0 : (ConeRings - 1) * M, middle = coneV.Count;
+                coneV.Add(0.5f * (coneV[first] + coneV[first + M / 2]));
+                coneC.Add(coneC[first]);
+                coneUV.Add(coneUV[first]);
+                for (int j = 0; j < M; j++)
+                {
+                    int j1 = first + (j + 1) % M;
+                    coneT.Add(middle); coneT.Add(cap == 0 ? first + j : j1); coneT.Add(cap == 0 ? j1 : first + j);
+                }
+            }
+            var block = coneProps[s] ??= new MaterialPropertyBlock();
+            block.SetVectorArray(HitAId, ringsA);
+            block.SetVectorArray(HitBId, ringsB);
+            block.SetVector(HitRightId, rightS);
+            block.SetVector(HitOutId, outS);
             var mesh = coneMesh[s];
             mesh.Clear();
             mesh.SetVertices(coneV);
@@ -1900,18 +2197,36 @@ namespace SailingGame.Combat
         float ArcAt(float along, List<float> of)
         {
             int n = arcAlong.Count;
-            int k = 1;
+            int k = Mathf.Clamp(arcSeg, 1, n - 1);
+            while (k > 1 && arcAlong[k - 1] >= along) k--;
             while (k < n - 1 && arcAlong[k] < along) k++;
+            arcSeg = k;
             float a0 = arcAlong[k - 1], a1 = arcAlong[k];
             float f = (along - a0) / Mathf.Max(a1 - a0, 1e-4f);
             return Mathf.LerpUnclamped(of[k - 1], of[k], Mathf.Max(f, 0f));
         }
 
-        /// <summary>0 up to <see cref="ConeClear"/> m out from the guns, smoothly 1 over the next <see cref="ConeFade"/> m.</summary>
-        static float Near(float d)
+        /// <summary>0 up to <see cref="nearFrom"/> m out from the guns, smoothly 1 over the next <see cref="nearFade"/> m; past a
+        /// close arcade aim smoothly 0 again.</summary>
+        float Near(float d)
         {
-            float t = Mathf.Clamp01((d - ConeClear) / ConeFade);
-            return t * t * (3f - 2f * t);
+            float t = Mathf.Clamp01((d - nearFrom) / nearFade);
+            return t * t * (3f - 2f * t) * (1f - farShare * Mathf.SmoothStep(0f, 1f, (d - farFrom) / FarFade));
+        }
+
+        readonly float[] fillShare = { 1f, 1f };
+
+        /// <summary>How bright the arcade fill is: the shot dense — full; the widest zone halves it, the guns not converged
+        /// halve it again (user 2026-12-24).</summary>
+        float FillShare(int s)
+        {
+            if (!Arcade || s > 1) return 1f;
+            var side = (Broadside)s;
+            float scale = cannons.RipplePending(side) ? cannons.FiringSpread(side) : cannons.SpreadScale(side);
+            float loose = Mathf.InverseLerp(1f, Mathf.Max(cannons.SpreadScaleAt(1f), 1.001f), scale);
+            float width = arcadeWidth / (float)(WidthNames.Length - 1);
+            fillShare[s] = Mathf.Lerp(fillShare[s], (1f - 0.5f * width) * (1f - 0.5f * loose), Ease);
+            return fillShare[s];
         }
 
         /// <summary>The side's cone as last built (it rides with the ship) and its outline on the sea (in the aim's mesh).</summary>
@@ -1922,8 +2237,12 @@ namespace SailingGame.Combat
             // The ship line yellow (the ring's loaded colour, as faint) while the side is ready to fire; light during the
             // broadside (user 2026-12-14)
             var props = coneProps[s] ??= new MaterialPropertyBlock();
-            Color edge = cannons.CanBroadside((Broadside)s) ? LoadedColor : ConeEdgeColor;
-            edge.a = ConeEdgeColor.a;
+            bool ready = cannons.CanBroadside((Broadside)s);
+            Color state = ready ? LoadedColor : ConeGrey;
+            Color edge = Arcade ? state : ready ? LoadedColor : ConeEdgeColor;
+            edge.a = Arcade ? ArcadeEdgeAlpha : ConeEdgeColor.a;
+            Color onWater = Arcade ? state : ConeWaterColor;
+            props.SetColor(FillColorId, WithAlpha(state, !AimAssist.HitFill ? 0f : (ready ? FillReady : FillGrey) * FillShare(s)));
             // From the deck the surface itself is not drawn, only where it cuts a ship (and its line on the water, below)
             props.SetFloat(SurfaceShareId, deckView || !AimAssist.Cone ? 0f : 1f);
             if (!AimAssist.ConeLines) edge.a = 0f;   // #154: the line where it cuts a ship off with the water's
@@ -1936,7 +2255,7 @@ namespace SailingGame.Combat
                 Vector4 a = water[j], b = water[(j + 1) % n];
                 if (a.w <= 0.003f || b.w <= 0.003f) continue;
                 Vector3 pa = frame.MultiplyPoint3x4(new Vector3(a.x, WaterLift, a.z)), pb = frame.MultiplyPoint3x4(new Vector3(b.x, WaterLift, b.z));
-                Segment(pa, pb, ConeWaterPixels, WithAlpha(ConeWaterColor, Mathf.Min(a.w, b.w)));
+                Segment(pa, pb, ConeWaterPixels, WithAlpha(onWater, Mathf.Min(a.w, b.w)));
             }
         }
 
@@ -1948,20 +2267,20 @@ namespace SailingGame.Combat
             Crosshair(c);
             Vector3 shown = candidate;
             shown.y = sea + shownHeight;
-            if (!outOfReach && setHeight < shownHeight - 0.05f)
+            if (!outOfReach && WantedHeight < shownHeight - 0.05f)
             {
                 // Below the floor (close to the side the guns can't go lower than −3°): the part from the set height up to
                 // the lowest reachable red, as above the ceiling (user 2026-12-14)
                 Vector3 wanted = candidate;
-                wanted.y = sea + setHeight;
-                if (setHeight > 0.05f) Segment(c, wanted, LinePixels, AimLineColor);
-                Segment(setHeight > 0.05f ? wanted : c, shown, LinePixels * 1.3f, CeilingColor);
+                wanted.y = sea + WantedHeight;
+                if (WantedHeight > 0.05f) Segment(c, wanted, LinePixels, AimLineColor);
+                Segment(WantedHeight > 0.05f ? wanted : c, shown, LinePixels * 1.3f, CeilingColor);
             }
             else if (shownHeight > 0.05f) Segment(c, shown, LinePixels, AimLineColor);
-            if (outOfReach || setHeight > shownHeight + 0.05f)
+            if (outOfReach || WantedHeight > shownHeight + 0.05f)
             {
                 Vector3 wanted = candidate;
-                wanted.y = sea + Mathf.Max(setHeight, 0.5f);
+                wanted.y = sea + Mathf.Max(WantedHeight, 0.5f);
                 Segment(shown, wanted, LinePixels * 1.3f, CeilingColor);
             }
             // The point: a clock of the side's reload (yellow = loaded share), 0.85 of the locked ring at this range
@@ -2706,6 +3025,7 @@ namespace SailingGame.Combat
                 float y = Mathf.Clamp(Mathf.Lerp(a.y, b.y, 0.6f), lo, hi);
                 float t = Mathf.Abs(b.y - a.y) > 1f ? (y - a.y) / (b.y - a.y) : 0f;
                 float x = Mathf.Lerp(a.x, b.x, t);
+                if (Arcade && !AimAssist.Labels) return;   // #321: the ranges off with the other labels
                 Big(new Rect(x + 8f, Screen.height - y - 13f, 160f, 26f), HudText.Num("", leadRange, " м"), LeadColor);
                 return;
             }
@@ -2831,6 +3151,7 @@ namespace SailingGame.Combat
                 if (sp.z <= 0f) continue;
                 var side = (Broadside)s;
                 float rPx = Mathf.Max(MinMarkPixels, SpreadRadius(side, Flat(p - transform.position)) / (pixelSize * sp.z));
+                if (Arcade) WidthMark(sp.x, Screen.height - sp.y + rPx + WidthMarkGap);
                 float reload = cannons.ReloadRemaining(side);
                 string wont = cannons.FirableCount(side) == 0 ? cannons.WontFireReason(side) : null;
                 // Left of the ring (user 2026-12-14): the key, the convergence over it, the reload under it — all right-aligned;
@@ -2855,7 +3176,7 @@ namespace SailingGame.Combat
             float ringPx = Mathf.Max(MinMarkPixels, SpreadRadius(candSide, Flat(shown - transform.position)) / (pixelSize * a.z));
             var at = new Rect(a.x + ringPx + 8f, Screen.height - a.y - 17f, 300f, 20f);   // right of the ring; the range under it
             if (outOfReach) Shadowed(at, HudText.Of("поза дальністю"), CeilingColor);
-            else if (Mathf.Abs(setHeight - shownHeight) > 0.05f)
+            else if (Mathf.Abs(WantedHeight - shownHeight) > 0.05f)
             {
                 // Over the ceiling or under the floor: the set height struck through in red, then the height the guns reach ("16 12 м")
                 var set = HudText.Num("", setHeight);

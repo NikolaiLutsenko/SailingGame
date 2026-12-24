@@ -24,6 +24,10 @@ namespace SailingGame.UI
         static readonly string[] Keys = { "1", "2", "3" };
 
         ShipCannons cannons;
+        static Rect shownAt;
+
+        /// <summary>The squares are under this point (mouse px, y up): the aim leaves the cursor to the UI.</summary>
+        public static bool Blocks(Vector2 mouseScreen) => shownAt.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y));
 
         sealed class Square { public VisualElement box, portDot, starDot; public Image icon; public Label key; }
         VisualElement root;
@@ -37,6 +41,7 @@ namespace SailingGame.UI
         {
             HudRoot.Unlate(Tick);
             root?.Show(false);
+            shownAt = default;
         }
 
         void OnDestroy() => root?.RemoveFromHierarchy();
@@ -70,6 +75,7 @@ namespace SailingGame.UI
             int port = cannons.LoadedAmmoIndex(Broadside.Port), starboard = cannons.LoadedAmmoIndex(Broadside.Starboard);
             float total = count * size + (count - 1) * spacing;
             float x0 = (Screen.width - total) * 0.5f, y = Screen.height - bottomMargin - size;
+            shownAt = new Rect(x0, y, total, size);
             for (int i = 0; i < squares.Length; i++)
             {
                 var q = squares[i];
