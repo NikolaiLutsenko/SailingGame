@@ -1938,10 +1938,11 @@ namespace SailingGame.Combat
         readonly float[] conePad = new float[3];
         int arcSeg = 1;   // the arc's piece last asked for: the next is near it
         readonly List<Vector4>[] coneWater = { new List<Vector4>(32), new List<Vector4>(32), new List<Vector4>(32) };   // its outline on the sea, ship frame; w = alpha (< 0: none)
-        readonly List<Vector3> coneV = new List<Vector3>(ConeRings * ConeQuarter * 4), coneArc = new List<Vector3>(128);
-        readonly List<Color> coneC = new List<Color>(ConeRings * ConeQuarter * 4);
-        readonly List<Vector2> coneUV = new List<Vector2>(ConeRings * ConeQuarter * 4);
-        readonly List<int> coneT = new List<int>(ConeRings * ConeQuarter * 24);
+        const int ConeVerts = ConeRings * ConeQuarter * 4 + 2;
+        readonly List<Vector3> coneArc = new List<Vector3>(128);
+        readonly Vector3[] coneV = new Vector3[ConeVerts];
+        readonly Color[] coneC = new Color[ConeVerts];
+        readonly Vector2[] coneUV = new Vector2[ConeVerts];
         readonly List<float> arcAlong = new List<float>(128), arcH = new List<float>(128), arcLat = new List<float>(128);
         readonly float[] ringD = new float[ConeRings], ringA = new float[ConeRings];
 
@@ -1972,15 +1973,43 @@ namespace SailingGame.Combat
                                               System.HashCode.Combine(cannons.LoadedAmmoIndex(side), cannons.FirableCount(side),
                                                   Mathf.RoundToInt(LocalVelocity().z * 4f), Mathf.RoundToInt(YawRate() * 4f), AimAssist.Drift, Arcade));   // her way bends it (#154: if shown)
             float now = Time.unscaledTime;
-            // The arcade aim's every frame: its fill lies on the ship aimed at, where any step shows
             if (!Arcade && coneShown[s] && (key == coneKey[s] || now - coneBuilt[s] < ConeRebuild)) return;
             if (Arcade && coneShown[s]) pad = Mathf.Lerp(conePad[s], pad, Ease);
             conePad[s] = pad;
+            // The arcade aim's any frame: its fill lies on the ship aimed at, where a step shows — but not for a move too small to see
+            if (Arcade && !ConeMoved(s, key, lc, b, pad, sea) && coneShown[s]) return;
             using var perf = PerfTimer.Measure("GunLaying.Cone");
             coneShown[s] = BuildCone(s, side, b, pad, sea);
             coneKey[s] = key;
             coneBuilt[s] = now;
         }
+
+        const int ConeInputs = 14;
+        readonly float[][] coneFrom = { new float[ConeInputs], new float[ConeInputs] };   // what the arcade cone was last built from
+        readonly int[] coneFromKey = new int[2];
+        readonly float[] coneNow = new float[ConeInputs];
+
+        /// <summary>Something the arcade cone is built from has moved since: by 1–2 cm, a hundredth of a degree of her roll.</summary>
+        bool ConeMoved(int s, int key, Vector3 lc, in Box b, float pad, float sea)
+        {
+            var q = Quaternion.Inverse(Heading()) * transform.rotation;
+            var v = LocalVelocity();
+            var n = coneNow;
+            n[0] = lc.x; n[1] = b.centre.y - sea; n[2] = lc.z; n[3] = b.x0; n[4] = b.x1; n[5] = b.y0; n[6] = b.y1; n[7] = pad;
+            n[8] = transform.position.y - sea; n[9] = landOff[s].x; n[10] = landOff[s].z;
+            n[11] = v.x; n[12] = v.z; n[13] = YawRate();
+            var was = coneFrom[s];
+            // q: her roll and pitch, as sines of the half angle — 1e-4 is a hundredth of a degree, 2 mm at a gun 10 m off
+            bool moved = key != coneFromKey[s] || Mathf.Abs(q.x - coneTilt[s].x) > 1e-4f || Mathf.Abs(q.z - coneTilt[s].y) > 1e-4f;
+            for (int i = 0; i < ConeInputs && !moved; i++) moved = Mathf.Abs(n[i] - was[i]) > (i == 7 ? 0.005f : 0.015f);
+            if (!moved) return false;
+            System.Array.Copy(n, was, ConeInputs);
+            coneFromKey[s] = key;
+            coneTilt[s] = new Vector2(q.x, q.z);
+            return true;
+        }
+
+        readonly Vector2[] coneTilt = new Vector2[2];
 
         /// <summary>The cone's material (once) and mesh slot <paramref name="s"/>; false — no shader.</summary>
         bool ConeReady(int s, string what)
@@ -2059,33 +2088,29 @@ namespace SailingGame.Combat
             // Where it ends: always at the water — its top under it (user 2026-12-14: was cut at 2.5 × D, in the air when the
             // aim was close). Its height stops growing where its centre goes under (its width doesn't), so the top gets there
             // too; a safety end far past the shot's reach
-            float dMax = Mathf.Max(ConeSafety * cannons.Reach(ammo), 2f * D), step = (dMax - D) / 400f;
-            float dWater = dMax;
-            // (between two steps by the slope: taken in whole steps the far end jumped by metres)
-            for (float d = D, was = 0f; d <= dMax; d += step)
-            {
-                float h = Centre(d);
-                if (h < 0f) { dWater = d > D ? d - step * h / Mathf.Min(h - was, -1e-4f) : d; break; }
-                was = h;
-            }
+            float dMax = Mathf.Max(ConeSafety * cannons.Reach(ammo), 2f * D);
+            // Past the zone the centre is the arc moved by (Ch - h1), the half height constant once the centre is under: both
+            // ends straight from the arc's pieces (was 2 × 400 steps, #325)
+            float dWater = Mathf.Min(dMax, ArcUnder(Dg, h1 - Ch) * D / Dg);
             float uWater = dWater / D;
-            float dEnd = dMax;
-            for (float d = D, was = 0f; d <= dMax; d += step)
-            {
-                float h = Centre(d) + HalfH(d);
-                if (h < 0f) { dEnd = d > D ? d - step * h / Mathf.Min(h - was, -1e-4f) : d; break; }
-                was = h;
-            }
-            int before = Mathf.Clamp(Mathf.RoundToInt((ConeRings - 1) * D / dEnd), 6, ConeRings - 3), after = ConeRings - 1 - before;
+            float dEnd = Mathf.Min(dMax, ArcUnder(Dg, h1 - Ch - HalfH(dWater)) * D / Dg);
+            // Only the part that shows is built (#325: the rest cost the graphics card as much, across the screen from the guns on)
+            float dFrom = Mathf.Max(nearFrom, 0f), dTo = farShare >= 0.999f ? Mathf.Min(dEnd, D + FarFade) : dEnd;
+            if (dTo - dFrom < 1f) return false;
+            // A ring at the zone itself, if it shows
+            bool zoneIn = dFrom < D - 0.5f && dTo > D + 0.5f;
+            int before = zoneIn ? Mathf.Clamp(Mathf.RoundToInt((ConeRings - 1) * (D - dFrom) / (dTo - dFrom)), 6, ConeRings - 7) : ConeRings - 1;
+            float dMid = zoneIn ? D : dTo;
             for (int i = 0; i < ConeRings; i++)
-                ringD[i] = i <= before ? D * i / before : D + (dEnd - D) * (i - before) / after;
+                ringD[i] = i <= before ? Mathf.Lerp(dFrom, dMid, i / (float)before) : Mathf.Lerp(dMid, dTo, (i - before) / (float)(ConeRings - 1 - before));
 
             // The rings, in the ship's frame (position on the mean sea, heading only)
             Matrix4x4 toShip = ConeFrame(sea).inverse;
             float aRef = bx + rFull, bRef = by + rFull, rRef = Mathf.Min(aRef, bRef);
             float areaRef = Mathf.Max(4f * aRef * bRef - (4f - Mathf.PI) * rRef * rRef, 1e-3f);
-            coneV.Clear(); coneC.Clear(); coneUV.Clear(); coneT.Clear();
             const int M = 4 * ConeQuarter;
+            int vert = 0;
+            Color col = QualitySettings.activeColorSpace == ColorSpace.Linear ? ConeColor.linear : ConeColor;   // the shader takes it as linear
             // The sections for the fill (the shader's pass Hit): all in planes across the same normal, the ship's frame
             var ringsA = hitA[s] ??= new Vector4[ConeRings];
             var ringsB = hitB[s] ??= new Vector4[ConeRings];
@@ -2106,43 +2131,29 @@ namespace SailingGame.Combat
                 Vector3 cs = toShip.MultiplyPoint3x4(centre);
                 ringsA[i] = new Vector4(Vector3.Dot(cs, outS), Vector3.Dot(cs, rightS), cs.y, near);
                 ringsB[i] = new Vector4(a, bb, 0f, 0f);
+                float sizeX = Mathf.Max(a - R, 0f), sizeY = Mathf.Max(bb - R, 0f);
                 float alpha = Mathf.Clamp(ConeAlphaRef * areaRef / Mathf.Max(area, 1e-3f), ConeAlphaMin, ConeAlphaMax) * near;
-                Color col = ConeColor;
                 col.a = alpha;
-                if (QualitySettings.activeColorSpace == ColorSpace.Linear) col = col.linear;   // the shader takes it as linear
+                var shown = new Vector2(near, 0f);
                 for (int q = 0; q < 4; q++)
                 {
                     float sx = q == 0 || q == 3 ? 1f : -1f, sy = q < 2 ? 1f : -1f;
-                    for (int j = 0; j < ConeQuarter; j++)
+                    for (int j = 0; j < ConeQuarter; j++, vert++)
                     {
-                        float th = (q + j / (float)(ConeQuarter - 1)) * 0.5f * Mathf.PI;
-                        float x = sx * Mathf.Max(a - R, 0f) + R * Mathf.Cos(th), y = sy * Mathf.Max(bb - R, 0f) + R * Mathf.Sin(th);
-                        coneV.Add(toShip.MultiplyPoint3x4(centre + right * x + Vector3.up * y));
-                        coneC.Add(col);
-                        coneUV.Add(new Vector2(near, 0f));
+                        Vector2 dir = ConeCircle[q * ConeQuarter + j];
+                        coneV[vert] = cs + rightS * (sx * sizeX + R * dir.x) + Vector3.up * (sy * sizeY + R * dir.y);
+                        coneC[vert] = col;
+                        coneUV[vert] = shown;
                     }
-                }
-                if (i == 0) continue;
-                int r0 = (i - 1) * M, r1 = i * M;
-                for (int j = 0; j < M; j++)
-                {
-                    int j1 = (j + 1) % M;
-                    coneT.Add(r0 + j); coneT.Add(r1 + j); coneT.Add(r0 + j1);
-                    coneT.Add(r0 + j1); coneT.Add(r1 + j); coneT.Add(r1 + j1);
                 }
             }
             // Closed at both ends: the fill is drawn on the far wall, so every line of sight has to meet one
-            for (int cap = 0; cap < 2; cap++)
+            for (int cap = 0; cap < 2; cap++, vert++)
             {
-                int first = cap == 0 ? 0 : (ConeRings - 1) * M, middle = coneV.Count;
-                coneV.Add(0.5f * (coneV[first] + coneV[first + M / 2]));
-                coneC.Add(coneC[first]);
-                coneUV.Add(coneUV[first]);
-                for (int j = 0; j < M; j++)
-                {
-                    int j1 = first + (j + 1) % M;
-                    coneT.Add(middle); coneT.Add(cap == 0 ? first + j : j1); coneT.Add(cap == 0 ? j1 : first + j);
-                }
+                int first = cap == 0 ? 0 : (ConeRings - 1) * M;
+                coneV[vert] = 0.5f * (coneV[first] + coneV[first + M / 2]);
+                coneC[vert] = coneC[first];
+                coneUV[vert] = coneUV[first];
             }
             var block = coneProps[s] ??= new MaterialPropertyBlock();
             block.SetVectorArray(HitAId, ringsA);
@@ -2150,12 +2161,14 @@ namespace SailingGame.Combat
             block.SetVector(HitRightId, rightS);
             block.SetVector(HitOutId, outS);
             var mesh = coneMesh[s];
-            mesh.Clear();
             mesh.SetVertices(coneV);
             mesh.SetColors(coneC);
             mesh.SetUVs(0, coneUV);
-            mesh.SetTriangles(coneT, 0, false);
-            mesh.RecalculateBounds();
+            if (mesh.GetIndexCount(0) == 0)   // the same triangles always
+            {
+                mesh.SetTriangles(ConeTriangles(), 0, false);
+                mesh.bounds = new Bounds(Vector3.zero, Vector3.one * 20000f);   // AimOverlay culls nothing
+            }
 
             // Its outline on the sea: where each lengthwise line of the surface first goes under the mean sea level
             var water = coneWater[s];
@@ -2189,6 +2202,64 @@ namespace SailingGame.Combat
                 float u = d / D;
                 return Mathf.Lerp(gy, by, Mathf.Min(u, 1f)) + pad * Mathf.Min(u, uWater);
             }
+        }
+
+        static readonly Vector2[] ConeCircle = MakeCircle();   // round a section, a quarter at a time, both ends of each in it
+
+        static Vector2[] MakeCircle()
+        {
+            var to = new Vector2[4 * ConeQuarter];
+            for (int i = 0; i < to.Length; i++)
+            {
+                float th = (i / ConeQuarter + i % ConeQuarter / (float)(ConeQuarter - 1)) * 0.5f * Mathf.PI;
+                to[i] = new Vector2(Mathf.Cos(th), Mathf.Sin(th));
+            }
+            return to;
+        }
+
+        /// <summary>The walls between the sections, wound inward, and the two ends round their middles.</summary>
+        static int[] ConeTriangles()
+        {
+            const int M = 4 * ConeQuarter;
+            var t = new int[(ConeRings - 1) * M * 6 + 2 * M * 3];
+            int n = 0;
+            for (int i = 1; i < ConeRings; i++)
+            {
+                int r0 = (i - 1) * M, r1 = i * M;
+                for (int j = 0; j < M; j++)
+                {
+                    int j1 = (j + 1) % M;
+                    t[n++] = r0 + j; t[n++] = r1 + j; t[n++] = r0 + j1;
+                    t[n++] = r0 + j1; t[n++] = r1 + j; t[n++] = r1 + j1;
+                }
+            }
+            for (int cap = 0; cap < 2; cap++)
+            {
+                int first = cap == 0 ? 0 : (ConeRings - 1) * M, middle = ConeRings * M + cap;
+                for (int j = 0; j < M; j++)
+                {
+                    int j1 = first + (j + 1) % M;
+                    t[n++] = middle; t[n++] = cap == 0 ? first + j : j1; t[n++] = cap == 0 ? j1 : first + j;
+                }
+            }
+            return t;
+        }
+
+        /// <summary>How far along the arc, from <paramref name="from"/> on, it first goes under a height (past its end by its last slope).</summary>
+        float ArcUnder(float from, float level)
+        {
+            int n = arcAlong.Count;
+            float a = from, h = ArcAt(from);
+            if (h < level) return from;
+            for (int k = 1; k < n; k++)
+            {
+                if (arcAlong[k] <= a) continue;
+                float h1 = arcH[k];
+                if (h1 < level) return a + (arcAlong[k] - a) * (h - level) / (h - h1);
+                a = arcAlong[k]; h = h1;
+            }
+            float slope = (arcH[n - 1] - arcH[n - 2]) / Mathf.Max(arcAlong[n - 1] - arcAlong[n - 2], 1e-4f);
+            return slope < -1e-5f ? a + (level - h) / slope : float.PositiveInfinity;
         }
 
         /// <summary>The cone's arc: height over the sea at a distance along the middle gun's line (the flight's last slope past its end).</summary>

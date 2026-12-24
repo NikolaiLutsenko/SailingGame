@@ -22,6 +22,8 @@ description: Build SailingGame.exe for the user to test. Use after any change to
 
 Для замірів запускай `Tools/lock.ps1 launch -Profile <профіль заміру> ...` або передай точний шлях до відповідного `SailingGame.exe` у `lock.ps1 run -Kind perf`. Вкажи в результаті бекенд і режим. Замір на Mono доступний для перевірки змін під Mono. Для оцінки FPS фінального релізу використовуй IL2CPP release.
 
+**Замір іде без фокуса.** Перформанс-тест не забирає фокус у користувача й не залежить від нього: запуск у вікні (`-screen-fullscreen 0`), сценарій — ключами командного рядка, без миші й клавіатури, гра рахує кадри у фоні (`Application.runInBackground`, для `-capture*` його вмикає `IslandViewCapture`). Якщо вікно може стати активним, спершу попередь користувача й дочекайся згоди.
+
 Профілі `perf*` у `lock.ps1 launch` і `lock.ps1 run -Kind perf` для `SailingGame.exe` додають `-muteAudio`. Запуски з `-capture*` теж ідуть без звуку. Профілі `visual*`, також із `-Checklist`, грають зі збереженою гучністю користувача (M11.7).
 
 ## Release чи development
