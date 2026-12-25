@@ -131,6 +131,8 @@ namespace SailingGame.World
         {
             public ushort proto;
             public float x, y, z, yaw, tiltX, tiltZ, scale;
+            /// <summary>#333: a forest tree's own number 1…255: drawn while the forest density / 3 × 255 reaches it; 0 — always.</summary>
+            public byte share;
         }
 
         /// <summary>What the worker thread prepares: the instances sorted by chunk and prototype.</summary>
@@ -142,7 +144,8 @@ namespace SailingGame.World
             public int chunksX;
             public float origin;
             public float[] chunkMinY, chunkMaxY;
-            public int palms, trees, bushes, rocks, palmGrounds, corals, spires;
+            public int palms, trees, bushes, rocks, palmGrounds, corals, spires, fringe;
+            public float pure;   // TEMP #333: the share of a tree's 8 nearest that are of its kind (sampled), for the log
             /// <summary>Trees of each kind (KCoconut …), for the log.</summary>
             public int[] kinds = new int[KindCount];
             /// <summary>
@@ -181,8 +184,8 @@ namespace SailingGame.World
         /// all of it ≈ 165. A map is scattered with it: it takes hold from the next map.</summary>
         public Settings Capture()
         {
-            int lv = Core.GameSettings.ForestDensity;
-            return new Settings { tree = lv == 0 ? 0f : treeDensity, bush = bushDensity, rock = rockDensity, forest = lv / 3f };
+            // #333: always the whole forest; the density picks what is drawn (Instance.share), at once, in the battle too
+            return new Settings { tree = treeDensity, bush = bushDensity, rock = rockDensity, forest = 1f };
         }
 
         /// <summary>
@@ -339,7 +342,7 @@ namespace SailingGame.World
             switch (kind)
             {
                 case KCoconut:   // the coast and the lowlands
-                    return palmOk ? (1f - S(shore, 160f, 320f) * 0.85f) * (1f - S(h, 25f, 60f) * 0.9f) * (sand ? 1.2f : 1f) : 0f;
+                    return palmOk ? (1f - S(shore, 70f, 170f) * 0.98f) * (1f - S(h, 20f, 45f) * 0.95f) * (sand ? 1.2f : 1f) : 0f;   // #333: a coast belt, not groves deep inland (was 160…320 m)
                 case KFan:       // moist lowland and lower slopes, under and among the broadleaf
                     return palmOk && !sand ? 0.55f * (1f - S(rel, 0.35f, 0.65f)) * (0.4f + wet) : 0f;
                 case KPandanus:  // the back of the beach and the coastal scrub
@@ -353,6 +356,50 @@ namespace SailingGame.World
                 default:         // casuarina: windswept dry ridges and steep slopes, and the sandy backshore
                     return (sand ? (palmOk ? 0.25f : 0f) : 0.6f * dry * S(slope, 0.25f, 0.7f) + 0.15f * S(rel, 0.3f, 0.6f)) * (1f - 0.8f * S(rel, 0.75f, 0.9f));
             }
+        }
+
+        /// <summary>
+        /// #333 (the user: "patches, as in nature: big near-monocultures, small patches, mixing where they meet, the odd
+        /// stray"): the patch a spot lies in — warped Voronoi cells ≈ <paramref name="size"/> m across. Returns the cell's
+        /// hash; other — the neighbour's across the nearest border, edge — m to that border.
+        /// </summary>
+        static ulong Patch(ulong seed, float x, float z, float size, float warp, out ulong other, out float edge)
+        {
+            float f = 1.25f / size;
+            float px = (x + warp * Noise2D.Fbm(seed + 1, x * f, z * f, 2)) / size, pz = (z + warp * Noise2D.Fbm(seed + 2, x * f, z * f, 2)) / size;
+            int ci = Mathf.FloorToInt(px), cj = Mathf.FloorToInt(pz);
+            float d0 = float.MaxValue, d1 = float.MaxValue;
+            ulong id = 0; other = 0;
+            for (int j = cj - 1; j <= cj + 1; j++)
+                for (int i = ci - 1; i <= ci + 1; i++)
+                {
+                    ulong c = MapHash.Hash(seed, (uint)i, (uint)j);
+                    float dx = i + (c & 0xFFFF) / 65536f - px, dz = j + ((c >> 16) & 0xFFFF) / 65536f - pz;
+                    float dist = (float)System.Math.Sqrt(dx * dx + dz * dz);
+                    if (dist < d0) { d1 = d0; other = id; d0 = dist; id = c; }
+                    else if (dist < d1) { d1 = dist; other = c; }
+                }
+            edge = (d1 - d0) * 0.5f * size;
+            return id;
+        }
+
+        /// <summary>0…1 from a patch's hash (n — which of its numbers).</summary>
+        static float Hash01(ulong id, ulong n) => (MapHash.Hash(id, n) >> 40) / 16777216f;
+
+        /// <summary>The kind that rules a patch where the niches weigh so: one draw per patch (Gumbel: the highest of
+        /// log weight + the patch's own number), so all of it agrees until the niches themselves change. −1: none grows.</summary>
+        static int Ruler(ulong id, float[] niche)
+        {
+            int best = -1;
+            float top = float.MinValue;
+            for (int q = 0; q < KindCount; q++)
+            {
+                if (niche[q] <= 0.004f) continue;
+                float u = Mathf.Clamp(Hash01(id, (ulong)q + 1), 1e-5f, 0.99999f);
+                float v = 1.5f * (float)System.Math.Log(niche[q]) - (float)System.Math.Log(-System.Math.Log(u));
+                if (v > top) { top = v; best = q; }
+            }
+            return best;
         }
 
         /// <summary>Places the plants and rocks of a map (deterministic from its seed).</summary>
@@ -402,11 +449,67 @@ namespace SailingGame.World
             ulong seed = FloraSeed(m);
             ulong sClump = MapHash.Hash(seed, 1);
             ulong sGrove = MapHash.Hash(seed, 2);   // M19.18: palm groves on the beaches
-            ulong sKinds = MapHash.Hash(seed, 3);   // M19.24: each kind's own grove noise
             var d = new Data { seed = seed, bare = volcanoBare, bareRes = res, bareOrigin = m.origin, bareCell = cell };
             // 2026-12-10 (PLAN_Perf, the user: "yes"): the rows on all cores. Every cell has its own random numbers
             // (MapHash of the cell) and every row its own list and counts, joined in row order afterwards: the same
             // plants, in the same order, as one thread made them (was ≈ 1.4 s on one core)
+            // #333: the wood's border — the forest cells less their glades; m from it, + outside, − inside
+            ulong sPatch = MapHash.Hash(seed, 6), sSmall = MapHash.Hash(seed, 7), sFringe = MapHash.Hash(seed, 8);
+            var wood = new bool[res * res];
+            System.Threading.Tasks.Parallel.For(0, res, SailingGame.MapGen.MapThreads.Options, j =>
+            {
+                for (int i = 0; i < res; i++)
+                {
+                    int k = j * res + i;
+                    wood[k] = h[k] > 0f && (Biome)m.biome[k] == Biome.Forest && ForestCover(seed, m.WorldX(i), m.WorldZ(j)) * MapMoisture.Cover(moist != null ? moist[k] : 0.5f) > 0.35f;
+                }
+            });
+            var border = new float[res * res];
+            {
+                bool anyWood = false, anyOpen = false;
+                foreach (bool w in wood) { anyWood |= w; anyOpen |= !w; }
+                var toWood = new float[res * res];
+                if (anyWood && anyOpen)
+                {
+                    var near = new int[res * res];
+                    DistanceField.Compute(wood, res, toWood, near);
+                    var open = new bool[res * res];
+                    for (int k = 0; k < open.Length; k++) open[k] = !wood[k];
+                    DistanceField.Compute(open, res, border, near);
+                    for (int k = 0; k < border.Length; k++) border[k] = (wood[k] ? 0.5f - border[k] : toWood[k] - 0.5f) * cell;
+                }
+                else for (int k = 0; k < border.Length; k++) border[k] = anyWood ? -1e3f : 1e3f;
+            }
+            // #333 (the user: no trees on the rocks; close to them few, bushes and open ground instead): m to the nearest rock —
+            // a cell of the rock or cliff biome, or a slope over 1.3 (≈ 52°)
+            var toRock = new float[res * res];
+            {
+                var bare = new bool[res * res];
+                bool anyRock = false;
+                for (int j = 1; j < res - 1; j++)
+                    for (int i = 1; i < res - 1; i++)
+                    {
+                        int k = j * res + i;
+                        if (h[k] <= 0f) continue;
+                        float gx = (h[k + 1] - h[k - 1]) / (2f * cell), gz = (h[k + res] - h[k - res]) / (2f * cell);
+                        bare[k] = (Biome)m.biome[k] == Biome.Rock || (Biome)m.biome[k] == Biome.Cliff || gx * gx + gz * gz > 1.3f * 1.3f;
+                        anyRock |= bare[k];
+                    }
+                if (anyRock)
+                {
+                    DistanceField.Compute(bare, res, toRock, new int[res * res]);
+                    for (int k = 0; k < toRock.Length; k++) toRock[k] *= cell;
+                }
+                else System.Array.Fill(toRock, 1e3f);
+            }
+            float Border(float x, float z)   // between the cells, ragged by ± ≈ 6 m
+            {
+                float fx = (x - m.origin) / cell, fz = (z - m.origin) / cell;
+                int ii = Mathf.Clamp((int)fx, 0, res - 2), jj = Mathf.Clamp((int)fz, 0, res - 2), q = jj * res + ii;
+                float tx = Mathf.Clamp01(fx - ii), tz = Mathf.Clamp01(fz - jj);
+                float v = (border[q] * (1f - tx) + border[q + 1] * tx) * (1f - tz) + (border[q + res] * (1f - tx) + border[q + res + 1] * tx) * tz;
+                return Mathf.Abs(v) > 80f ? v : v + 9f * Noise2D.Fbm(sFringe, x / 30f, z / 30f, 2);
+            }
             var rowItems = new List<Instance>[res];
             var rowData = new Data[res];
             System.Threading.Tasks.Parallel.For(1, res - 1, SailingGame.MapGen.MapThreads.Options, j =>
@@ -433,15 +536,16 @@ namespace SailingGame.World
 
                     // v18 (GitHub #76, M19.30): nothing on a needle or a pointed top of the rock detail — over the ground
                     // ≈ r round it by more than 0.6 r (≈ 31° down on every side); a stone stood on the tip of one
-                    Vector2? Put(int proto, float scale, float sink, float tilt, float peakR = 2.5f)
+                    Vector2? Put(int proto, float scale, float sink, float tilt, float peakR = 2.5f) =>
+                        PutAt(proto, x0 + rng.Range(-0.5f, 0.5f) * cell, z0 + rng.Range(-0.5f, 0.5f) * cell, scale, sink, tilt, peakR);
+                    Vector2? PutAt(int proto, float x, float z, float scale, float sink, float tilt, float peakR = 2.5f, byte share = 0)
                     {
-                        float x = x0 + rng.Range(-0.5f, 0.5f) * cell, z = z0 + rng.Range(-0.5f, 0.5f) * cell;
                         if (detail != null && detail.Peak(x, z, peakR) > 0.6f * peakR) return null;
                         float y = detail != null ? detail.Height(x, z) : m.Sample(x, z);
                         rl.Add(new Instance
                         {
                             proto = (ushort)proto, x = x, y = y - sink, z = z, yaw = rng.Range(0f, 360f),
-                            tiltX = rng.Range(-tilt, tilt), tiltZ = rng.Range(-tilt, tilt), scale = scale,
+                            tiltX = rng.Range(-tilt, tilt), tiltZ = rng.Range(-tilt, tilt), scale = scale, share = share,
                         });
                         return new Vector2(x, z);
                     }
@@ -503,62 +607,91 @@ namespace SailingGame.World
                     float cover = landHere && (b == Biome.Forest || b == Biome.Grass) ? ForestCover(seed, x0, z0) * (1f + 0.35f * wet) * (1f - 0.35f * dry) * MapMoisture.Cover(mo) : 1f;
                     bool kindsReady = false;
                     float kindSum = 0f;
-                    // M19.24 (10.2): which kind a tree here is — each kind's niche × its own grove noise (≈ 260 m: where one
-                    // kind's noise is high it rules a grove of its own, where several are close the forest is mixed) × tight
-                    // clumps (≈ 30 m: small groups of one kind inside a mixed wood); a weighted draw
-                    int PickKind()
+                    // #333: which kind a tree at (x, z) is — the ruler of its patch (≈ 270 m; ≈ 15 % of the ground small
+                    // patches ≈ 75 m of their own), the neighbour's near the border (even at it, none 20 m off), 4 %
+                    // strays of whatever may grow here. patch — the patch's hash (its height)
+                    int PickKind(float x, float z, out ulong patch)
                     {
                         if (!kindsReady)
                         {
                             kindsReady = true;
                             for (int q = 0; q < KindCount; q++)
-                            {
-                                float w = Niche(q, shore, hk, rel, wet, dry, slope, sandHere, setback);
-                                if (w > 0f)
-                                {
-                                    ulong sq = MapHash.Hash(sKinds, (ulong)q);
-                                    float g = Mathf.Clamp01(0.5f + 1.4f * Noise2D.Fbm(sq, x0 / 260f, z0 / 260f, 2));
-                                    float c = 0.6f + 0.8f * Mathf.Clamp01(0.5f + 1.5f * Noise2D.Fbm(sq + 7, x0 / 30f, z0 / 30f, 1));
-                                    w *= (0.06f + 1.5f * g * g) * c;
-                                }
-                                kindW[q] = w; kindSum += w;
-                            }
+                                kindSum += kindW[q] = Niche(q, shore, hk, rel, wet, dry, slope, sandHere, setback);
                         }
+                        patch = Patch(sPatch, x, z, 270f, 80f, out ulong other, out float edge);
                         if (kindSum <= 1e-5f) return -1;
-                        float r = rng.Range(0f, kindSum);
-                        int last = -1;
-                        for (int q = 0; q < KindCount; q++)
+                        if (rng.Chance(0.04f))
                         {
-                            if (kindW[q] <= 0f) continue;
-                            last = q;
-                            r -= kindW[q];
-                            if (r <= 0f) return q;
+                            float r = rng.Range(0f, kindSum);
+                            for (int q = 0; q < KindCount; q++) if (kindW[q] > 0f && (r -= kindW[q]) <= 0f) return q;
                         }
-                        return last;
+                        ulong small = Patch(sSmall, x, z, 75f, 25f, out _, out float smallEdge);
+                        if (Hash01(small, 20) < 0.17f && smallEdge > rng.Range(0f, 8f)) return Ruler(small, kindW);
+                        return Ruler(rng.Chance(0.5f * Mathf.Clamp01(1f - edge / 20f)) ? other : patch, kindW);
                     }
                     // a volcano's ash and crater (IslandMap.VolcanoBare): no trees; a few shrubs only on the ash's ragged edge
                     float alive = volcanoBare != null ? 1f - volcanoBare[k] : 1f;
-                    void Tree(float chance)
+                    // #333: 0 at the rock … 1 from 25 m off it, ragged
+                    float offRock = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((toRock[k] - 4f + 14f * Noise2D.Fbm(sFringe + 5, x0 / 40f, z0 / 40f, 2)) / 25f));
+                    void Tree(float chance, bool young = false)
                     {
-                        if (!rng.Chance(chance * s.tree * alive * alive) || slope > 1.45f) return;   // v11: 1.1 → 1.45 with the forest up the steeper mountains   // 2026-12-09 (late night): was 0.9 — forest up the ≈ 40° valley sides
-                        int kd = PickKind();
+                        chance *= Mathf.Lerp(0.15f, 1f, offRock);
+                        if (!rng.Chance(chance * s.tree * alive * alive) || slope > 1.3f || toRock[k] <= 0f) return;   // v11: 1.1 → 1.45 with the forest up the steeper mountains   // 2026-12-09 (late night): was 0.9 — forest up the ≈ 40° valley sides
+                        float tx = x0 + rng.Range(-0.5f, 0.5f) * cell, tz = z0 + rng.Range(-0.5f, 0.5f) * cell;
+                        {   // the ground right under it, with the rocks' own relief: steeper than ≈ 49° — bare rock
+                            const float e = 2.5f;
+                            float sx = (G(tx + e, tz) - G(tx - e, tz)) / (2f * e), sz = (G(tx, tz + e) - G(tx, tz - e)) / (2f * e);
+                            if (sx * sx + sz * sz > 1.15f * 1.15f) return;
+                        }
+                        int kd = PickKind(tx, tz, out ulong patch);
                         if (kd < 0) return;
-                        int proto = KindBase(kd) + rng.Range(0, KindShapes(kd));
+                        int shape = rng.Range(0, KindShapes(kd));
+                        // #333: two trees under one kind (0–3, 4–5): a patch is of one of them
+                        if (kd == KBroadleaf) shape = Hash01(patch, 23) < 0.7f ? shape % 4 : 4 + shape % 2;
+                        int proto = KindBase(kd) + shape;
                         float sc = kd == KCoconut ? Spread(ref rng, 0.6f, 1.5f) : kd == KBroadleaf ? Spread(ref rng, 0.55f, 1.7f)
                                  : kd == KCloud ? Spread(ref rng, 0.6f, 1.3f) : Spread(ref rng, 0.65f, 1.35f);
+                        // #333: every patch its own height, × 0.8…1.2
+                        if (!sandHere) sc *= 0.8f + 0.4f * Hash01(patch, 22);
+                        // the wood comes down to its border: 0.6 of the height at it, all of it 30 m inside
+                        if (b == Biome.Forest) sc *= Mathf.Lerp(0.6f, 1f, Mathf.Clamp01(-Border(tx, tz) / 30f));
+                        if (young) sc *= 0.55f;
                         float sink = kd == KPandanus ? 0.3f : kd == KCoconut ? 0.4f : 0.5f;
                         float tilt = kd == KCoconut || kd == KFan || kd == KCasuarina ? 1.5f : kd == KCloud ? 6f : 3f;
-                        var put = Put(proto, sc, sink, tilt);
+                        var put = PutAt(proto, tx, tz, sc, sink, tilt, share: b == Biome.Forest || young ? (byte)rng.Range(1, 256) : (byte)0);
                         if (put == null) return;
                         var at = put.Value;
                         rd.kinds[kd]++;
                         if (kd == KCoconut || kd == KFan) rd.palms++; else rd.trees++;
                         if ((kd == KCoconut || kd == KPandanus) && SandShare(at.x, at.y) > 0.25f) PalmGround(at, sc);
                     }
+                    // #333: ferns (2) in the wet, shrubs elsewhere
+                    int BushShape()
+                    {
+                        if (rng.Chance(0.35f * wet)) return 2;   // was 0.75: the drawn ferns stood out dark
+                        int v = rng.Range(0, Variants);
+                        return v == 2 ? 3 : v;
+                    }
                     void Bush(float chance)
                     {
                         if (!rng.Chance(chance * s.bush * alive) || slope > 1.5f) return;   // v11: was 1.2
-                        if (Put(BushBase + rng.Range(0, Variants), Spread(ref rng, 0.45f, 2f), 0.2f, 6f) != null) rd.bushes++;
+                        if (Put(BushBase + BushShape(), Spread(ref rng, 0.45f, 2f), 0.2f, 6f) != null) rd.bushes++;
+                    }
+                    // #333 (the user: "bushes on the edge of the forest"): the wood's fringe — ≈ 25 m outwards of its
+                    // border and 5 m into it, thick and tall at the trees, low and sparse at the grass; gaps ≈ 45 m apart
+                    void Fringe(float share)
+                    {
+                        if (border[k] > 45f || border[k] < -25f || slope > 1.5f) return;
+                        for (int n = 0; n < 8; n++)
+                        {
+                            float x = x0 + rng.Range(-0.5f, 0.5f) * cell, z = z0 + rng.Range(-0.5f, 0.5f) * cell;
+                            float e = Border(x, z);
+                            if (e < -5f || e > 25f) continue;
+                            float far = Mathf.Clamp01(e / 25f);
+                            float gap = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Noise2D.Fbm(sFringe + 3, x / 45f, z / 45f, 1) + 0.45f) / 0.3f));
+                            if (!rng.Chance((1f - far) * gap * share * s.bush * alive)) continue;
+                            if (PutAt(BushBase + BushShape(), x, z, Mathf.Lerp(1.9f, 0.6f, far) * rng.Range(0.75f, 1.25f), 0.2f, 6f) != null) { rd.bushes++; rd.fringe++; }
+                        }
                     }
                     void Rock(float chance, bool big, float minS, float maxS, float sinkShare)
                     {
@@ -777,7 +910,11 @@ namespace SailingGame.World
                                 Tree(0.8f * (0.55f + 0.6f * clump) * cover * fd); Tree(0.45f * (0.55f + 0.6f * clump) * cover * fd);
                                 Tree((0.55f * (0.4f + 0.6f * clump) + 0.6f * chan) * cover * fd); Tree(0.5f * chan * cover * fd);
                             }
-                            Bush(0.45f); Bush(0.35f * clump + 0.4f * chan); Bush(0.3f); Bush(0.2f * clump);
+                            // #333: the undergrowth goes to the border; deep in the wood no one sees it from the sea
+                            float deep = border[k] < -24f ? 0.4f : 1f;
+                            if (offRock < 0.8f) { Bush(0.5f * (1f - offRock)); Bush(0.35f * (1f - offRock)); }   // #333: by the rocks bushes for trees
+                            Bush(0.45f * deep); Bush((0.35f * clump + 0.4f * chan) * deep); Bush(0.3f * deep); Bush(0.2f * clump * deep);
+                            Fringe(0.8f);
                             Bush(0.45f * Mathf.Clamp01(1f - cover)); Bush(0.45f * Mathf.Clamp01(1f - cover));   // #295: undergrowth fills the glades (was one draw)
                             if (slope > 0.5f) Rock(0.05f, false, 1.2f, 3.5f, 0.35f);
                             if (screeHere > 0.05f) { Rock(0.3f * screeHere, false, 0.8f, 3f, 0.3f); Rock(0.25f * screeHere, false, 0.5f, 1.6f, 0.3f); }
@@ -786,6 +923,8 @@ namespace SailingGame.World
                             Tree((0.12f * clump + (shore < 80f ? 0.15f : 0f)) * Mathf.Min(1f, 0.4f + 0.6f * cover));
                             Bush(0.25f + 0.35f * clump); Bush(0.15f * clump); Bush(0.2f + 0.3f * chan);
                             Tree(0.4f * chan * Mathf.Min(1f, cover));
+                            Fringe(0.8f);
+                            if (border[k] < 20f) Tree(0.3f * s.forest, true);   // #333: young trees before the wood
                             Rock(0.03f, false, 0.8f, 2.5f, 0.35f);
                             if (screeHere > 0.05f) { Rock(0.35f * screeHere, false, 0.8f, 3f, 0.3f); Rock(0.3f * screeHere, false, 0.5f, 1.6f, 0.3f); }
                             break;
@@ -803,6 +942,7 @@ namespace SailingGame.World
                                 Tree(0.03f + 0.75f * grove * grove * tight * (0.5f + 0.5f * back));
                             }
                             Bush(hk > 0.8f && shore > 18f ? 0.08f : 0f);
+                            if (hk > 0.8f && shore > 18f) Fringe(0.35f);
                             // stones on the beach as objects only, in groups (the shingle / slab textures are gone)
                             StoneGroup(hk < 2.5f ? 0.035f : 0.015f, 1.6f);
                             break;
@@ -856,9 +996,42 @@ namespace SailingGame.World
                 var rd = rowData[j];
                 list.AddRange(rowItems[j]);
                 d.palms += rd.palms; d.trees += rd.trees; d.bushes += rd.bushes; d.rocks += rd.rocks;
-                d.palmGrounds += rd.palmGrounds; d.corals += rd.corals; d.spires += rd.spires;
+                d.palmGrounds += rd.palmGrounds; d.corals += rd.corals; d.spires += rd.spires; d.fringe += rd.fringe;
                 for (int q = 0; q < KindCount; q++) d.kinds[q] += rd.kinds[q];
                 d.reefObstacles.AddRange(rd.reefObstacles);
+            }
+
+            // TEMP #333: how pure the patches are
+            {
+                var grid = new Dictionary<(int, int), List<Instance>>();
+                foreach (var it in list)
+                    if (it.proto < BushBase)
+                    {
+                        var c = (Mathf.FloorToInt(it.x / 20f), Mathf.FloorToInt(it.z / 20f));
+                        if (!grid.TryGetValue(c, out var l)) grid[c] = l = new List<Instance>();
+                        l.Add(it);
+                    }
+                double same = 0; int counted = 0, step = System.Math.Max(1, (d.palms + d.trees) / 3000), at = 0;
+                var near = new List<(float d, bool same)>();
+                foreach (var it in list)
+                {
+                    if (it.proto >= BushBase || at++ % step != 0) continue;
+                    near.Clear();
+                    int cx = Mathf.FloorToInt(it.x / 20f), cz = Mathf.FloorToInt(it.z / 20f);
+                    for (int a = -1; a <= 1; a++)
+                        for (int b = -1; b <= 1; b++)
+                            if (grid.TryGetValue((cx + a, cz + b), out var l))
+                                foreach (var o in l)
+                                {
+                                    float e = (o.x - it.x) * (o.x - it.x) + (o.z - it.z) * (o.z - it.z);
+                                    if (e > 0f) near.Add((e, KindOf(o.proto) == KindOf(it.proto)));
+                                }
+                    if (near.Count < 8) continue;
+                    near.Sort((a, b) => a.d.CompareTo(b.d));
+                    for (int q = 0; q < 8; q++) if (near[q].same) same += 0.125;
+                    counted++;
+                }
+                d.pure = counted > 0 ? (float)(same / counted) : 0f;
             }
 
             // sort into chunks
@@ -1001,7 +1174,7 @@ namespace SailingGame.World
             {
                 var it = items[n];
                 Quaternion q = Quaternion.Euler(it.tiltX, it.yaw, it.tiltZ);
-                world[n] = Matrix4x4.TRS(new Vector3(it.x + offset.x, it.y, it.z + offset.z), q, new Vector3(it.scale, it.scale, it.scale));
+                world[n] = Matrix4x4.TRS(new Vector3(it.x + offset.x, it.y, it.z + offset.z), q, Vector3.one * (it.scale * SizeOf(n, it.proto)));
             }
         }
 
@@ -1037,7 +1210,7 @@ namespace SailingGame.World
                 protos[TreeBase + v] = new Proto { mats = new[] { barkTree, Tint(leafTree, v) }, lodDist = treeLod };
                 // M19.13: kinds of undergrowth (FloraMeshes.Bush): ferns take the palm's frond texture, the rest the bush's
                 Material bm = FloraMeshes.BushIsFern(v) ? Tint(leafPalm, (v + 1) % Variants) : Tint(leafBush, (v + 3) % Variants);
-                protos[BushBase + v] = new Proto { mats = new[] { bm }, lodDist = bushLod };
+                protos[BushBase + v] = new Proto { mats = new[] { bm }, lodDist = new Vector3(bushLod.x, bushLod.y, BushFar) };
                 for (int l = 0; l < 3; l++)
                 {
                     protos[PalmBase + v].lods[l] = FloraMeshes.Palm(v, l);
@@ -1090,6 +1263,7 @@ namespace SailingGame.World
                             lodDist = big == 1 ? bigRockLod : smallRockLod,
                         };
                 }
+            ScannedTrees();   // #333
             // cliff masses: the terrain's own rock (IslandCliff.shader, globals from IslandMap) with vegetation on the
             // tops; the plain rock materials only if the terrain runs URP's own shader (-terrainLegacy)
             // a material asset (Shaders/Resources/IslandCliff.mat, instancing on): a shader alone in the build loses its
@@ -1172,6 +1346,7 @@ namespace SailingGame.World
             if (foliageBase != null && foliage)
             {
                 Shader.SetGlobalVector("_FoliageParams", FoliageParams);
+                PushTone();
                 var made = new Dictionary<Material, Material>();
                 for (int p = 0; p < RockBase; p++)
                 {
@@ -1188,6 +1363,8 @@ namespace SailingGame.World
             }
             else if (foliage) Debug.LogWarning("[Flora] FloraFoliage material missing (Resources): URP Lit kept");
 
+            fades = new MaterialPropertyBlock[2];
+            for (int l = 0; l < 2; l++) { fades[l] = new MaterialPropertyBlock(); fades[l].SetVector("_FloraFade", FadeOf(l)); }
             rp = new RenderParams[ProtoCount * 2 * 3];
             for (int p = 0; p < ProtoCount; p++)
                 for (int s = 0; s < 2; s++)
@@ -1198,16 +1375,21 @@ namespace SailingGame.World
                     for (int l = 0; l < 3; l++)
                         rp[(p * 2 + s) * 3 + l] = new RenderParams(mats[s])
                         {
-                            shadowCastingMode = l < shadowLods && !protos[p].noShadow ? ShadowCastingMode.On : ShadowCastingMode.Off,
+                            shadowCastingMode = l < (p < RockBase && shadowLods > 0 ? 2 : shadowLods) && !protos[p].noShadow ? ShadowCastingMode.On : ShadowCastingMode.Off,
                             receiveShadows = true,
                             layer = gameObject.layer,
                             worldBounds = new Bounds(Vector3.zero, Vector3.one * 1e6f),
+                            matProps = impostors && p < RockBase && l < 2 ? fades[l] : null,
                         };
                 }
 
             buffers = new Matrix4x4[ProtoCount * 3][];
             counts = new int[ProtoCount * 3];
+            bareBuffers = new Matrix4x4[ProtoCount * 3][];
+            bareCounts = new int[ProtoCount * 3];
 
+            NoteLeafColours();
+            VaryLeaves();
             // impostors of every palm, tree and bush (slices in proto order: they are the first protos)
             impSlice = new int[ProtoCount];
             for (int p = 0; p < ProtoCount; p++) impSlice[p] = -1;
@@ -1220,7 +1402,8 @@ namespace SailingGame.World
                     var meshes = new Mesh[n];
                     var mats = new Material[n][];
                     for (int p = 0; p < n; p++) { meshes[p] = protos[p].lods[0]; mats[p] = protos[p].mats; impSlice[p] = p; }
-                    imp.Bake(meshes, mats);
+                    imp.Bake(meshes, mats, p => p >= TreeBase && p < BushBase && !(p >= KindBase(KFan) && p < KindBase(KFan) + KindVariants) && !(p >= KindBase(KPandanus) && p < KindBase(KPandanus) + KindVariants));   // the broadleaves and the pine; palms keep their trunks
+                    for (int p = 0; p < RockBase; p++) leafBaked[p] = LeafColour(p);
                 }
                 else { imp.Dispose(); imp = null; }
             }
@@ -1231,8 +1414,138 @@ namespace SailingGame.World
             }
         }
 
+        // ------------------------------------------------------------------ #333: levels that dissolve into one another
+
+        /// <summary>#333: the full mesh to the first, the lighter one to the second, impostors beyond, m; half the width of each dissolve.</summary>
+        const float MidHalf = 12f, FarHalf = 60f;   // #333: 22 — the line between solid and flat trees was seen
+        static float MidFrom = 100f, FarFrom = 200f;   // #333: 150 / 300 cost 7–11 ms more by the shore
+        static int lodVersion;
+        int lodAt;
+        MaterialPropertyBlock[] fades;
+        /// <summary>#333: the first two borders, m, for a tree of size 1; one twice as big changes twice as far.</summary>
+        public static float FullTo { get => MidFrom; set { MidFrom = Mathf.Min(value, FarFrom - MidHalf - FarHalf); lodVersion++; } }
+        public static float MeshTo { get => FarFrom; set { FarFrom = Mathf.Max(value, MidFrom + MidHalf + FarHalf); lodVersion++; } }
+        /// <summary>_FloraFade of a level (0, 1 meshes, 2 impostors): from, 1 / width in; from, 1 / width out.</summary>
+        internal static Vector4 FadeOf(int level)
+        {
+            Vector2 mid = new Vector2(MidFrom - MidHalf, 0.5f / MidHalf), far = new Vector2(FarFrom - FarHalf, 0.5f / FarHalf);
+            return level == 0 ? new Vector4(0f, 0f, mid.x, mid.y) : level == 1 ? new Vector4(mid.x, mid.y, far.x, far.y) : new Vector4(far.x, far.y, 0f, 0f);
+        }
+
+        /// <summary>#333: the trees made of Poly Haven's (CC0) in place of the drawn ones: the broadleaf (two trees, by the
+        /// patch) and the umbrella tree; each shape its own stretch, side and tint.</summary>
+        void ScannedTrees()
+        {
+            // tints in linear light, by photographs of real islands (the board in #333): sunlit crowns ≈ sRGB 110/125/80 on the screen;
+            // the sun and the tone mapping eat about half of the blue, so it is raised
+            Color Lin(float r, float g, float b) => new Color(r, g, b).gamma;
+            Material Mat(string name, Material from, Texture map, Texture bump, Color c)
+            {
+                var m = new Material(from) { name = name, mainTextureScale = Vector2.one };
+                m.SetTexture("_BaseMap", map);
+                m.SetTexture("_BumpMap", bump);
+                if (bump != null) m.EnableKeyword("_NORMALMAP"); else m.DisableKeyword("_NORMALMAP");
+                m.SetFloat("_BumpScale", 0.7f);
+                m.SetColor("_BaseColor", c);
+                tinted.Add(m);
+                return m;
+            }
+            // the user: "the old bushes stand out": a tree's crown without its wood, on the ground, of fewer and bigger twigs
+            void Shrub(int v, string name, float wide, float high, Color tint)
+            {
+                var leaf = Resources.Load<Texture2D>("Trees/" + name + "_leaf");
+                var near = FloraMeshes.Shrub(name, wide, high, 2, 1.45f);
+                if (leaf == null || near == null || leafTree == null) return;
+                var p = protos[BushBase + v];
+                p.mats = new[] { Mat(name, leafTree, leaf, Resources.Load<Texture2D>("Trees/" + name + "_normal"), tint) };
+                p.lods[0] = near;
+                p.lods[1] = p.lods[2] = FloraMeshes.Shrub(name, wide, high, 5, 2.2f);
+            }
+            void Set(int proto, string name, Vector3 stretch, Color tint)
+            {
+                var leaf = Resources.Load<Texture2D>("Trees/" + name + "_leaf");
+                var mesh = FloraMeshes.Scanned(name, 0, stretch);
+                if (leaf == null || mesh == null || leafTree == null || barkTree == null) { Debug.LogWarning($"[Flora] tree {name} missing (Resources/Trees)"); return; }
+                protos[proto] = new Proto
+                {
+                    mats = new[] { Mat(name, barkTree, Resources.Load<Texture2D>("Trees/" + name + "_bark"), null, Color.white),
+                                   Mat(name, leafTree, leaf, Resources.Load<Texture2D>("Trees/" + name + "_normal"), tint) },
+                    lodDist = treeLod,
+                };
+                protos[proto].lods[0] = mesh;
+                protos[proto].lods[1] = protos[proto].lods[2] = FloraMeshes.Scanned(name, 1, stretch);
+            }
+            Set(TreeBase + 0, "tree_small_02", new Vector3(1f, 1f, 1f), Lin(0.64f, 0.76f, 1.01f));   // tints: the scans are lighter and yellower than the island's own green under the game's sun
+            Set(TreeBase + 1, "tree_small_02", new Vector3(-1.2f, 0.92f, 1.1f), Lin(0.50f, 0.68f, 0.89f));
+            Set(TreeBase + 2, "tree_small_02", new Vector3(0.9f, 1.1f, 1.15f), Lin(0.88f, 0.77f, 0.89f));
+            Set(TreeBase + 3, "tree_small_02", new Vector3(-1.3f, 0.85f, 1.25f), Lin(0.42f, 0.61f, 0.99f));
+            Set(TreeBase + 4, "island_tree_01", new Vector3(1f, 1f, 1f), Lin(0.42f, 0.70f, 1.12f));
+            Set(TreeBase + 5, "island_tree_01", new Vector3(-1.1f, 0.9f, 1f), Lin(0.33f, 0.63f, 1.30f));
+            Shrub(0, "tree_small_02", 3.2f, 2.3f, Lin(0.57f, 0.72f, 0.95f));
+            Shrub(1, "island_tree_01", 4.2f, 2.5f, Lin(0.40f, 0.68f, 1.16f));
+            Shrub(3, "jacaranda_tree", 2.6f, 3.2f, Lin(0.50f, 0.72f, 0.98f));
+            Shrub(4, "tree_small_02", 3.8f, 2.0f, Lin(0.52f, 0.68f, 0.95f));
+            Shrub(5, "island_tree_02", 4.4f, 1.4f, Lin(0.42f, 0.64f, 1.02f));
+            int cl = KindBase(KCloud), cs = KindBase(KCasuarina);
+            Set(cl, "island_tree_02", new Vector3(1f, 1f, 1f), Lin(0.44f, 0.66f, 1.00f));
+            Set(cl + 1, "island_tree_03", new Vector3(1f, 0.95f, 1f), Lin(0.46f, 0.64f, 0.92f));
+            Set(cl + 2, "island_tree_02", new Vector3(-1.15f, 0.9f, 1.05f), Lin(0.38f, 0.62f, 1.04f));
+            Set(cs, "pine_tree_01", new Vector3(1f, 1f, 1f), Lin(0.90f, 1.25f, 1.20f));
+            Set(cs + 1, "pine_tree_01", new Vector3(-1.1f, 0.9f, 1.05f), Lin(1.00f, 1.25f, 1.10f));
+            Set(cs + 2, "pine_tree_01", new Vector3(0.9f, 1.08f, 0.95f), Lin(0.80f, 1.15f, 1.20f));
+            int u = KindBase(KUmbrella);
+            Set(u, "jacaranda_tree", new Vector3(1f, 1f, 1f), Lin(0.49f, 0.73f, 1.01f));
+            Set(u + 1, "jacaranda_tree", new Vector3(-1f, 0.88f, 1.1f), Lin(0.60f, 0.73f, 0.85f));
+            Set(u + 2, "jacaranda_tree", new Vector3(0.9f, 1.05f, 0.95f), Lin(0.40f, 0.64f, 1.04f));
+        }
+
         FloraImpostors imp;
         int[] impSlice;
+
+        // ---- #333 (the user: "trees of one kind are motley from afar, yellow and green"): how far a kind's tints lie from their mean ----
+        static float leafVary = 0.4f;
+        static int varyVersion;
+        int variedAt = -1;
+        /// <summary>1: the tints as they are set, 0: all of a kind alike.</summary>
+        public static float LeafVary { get => leafVary; set { leafVary = value; varyVersion++; } }
+        readonly Vector4[] leafOwn = new Vector4[RockBase], leafMean = new Vector4[RockBase], leafBaked = new Vector4[RockBase];
+
+        Material LeafMat(int p) { var m = protos[p]?.mats; return m == null || m.Length == 0 ? null : m[m.Length - 1]; }
+
+        void NoteLeafColours()
+        {
+            // a kind: the plants of one leaf picture (linear light)
+            var sum = new Dictionary<Texture, Vector4>();
+            for (int p = 0; p < RockBase; p++)
+            {
+                var m = LeafMat(p);
+                if (m == null || m.GetTexture("_BaseMap") is not Texture map || map == null) continue;
+                Color c = m.GetColor("_BaseColor").linear;
+                leafOwn[p] = new Vector4(c.r, c.g, c.b, 1f);
+                sum.TryGetValue(map, out Vector4 s);
+                sum[map] = s + leafOwn[p];
+            }
+            for (int p = 0; p < RockBase; p++)
+                if (leafOwn[p].w > 0f) { Vector4 s = sum[LeafMat(p).GetTexture("_BaseMap")]; leafMean[p] = s / s.w; }
+        }
+
+        Vector4 LeafColour(int p) => Vector4.Lerp(leafMean[p], leafOwn[p], leafVary);
+
+        /// <summary>The tints into the meshes' materials; the impostors, baked with others, get the difference.</summary>
+        void VaryLeaves()
+        {
+            variedAt = varyVersion;
+            for (int p = 0; p < RockBase; p++)
+            {
+                if (leafOwn[p].w <= 0f) continue;
+                var m = LeafMat(p);
+                Vector4 c = LeafColour(p), b = leafBaked[p];
+                Color g = new Color(c.x, c.y, c.z).gamma;
+                g.a = m.GetColor("_BaseColor").a;
+                m.SetColor("_BaseColor", g);
+                if (b.w > 0f) imp?.Tint(p, new Vector4(c.x / Mathf.Max(b.x, 1e-3f), c.y / Mathf.Max(b.y, 1e-3f), c.z / Mathf.Max(b.z, 1e-3f), 1f));
+            }
+        }
 
         /// <summary>#295: -foliageLit draws the plants with URP Lit as before (for an A/B).</summary>
         static bool foliage => System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-foliageLit") < 0;
@@ -1240,6 +1553,70 @@ namespace SailingGame.World
         /// <summary>#295, FloraFoliage.shader: x the sun through the leaves, y the forest's shade on the low parts of a plant
         /// (× the terrain's crown cover), z how much the crown's own shade takes of the sun on the leaves, w on the bark.</summary>
         public static readonly Vector4 FoliageParams = new Vector4(0.2f, 0.6f, 0.5f, 0.8f);   // x 0.6 → 0.2 (the user: the near trees glowed against a low sun behind the island) and the leaves turned from the sun 0.2 → 0.05 (the shaders): the near palms' hanging fronds glowed (the user)
+
+        /// <summary>#333: the drawn plants' leaves by the same photographs (linear factors): duller, not so yellow.</summary>
+        static Color Natural(string texture, Color c)
+        {
+            Vector3 k = texture.StartsWith("Leaf_Palm") ? new Vector3(1.05f, 0.95f, 2.2f) : texture.StartsWith("Leaf_FanPalm") ? new Vector3(1.1f, 1f, 2.3f)
+                      : texture.StartsWith("Leaf_Pandanus") ? new Vector3(0.85f, 0.85f, 1.9f) : texture.StartsWith("Leaf_Bush") ? new Vector3(0.95f, 1f, 1.6f)
+                      : texture.StartsWith("Leaf_Casuarina") ? new Vector3(0.85f, 0.95f, 1.4f) : Vector3.one;
+            // the user's red (0.9, was 0.6) is chosen for the scanned trees: the drawn plants went orange by it
+            k = Vector3.Scale(k, new Vector3(0.68f, 1f, 1f));
+            Color l = c.linear;
+            var o = new Color(l.r * k.x, l.g * k.y, l.b * k.z).gamma;
+            o.a = c.a;
+            return o;
+        }
+
+        static float spotDark = 0.8f, spotEnd = 1000f;
+        /// <summary>#333: the spots on the ground for the trees' shadows past the real ones: how dark, to what distance (m).</summary>
+        public static float SpotDark { get => spotDark; set { spotDark = value; PushTone(); } }
+        public static float SpotEnd { get => spotEnd; set { spotEnd = value; PushTone(); } }
+        static float groundTone = 1f;
+        /// <summary>#333: the green ground's hue toward the new crowns' (the user: mint from afar).</summary>
+        public static float GroundTone { get => groundTone; set { groundTone = value; PushTone(); } }
+        static float grassDull = 0.4f;
+        /// <summary>#333: the bright grass of the open slopes toward dry olive.</summary>
+        public static float GrassDull { get => grassDull; set { grassDull = value; PushTone(); } }
+        static float leafGrey = 0.1f, forestSoil = 0.4f, treeSize = 1.6f, giants = 0.1f;   // the user's, in the game (2026-12-25)
+        static Vector3 leafRgb = new Vector3(0.79f, 0.49f, 0.35f);
+        /// <summary>#333: how much the leaves' colour is taken to grey, every plant at every distance.</summary>
+        public static float LeafGrey { get => leafGrey; set { leafGrey = value; PushTone(); } }
+        /// <summary>#333: the leaves' red, green and blue ×.</summary>
+        public static Vector3 LeafRgb { get => leafRgb; set { leafRgb = value; PushTone(); } }
+        /// <summary>#333: every tree's size × (not the palms'), and the share of giants standing over the wood.</summary>
+        public static float TreeSize { get => treeSize; set { treeSize = value; sizeVersion++; } }
+        public static float Giants { get => giants; set { giants = value; sizeVersion++; } }
+        const float GiantSize = 1.6f;
+        static int sizeVersion;
+        int sizedAt;
+        internal static float SizeOf(int q, int proto) => proto < TreeBase || proto >= BushBase ? 1f : Hash01((ulong)q, 333) < giants ? treeSize * GiantSize : treeSize;
+        /// <summary>#333: how much the green ground under the crowns turns into brown litter and earth (IslandTerrain.shader).</summary>
+        public static float ForestSoil { get => forestSoil; set { forestSoil = value; PushTone(); } }
+        /// <summary>#333: the trees' shadows are gone at ShadowEnd, m; over the last ShadowBlend of it the crowns lose CrownDark of
+        /// the sun and the ground under them GroundDark in their stead — one share for all (_FloraShade).</summary>
+        static float shadowEnd = 157f, shadowBlend = 20f, crownDark = 0f, groundDark = 0.3f, crownDepth = 0.7f, crownLow = 0.4f, crownTop = 0.2f;
+        /// <summary>#333: the lower leaves darker, the tops lighter, by the height in the plant.</summary>
+        public static float CrownLow { get => crownLow; set { crownLow = value; PushTone(); } }
+        public static float CrownTop { get => crownTop; set { crownTop = value; PushTone(); } }
+        /// <summary>#333: the inside and the bottom of the crowns darker (0: as baked).</summary>
+        public static float CrownDepth { get => crownDepth; set { crownDepth = value; PushTone(); } }
+        public static float ShadowEnd { get => shadowEnd; set { shadowEnd = value; lodVersion++; PushTone(); } }
+        public static float ShadowBlend { get => shadowBlend; set { shadowBlend = value; PushTone(); } }
+        public static float CrownDark { get => crownDark; set { crownDark = value; PushTone(); } }
+        public static float GroundDark { get => groundDark; set { groundDark = value; PushTone(); } }
+        static void PushTone()
+        {
+            Shader.SetGlobalVector("_FloraTone", new Vector4(leafGrey, leafRgb.x, leafRgb.y, leafRgb.z));
+            Shader.SetGlobalFloat("_ForestSoil", forestSoil);
+            Shader.SetGlobalFloat("_GrassDull", grassDull);
+            Shader.SetGlobalVector("_TreeSpot", new Vector4(spotDark, spotEnd, 0f, 0f));
+            Shader.SetGlobalFloat("_GroundTone", groundTone);
+            Shader.SetGlobalFloat("_FarWoodTone", groundTone);
+            Shader.SetGlobalFloat("_CrownDepth", crownDepth);
+            Shader.SetGlobalVector("_FloraTops", new Vector4(crownLow, crownTop, 0f, 0f));
+            Shader.SetGlobalVector("_FloraShade", new Vector4(Mathf.Max(0f, shadowEnd - shadowBlend), 1f / Mathf.Max(1f, shadowBlend), crownDark, groundDark));
+        }
 
         static Material Foliage(Material baseMat, Material src, bool leaf)
         {
@@ -1250,7 +1627,12 @@ namespace SailingGame.World
                 m.SetTextureScale("_BaseMap", src.GetTextureScale("_BaseMap"));
                 m.SetTextureOffset("_BaseMap", src.GetTextureOffset("_BaseMap"));
             }
-            if (src.HasProperty("_BaseColor")) m.SetColor("_BaseColor", src.GetColor("_BaseColor"));
+            if (src.HasProperty("_BaseColor"))
+            {
+                Color c = src.GetColor("_BaseColor");
+                if (leaf && src.HasProperty("_BaseMap") && src.GetTexture("_BaseMap") is Texture map && map != null) c = Natural(map.name, c);
+                m.SetColor("_BaseColor", c);
+            }
             if (src.HasProperty("_BumpMap") && src.IsKeywordEnabled("_NORMALMAP") && src.GetTexture("_BumpMap") != null)
             {
                 m.SetTexture("_BumpMap", src.GetTexture("_BumpMap"));
@@ -1278,11 +1660,20 @@ namespace SailingGame.World
 
             Vector3 cp = cam.transform.position;
             Vector3 cf = cam.transform.forward;
-            bool stale = gatheredFor != data || (cp - gatherPos).sqrMagnitude > regatherMove * regatherMove ||
+            // the worker's horizon is ready and the camera stands: gather once more, with the hills
+            bool stale = gatheredFor != data || !hills && hillCull && horizonTask != null && horizonTask.IsCompleted || gatherDensity != Core.GameSettings.ForestDensity || (cp - gatherPos).sqrMagnitude > regatherMove * regatherMove ||
                          Vector3.Angle(cf, gatherFwd) > regatherTurn || Mathf.Abs(cam.fieldOfView - gatherFov) > 1f;
+            if (lodAt != lodVersion)
+            {
+                lodAt = lodVersion; stale = true;
+                for (int l = 0; l < 2; l++) fades[l]?.SetVector("_FloraFade", FadeOf(l));
+                imp?.SetFade(FadeOf(2));
+            }
+            if (variedAt != varyVersion) VaryLeaves();
+            if (sizedAt != sizeVersion) { sizedAt = sizeVersion; Place(offset); stale = true; }
             if (stale)
             {
-                gatheredFor = data; gatherPos = cp; gatherFwd = cf; gatherFov = cam.fieldOfView;
+                gatheredFor = data; gatherDensity = Core.GameSettings.ForestDensity; gatherPos = cp; gatherFwd = cf; gatherFov = cam.fieldOfView;
                 Gather(cam, cp);
             }
             Draw();
@@ -1435,6 +1826,7 @@ namespace SailingGame.World
         public bool Ready => data == null || data.items.Length == 0 || gatheredFor == data;
         Vector3 gatherPos, gatherFwd;
         float gatherFov;
+        int gatherDensity = -1;
 
         /// <summary>What is in view (widened by the re-gather turn) at which level of detail, into the draw buffers.</summary>
         void Gather(Camera cam, Vector3 cp)
@@ -1448,7 +1840,16 @@ namespace SailingGame.World
             var proj = Matrix4x4.Perspective(vfov, aspect, 0.3f, cam.farClipPlane + regatherMove);
             GeometryUtility.CalculateFrustumPlanes(proj * (cam.worldToCameraMatrix * back), planes);
             System.Array.Clear(counts, 0, counts.Length);
+            System.Array.Clear(bareCounts, 0, bareCounts.Length);
+            MarkInner();
+            MarkHills(cp);
             imp?.Begin(cp);
+            for (int p = 0; p < 4; p++) side[p] = new Vector4(planes[p].normal.x, planes[p].normal.y, planes[p].normal.z, planes[p].distance);
+            Light sunLight = RenderSettings.sun;
+            Vector3 toSun = sunLight != null ? -sunLight.transform.forward : Vector3.up;
+            float castTo = QuadShadows ? shadowEnd + regatherMove : 0f;
+            int density = Core.GameSettings.ForestDensity, shareMax = density * 85;
+            thinMin = density > 0 ? Mathf.Min(1f, ThinMin * 3f / density) : 1f;
             float far = Mathf.Max(treeLod.z, Mathf.Max(bigRockLod.z, cliffLod.z));
             int cx = data.chunksX;
             int lastChunk = -1;
@@ -1464,60 +1865,80 @@ namespace SailingGame.World
                     lastChunk = c;
                     float minX = data.origin + (c % cx) * ChunkSize + offset.x, minZ = data.origin + (c / cx) * ChunkSize + offset.z;
                     bounds.SetMinMax(new Vector3(minX - 25f, data.chunkMinY[c], minZ - 25f),
-                                     new Vector3(minX + ChunkSize + 25f, data.chunkMaxY[c], minZ + ChunkSize + 25f));
+                                     new Vector3(minX + ChunkSize + 25f, data.chunkMaxY[c] + FloraMeshes.TreeHeight * 1.3f * Mathf.Max(0f, treeSize * GiantSize - 1f), minZ + ChunkSize + 25f));
                     dist = Mathf.Sqrt(bounds.SqrDistance(cp));
                     visible = dist <= far && GeometryUtility.TestPlanesAABB(planes, bounds);
                 }
                 if (!visible) continue;
+                if (density == 0 && run.proto < BushBase) continue;
                 Vector3 ld = protos[run.proto].lodDist;
                 // #137: a chunk near enough to hold more than one level is sorted plant by plant (was: the whole 400 m
                 // chunk at the level of its nearest corner — thousands of full trees 400 m away, and a chunk blinking over)
-                float impFrom = imp != null && impSlice[run.proto] >= 0 ? (run.proto >= BushBase ? bushImpostorFrom : treeImpostorFrom) : float.MaxValue;
-                if (dist < Mathf.Min(ld.z, impFrom))
+                bool plant = imp != null && impSlice[run.proto] >= 0;
+                float spare = regatherMove, impFrom = plant ? FarFrom + FarHalf + spare : float.MaxValue;   // the camera may move so far before the next gather
+                if (dist < Mathf.Min(ld.z, impFrom * 2f))
                 {
                     float l1 = ld.y;
-                    int sl = impFrom < float.MaxValue ? impSlice[run.proto] : -1;
+                    int sl = plant ? impSlice[run.proto] : -1;
                     var items = data.items;
+                    Bounds box = protos[run.proto].lods[0].bounds;
+                    float boxR = box.extents.magnitude * 1.1f, boxY = box.center.y;
                     for (int q = run.start, e = run.start + run.count; q < e; q++)
                     {
                         var it = items[q];
+                        if (it.share > shareMax) continue;
                         float dx = it.x + offset.x - cp.x, dy = it.y - cp.y, dz = it.z + offset.z - cp.z;
                         float d = Mathf.Sqrt(dx * dx + dy * dy + dz * dz);
-                        if (d >= impFrom)
+                        if (plant)
                         {
-                            if (d < ld.z && FarKeep(q, d, run.proto, out float grow)) imp.Add(it.x + offset.x, it.y, it.z + offset.z, it.scale * grow, it.yaw, sl);
+                            // #333: in a dissolve both levels are drawn, the shader shares the pixels between them
+                            // a tree twice as big changes twice as far: as many pixels on the screen (the shaders: FloraFade)
+                            // #333 (the user): deep in the wood no bush and no trunk is drawn past InnerFrom
+                            bool deep = inner[q] && d > innerFrom * (1f + 0.25f * Hash01((ulong)q, 334));
+                            if (deep && run.proto >= BushBase) continue;
+                            float size = it.scale * SizeOf(q, run.proto), de = d / Mathf.Clamp(size, 1f, 2f);
+                            // #333: plant by plant against the view (a 400 m chunk with one corner in it was drawn whole)
+                            var mid = new Vector3(it.x + offset.x, it.y + boxY * size, it.z + offset.z);
+                            float r = boxR * size;
+                            if (d < castTo && InView(mid, r, toSun * (3f * r / Mathf.Max(toSun.y, 0.15f))))
+                                imp.AddShadow(it.x + offset.x, it.y, it.z + offset.z, size, it.yaw, sl);
+                            if (!InView(mid, r, Vector3.zero) || BehindHill(mid.x, mid.y + r, mid.z, cp)) continue;
+                            // the plant's own place in the bands (the shaders: FloraFade): a level all dissolved is not sent at
+                            // all, its vertices were paid for nothing. By the hash's wrap a rounding could differ: the whole band
+                            float h = Mathf.Repeat((it.x + offset.x) * 0.1370f + (it.z + offset.z) * 0.0713f, 1f);
+                            bool sure = h > 0.01f && h < 0.99f;
+                            float inAt = sure ? h * 0.85f : 0f, outAt = sure ? h * 0.85f + 0.15f : 1f;
+                            float midAt = MidFrom - MidHalf, farAt = FarFrom - FarHalf;
+                            if (de >= farAt + 2f * FarHalf * inAt - spare && d < ld.z && FarKeep(q, d, run.proto, out float seen)) imp.Add(it.x + offset.x, it.y, it.z + offset.z, it.scale * SizeOf(q, run.proto), it.yaw, sl, seen);
+                            if (de < midAt + 2f * MidHalf * outAt + spare) Push(run.proto * 3, q, deep);
+                            if (de >= midAt + 2f * MidHalf * inAt - spare && de < farAt + 2f * FarHalf * outAt + spare) Push(run.proto * 3 + 1, q, deep);
                             continue;
                         }
                         int lv = d < ld.x ? 0 : d < l1 ? 1 : d < ld.z ? 2 : -1;
                         if (lv < 0) continue;
-                        int bi = run.proto * 3 + lv, c0 = counts[bi];
-                        var bf = buffers[bi];
-                        if (bf == null || bf.Length <= c0)
-                        {
-                            var bigger = new Matrix4x4[Mathf.Max(1024, Mathf.NextPowerOfTwo(c0 + 1))];
-                            if (bf != null) System.Array.Copy(bf, bigger, c0);
-                            buffers[bi] = bf = bigger;
-                        }
-                        bf[c0] = world[q];
-                        counts[bi] = c0 + 1;
+                        Push(run.proto * 3 + lv, q);
                     }
                     continue;
                 }
                 if (imp != null && impSlice[run.proto] >= 0)
                 {
                     // M19.14: near meshes (levels 0 and 1) up to the impostor distance, then one quad a plant
-                    float from = run.proto >= BushBase ? bushImpostorFrom : treeImpostorFrom;
-                    if (dist >= from)
+                    if (dist >= impFrom * 2f)
                     {
                         if (dist >= ld.z) continue;
                         int sl = impSlice[run.proto];
                         var items = data.items;
+                        bool bush = run.proto >= BushBase && dist > innerFrom * 1.25f;
+                        float tall = protos[run.proto].lods[0].bounds.max.y * 1.05f;
                         for (int q = run.start, e = run.start + run.count; q < e; q++)
                         {
                             var it = items[q];
+                            if (it.share > shareMax || bush && inner[q]) continue;
                             float dx = it.x + offset.x - cp.x, dz = it.z + offset.z - cp.z;
-                            if (FarKeep(q, Mathf.Sqrt(dx * dx + dz * dz), run.proto, out float grow))
-                                imp.Add(it.x + offset.x, it.y, it.z + offset.z, it.scale * grow, it.yaw, sl);
+                            if (!FarKeep(q, Mathf.Sqrt(dx * dx + dz * dz), run.proto, out float seen)) continue;
+                            float size = it.scale * SizeOf(q, run.proto);
+                            if (BehindHill(it.x + offset.x, it.y + tall * size, it.z + offset.z, cp)) continue;
+                            imp.Add(it.x + offset.x, it.y, it.z + offset.z, size, it.yaw, sl, seen);
                         }
                         continue;
                     }
@@ -1547,33 +1968,233 @@ namespace SailingGame.World
                     for (int p = 0; p < 4 && seen; p++) seen = planes[p].GetDistanceToPoint(at) > -15f;
                     // set into the ground by its bare trunk: they stand apart, and from afar a trunk is thinner than a pixel —
                     // the crown was left floating in the sky. Thinned without growing: no closed canopy to keep here
-                    if (seen && FarKeep(q, Mathf.Sqrt(d2), it.proto, out _))
-                        imp.Add(it.x, it.y - BeyondSunk * protos[it.proto].lods[0].bounds.max.y * it.scale, it.z, it.scale, it.yaw, impSlice[it.proto]);
+                    if (seen && FarKeep(q, Mathf.Sqrt(d2), it.proto, out float seenFar))
+                        imp.Add(it.x, it.y - BeyondSunk * protos[it.proto].lods[0].bounds.max.y * it.scale * SizeOf(q, it.proto), it.z, it.scale * SizeOf(q, it.proto), it.yaw, impSlice[it.proto], seenFar);
                 }
             imp?.Upload();
+        }
+
+        // ---- #333 (the user): the trees behind a hill ----
+        const int Azimuths = 720, MaxRings = 128;
+        const float HillFrom = 100f, HillTo = 4600f, RingStep = 16f;
+        /// <summary>For each direction round a place and each ring outwards: the highest slope (rise per m) at which the land up
+        /// to that ring still hides what lies behind it, from anywhere within HillSpare of the place.</summary>
+        sealed class Horizon
+        {
+            public Vector3 at;
+            public Data data;
+            public readonly float[] slope = new float[Azimuths * MaxRings];
+            public readonly int[] ringOf = new int[(int)(HillTo / RingStep) + 2];   // by distance / RingStep: the last ring well before it; −1: none
+            readonly float[] raw = new float[Azimuths];
+
+            // ≈ 70 ms (Mono): on a worker, on the main thread it was a hitch every 20 m of flight (measured, 2026-12-25)
+            public void Make(MapGen.MapData map, Vector3 cp, Vector3 offset)
+            {
+                // the land is taken lower, farther and narrower by the camera's way. The rocks' own relief may lie lower than
+                // the map's heights: 8 m more
+                float move = HillSpare, eye = cp.y + move + 8f;
+                int ring = 0, slot = 0;
+                for (float r = HillFrom; r < HillTo && ring < MaxRings; ring++)
+                {
+                    while (slot < ringOf.Length && slot * RingStep < r + move + 10f) ringOf[slot++] = ring - 1;
+                    for (int a = 0; a < Azimuths; a++)
+                    {
+                        float w = (a + 0.5f) * (2f * Mathf.PI / Azimuths);
+                        float up = map.Sample(cp.x - offset.x + Mathf.Cos(w) * r, cp.z - offset.z + Mathf.Sin(w) * r) - eye;
+                        raw[a] = up / (up > 0f ? r + move : Mathf.Max(20f, r - move));
+                    }
+                    int wide = Mathf.CeilToInt(Mathf.Atan(move / r) * (Azimuths / (2f * Mathf.PI))) + 1;
+                    int row = ring * Azimuths;
+                    for (int a = 0; a < Azimuths; a++)
+                    {
+                        float low = raw[a];
+                        for (int k = 1; k <= wide; k++)
+                            low = Mathf.Min(low, Mathf.Min(raw[(a + k) % Azimuths], raw[(a - k + Azimuths) % Azimuths]));
+                        slope[row + a] = ring > 0 ? Mathf.Max(low, slope[row + a - Azimuths]) : low;
+                    }
+                    r += Mathf.Max(RingStep, r * 0.04f);
+                }
+                while (slot < ringOf.Length) ringOf[slot++] = ring - 1;
+            }
+        }
+
+        // a gather stands for regatherMove more of the camera's way, and the horizon may be one gather old
+        const float HillSpare = 45f;
+        Horizon horizon, spareHorizon;
+        System.Threading.Tasks.Task<Horizon> horizonTask;
+        bool hills;
+        static bool hillCull = true;
+        /// <summary>The plants wholly behind a hill are not drawn.</summary>
+        public static bool HillCull { get => hillCull; set { hillCull = value; lodVersion++; } }
+
+        /// <summary>Takes the horizon the worker has made and asks for the next. Too far from where it was made, or none yet:
+        /// this gather hides nothing.</summary>
+        void MarkHills(Vector3 cp)
+        {
+            var map = IslandMap.Instance != null ? IslandMap.Instance.Map : null;
+            hills = false;
+            if (horizonTask != null && horizonTask.IsCompleted)
+            {
+                if (horizonTask.Status == System.Threading.Tasks.TaskStatus.RanToCompletion) { spareHorizon = horizon; horizon = horizonTask.Result; }
+                else Debug.LogException(horizonTask.Exception);
+                horizonTask = null;
+            }
+            if (!hillCull || map == null || map.height == null || map.ice != null || !Mathf.Approximately(map.origin, data.origin)) return;
+            float off = horizon != null && horizon.data == data ? (cp - horizon.at).magnitude : float.MaxValue;
+            hills = off <= HillSpare - regatherMove;
+            if (off < 1f || horizonTask != null) return;
+            var next = spareHorizon ?? new Horizon();
+            spareHorizon = null;
+            next.at = cp; next.data = data;
+            Vector3 shift = offset;
+            horizonTask = System.Threading.Tasks.Task.Run(() => { next.Make(map, cp, shift); return next; });
+        }
+
+        /// <summary>The top of a plant (world) lies under the line over the land before it.</summary>
+        bool BehindHill(float x, float top, float z, Vector3 cp)
+        {
+            if (!hills) return false;
+            float dx = x - cp.x, dz = z - cp.z, d = Mathf.Sqrt(dx * dx + dz * dz);
+            int ring = horizon.ringOf[Mathf.Min(horizon.ringOf.Length - 1, (int)(d / RingStep))];
+            if (ring < 0) return false;
+            float w = Mathf.Atan2(dz, dx);
+            if (w < 0f) w += 2f * Mathf.PI;
+            int a = Mathf.Min(Azimuths - 1, (int)(w * (Azimuths / (2f * Mathf.PI))));
+            return (top - cp.y) / d < horizon.slope[ring * Azimuths + a];
+        }
+
+        // ---- #333: deep in the wood ----
+        Matrix4x4[][] bareBuffers;   // trees drawn without their trunks, as buffers
+        int[] bareCounts;
+        bool[] inner = System.Array.Empty<bool>();
+        Data innerData;
+        int innerDensity = -1, innerSize = -1;
+        static float innerFrom = 100f;
+        /// <summary>#333: from here, m, the bushes and the trunks deep in the wood are not drawn (a large number: all are).</summary>
+        public static float InnerFrom { get => innerFrom; set { innerFrom = value; lodVersion++; } }
+
+        /// <summary>Which plants stand deep in the wood: closed crowns 16 m off on all eight sides, and higher than the plant's
+        /// trunk (a bush: than all of it). A palm over the wood, a giant, the lower edge of a slope keep theirs.</summary>
+        void MarkInner()
+        {
+            int density = Core.GameSettings.ForestDensity;
+            if (innerData == data && innerDensity == density && innerSize == sizeVersion) return;
+            innerData = data; innerDensity = density; innerSize = sizeVersion;
+            var time = System.Diagnostics.Stopwatch.StartNew();
+            const float Cell = 8f, Closed = 0.9f;
+            const int Off = 2;
+            var items = data.items;
+            int n = Mathf.CeilToInt(data.chunksX * ChunkSize / Cell) + 1, hidden = 0;
+            var area = new float[n * n]; var top = new float[n * n];
+            var high = new float[ProtoCount];
+            for (int p = 0; p < RockBase; p++) high[p] = protos[p].lods[0].bounds.max.y;
+            int At(in Instance it)
+            {
+                int x = (int)((it.x - data.origin) / Cell), z = (int)((it.z - data.origin) / Cell);
+                return x < 0 || z < 0 || x >= n || z >= n ? -1 : z * n + x;
+            }
+            for (int q = 0; q < items.Length; q++)
+            {
+                ref var it = ref items[q];
+                int at;
+                if (it.proto >= BushBase || it.share > density * 85 || (at = At(it)) < 0) continue;
+                float s = it.scale * SizeOf(q, it.proto), r = CrownRadius(it.proto) * s, a = Mathf.PI * r * r;
+                area[at] += a; top[at] += a * (it.y + high[it.proto] * s);
+            }
+            // over 3 × 3 cells: the mean height of the crowns' tops where they are closed, else nothing
+            var roof = new float[n * n];
+            for (int z = 0; z < n; z++)
+                for (int x = 0; x < n; x++)
+                {
+                    float a = 0f, t = 0f;
+                    if (x > 0 && z > 0 && x < n - 1 && z < n - 1)
+                        for (int k = -1; k <= 1; k++)
+                            for (int i = -1; i <= 1; i++) { int c = (z + k) * n + x + i; a += area[c]; t += top[c]; }
+                    roof[z * n + x] = a > Closed * 9f * Cell * Cell ? t / a : float.MinValue;
+                }
+            if (inner.Length != items.Length) inner = new bool[items.Length];
+            for (int q = 0; q < items.Length; q++)
+            {
+                ref var it = ref items[q];
+                inner[q] = false;
+                int at;
+                if (it.proto >= RockBase || (at = At(it)) < 0) continue;
+                int x = at % n, z = at / n;
+                if (x < Off || z < Off || x >= n - Off || z >= n - Off) continue;
+                float needs = it.y + high[it.proto] * it.scale * SizeOf(q, it.proto) * (it.proto >= BushBase ? 1f : 0.5f);
+                bool deep = roof[at] > needs;
+                for (int k = -Off; k <= Off && deep; k += Off)
+                    for (int i = -Off; i <= Off && deep; i += Off) deep = roof[(z + k) * n + x + i] > needs;
+                inner[q] = deep;
+                if (deep) hidden++;
+            }
+            Debug.Log($"[Flora] deep in the wood: {hidden} of {data.palms + data.trees + data.bushes} plants, density {density}, {time.ElapsedMilliseconds} ms");
+        }
+
+        readonly Vector4[] side = new Vector4[4];
+        /// <summary>#333: a ball, drawn out against <paramref name="sweep"/> (its shadow falls that way), touches the widened view.</summary>
+        bool InView(Vector3 at, float r, Vector3 sweep)
+        {
+            for (int p = 0; p < 4; p++)
+            {
+                Vector4 s = side[p];
+                float d = s.x * at.x + s.y * at.y + s.z * at.z + s.w;
+                float end = d - (s.x * sweep.x + s.y * sweep.y + s.z * sweep.z);
+                if (d < -r && end < -r) return false;
+            }
+            return true;
+        }
+
+        /// <summary>#333: the plants' shadows from their impostors, one quad each turned to the sun (off: from the meshes).</summary>
+        public static bool QuadShadows { get => quadShadows; set { quadShadows = value; lodVersion++; } }
+        static bool quadShadows = true;
+
+        /// <summary>One plant into a draw list.</summary>
+        void Push(int bi, int q, bool bare = false)
+        {
+            if (bare) { Push(bareBuffers, bareCounts, bi, q); return; }
+            Push(buffers, counts, bi, q);
+        }
+        void Push(Matrix4x4[][] buffers, int[] counts, int bi, int q)
+        {
+            int c0 = counts[bi];
+            var bf = buffers[bi];
+            if (bf == null || bf.Length <= c0)
+            {
+                var bigger = new Matrix4x4[Mathf.Max(1024, Mathf.NextPowerOfTwo(c0 + 1))];
+                if (bf != null) System.Array.Copy(bf, bigger, c0);
+                buffers[bi] = bf = bigger;
+            }
+            bf[c0] = world[q];
+            counts[bi] = c0 + 1;
         }
 
         /// <summary>Trees past the terrain's edge, scene coordinates (FarIslands); null: none.</summary>
         internal static Instance[] Beyond;
         const float BeyondSunk = 0.4f;   // of the height
 
-        /// <summary>#295, distance thinning (Far Cry 5, Horizon Zero Dawn: far vegetation drawn sparser, each kept plant
-        /// bigger so the crowns cover the same ground): a tree impostor beyond <see cref="ThinFrom"/> is kept with the share
-        /// ThinFrom / distance (down to <see cref="ThinMin"/>), the kept ones grown by 1 / √share in size (the same crown
-        /// area). Which plant stays is fixed by its index: the same ones every frame, no flicker. Bushes are not thinned.</summary>
-        static bool FarKeep(int index, float dist, int proto, out float grow)
+        /// <summary>#295, distance thinning: a tree beyond <see cref="ThinFrom"/> is kept with the share ThinFrom / distance (down
+        /// to <see cref="ThinMin"/>); bushes go by <see cref="BushFar"/>. Which plant stays is fixed by its index: no flicker.
+        /// #333 (the user: "as if they grow out of the ground"): nothing changes its size with distance any more — the plant
+        /// next to go dissolves where it stands (seen: 1 whole … 0 gone), over a quarter of the share.</summary>
+        static bool FarKeep(int index, float dist, int proto, out float seen)
         {
-            grow = 1f;
-            if (proto >= BushBase || dist <= ThinFrom) return true;
-            float keep = Mathf.Max(ThinMin, ThinFrom / dist);
+            seen = 1f;
+            bool bush = proto >= BushBase;
+            if (dist <= (bush ? BushFadeFrom : ThinFrom)) return true;
+            float keep = bush ? Mathf.Clamp01((BushFar - dist) / (BushFar - BushFadeFrom)) : Mathf.Max(thinMin, ThinFrom / dist);
+            if (keep >= 1f) return true;
             uint h = (uint)index * 2654435761u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
-            if ((h & 0xFFFF) * (1f / 65536f) >= keep) return false;
-            grow = 1f / Mathf.Sqrt(keep);
-            return true;
+            seen = Mathf.Clamp01((1.25f * keep - (h & 0xFFFF) * (1f / 65536f)) * 4f);
+            return seen > 0f;
         }
         /// <summary>#295: thinning of far tree impostors starts here, m; at 3 × this distance a third is left (the count
         /// before the forest was made 3 × denser).</summary>
-        public const float ThinFrom = 600f, ThinMin = 1f / 3f;
+        public const float ThinFrom = 1200f, ThinMin = 0.5f;   // #333: was 600 and 1 / 3, with the kept ones grown; the trees are 1.6 × larger now
+        /// <summary>#333: a third of the DENSE forest is the least left afar: a sparser one (density 1, 2) is thinned less.</summary>
+        static float thinMin = ThinMin;
+        /// <summary>#333: bushes go one by one from the first distance to the second, m (all at once at 800 before).</summary>
+        const float BushFadeFrom = 500f, BushFar = 1600f;
 
         /// <summary>PerfSweep: the flora (meshes, impostors) or its shadows left out, to measure what they cost.</summary>
         public static bool SweepHidden, SweepImpostorsHidden, SweepNoShadows;
@@ -1582,19 +2203,23 @@ namespace SailingGame.World
         {
             if (SweepHidden) return;
             if (!SweepImpostorsHidden) imp?.Draw(gameObject.layer);
+            if (shadowLods > 0 && !SweepNoShadows && QuadShadows) imp?.DrawShadows(gameObject.layer);
             for (int p = 0; p < ProtoCount; p++)
                 for (int l = 0; l < 3; l++)
                 {
-                    int n = counts[p * 3 + l];
-                    if (n == 0) continue;
+                    int n = counts[p * 3 + l], bare = bareCounts[p * 3 + l];
+                    if (n == 0 && bare == 0) continue;
                     var mesh = protos[p].lods[l];
                     for (int s = 0; s < mesh.subMeshCount; s++)
                     {
                         var r = rp[(p * 2 + s) * 3 + l];
                         if (r.material == null) continue;
-                        if (SweepNoShadows) r.shadowCastingMode = ShadowCastingMode.Off;
+                        if (SweepNoShadows || QuadShadows && imp != null && impSlice[p] >= 0 || p < RockBase && l == 1 && shadowEnd < MidFrom - MidHalf) r.shadowCastingMode = ShadowCastingMode.Off;
                         for (int start = 0; start < n; start += 1023)
                             Graphics.RenderMeshInstanced(r, mesh, s, buffers[p * 3 + l], Mathf.Min(1023, n - start), start);
+                        if (s == 0 && mesh.subMeshCount > 1) continue;   // the trunk
+                        for (int start = 0; start < bare; start += 1023)
+                            Graphics.RenderMeshInstanced(r, mesh, s, bareBuffers[p * 3 + l], Mathf.Min(1023, bare - start), start);
                     }
                 }
         }

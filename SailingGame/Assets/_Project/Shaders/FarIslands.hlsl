@@ -34,10 +34,11 @@ float4 FarRow(Texture2D<float4> tex, float u, int row)
     return abs(l.y - r.y) > 0.4 * min(l.y, r.y) || min(l.x, r.x) < -0.0035 ? (u - at < 0.5 ? l : r) : lerp(l, r, u - at);
 }
 
+float _FarWoodTone;   // = IslandTerrain's _GroundTone: the woods past the terrain go with those on it
 // The land's own colour. cover — r: rock, g: sand, b: grass, the rest woods
 half3 FarAlbedo(half3 cover)
 {
-    half3 c = lerp(half3(0.063h, 0.112h, 0.038h), half3(0.095h, 0.125h, 0.045h), cover.b);
+    half3 c = lerp(lerp(half3(0.072h, 0.105h, 0.058h), half3(0.054h, 0.084h, 0.036h), (half)_FarWoodTone), half3(0.095h, 0.125h, 0.045h), cover.b);
     c = lerp(c, half3(0.090h, 0.094h, 0.080h), cover.r);
     return lerp(c, half3(0.46h, 0.35h, 0.20h), cover.g);
 }

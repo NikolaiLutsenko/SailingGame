@@ -33,6 +33,47 @@ Shader "SailingGame/Foliage"
     half _BumpScale, _Cutoff, _Leaf, _Cull, _AlphaToMask;
     CBUFFER_END
     float4 _FoliageParams;
+    // #333 (the user: "the shadow gone — the crown darker, in one action"): one share by distance (IslandFlora.PushTone:
+    // x from, y 1 / width, z how much of the sun a crown loses instead, w the ground under it) — the plants' shadows dissolve
+    // out of the shadow map by it, and the crowns, and the ground (IslandTerrain.shader), darken by the same
+    float4 _FloraShade;
+    half FloraShadowGone(float3 at) { return (half)smoothstep(0.0, 1.0, saturate((distance(at, _WorldSpaceCameraPos) - _FloraShade.x) * _FloraShade.y)); }
+    float _CrownDepth;   // #333: the inside and the bottom of a crown darker still: its own shade to this power more
+    half FloraDepth(half shade) { return pow(max(shade, 0.05h), (half)_CrownDepth); }
+    // #333 (the user: "a middle shade: the lower leaves darker, the tops lit"): by the height in the plant, 0 foot … 1 top;
+    // x the low leaves darker, y the tops lighter; half of it where the trees' real shadows still do the work
+    float4 _FloraTops;
+    half FloraTops(half h, half gone)
+    {
+        half k = lerp(0.5h, 1.0h, gone);
+        return lerp(1.0h - (half)_FloraTops.x * k, 1.0h + (half)_FloraTops.y * k, smoothstep(0.3h, 1.0h, h));
+    }
+    half FloraSunLeft(float3 at) { return 1.0h - (half)_FloraShade.z * FloraShadowGone(at); }
+    // #333: the leaves by photographs of real islands: x toward grey, yzw × red, green, blue (IslandFlora.PushTone)
+    float4 _FloraTone;
+    half3 FloraTone(half3 c)
+    {
+        c = lerp(c, dot(c, half3(0.2126h, 0.7152h, 0.0722h)).xxx, (half)_FloraTone.x);
+        return c * (half3)_FloraTone.yzw;
+    }
+    // #333 (the user: "the change between the zones must not be sharp"): two levels of a plant dissolve into one another by
+    // the distance of its foot — x, 1/width comes in, z, 1/width goes out (IslandFlora); all 0: no fade
+    float4 _FloraFade;
+    half2 FloraFade(float3 foot, float size)
+    {
+        float d = distance(foot, _WorldSpaceCameraPos) / clamp(size, 1.0, 2.0);   // a bigger tree changes further off (IslandFlora.Gather: the same)
+        // every plant changes at its own distance within the band and quickly: the pixel pattern shows on a few at a time,
+        // not on the whole wood. A smooth hash: the mesh's and the impostor's foot differ by a rounding
+        float h = frac(dot(foot.xz, float2(0.1370, 0.0713))) * (1.0 - 0.15);
+        float2 t = saturate((saturate((d - _FloraFade.xz) * _FloraFade.yw) - h) / 0.15);
+        return half2(_FloraFade.y > 0.0 ? t.x : 1.0, _FloraFade.w > 0.0 ? t.y : 0.0);
+    }
+    void FloraDither(half2 fade, float2 px)
+    {
+        float n = frac(52.9829189 * frac(dot(floor(px), float2(0.06711056, 0.00583715))));
+        // comes in where n < x, goes out where n < y: the two levels' pixels never overlap and leave no hole
+        clip(((fade.x >= 1.0 || n < fade.x) && (fade.y <= 0.0 || n >= fade.y)) ? 1.0 : -1.0);
+    }
 
     // the leaf cut-out in the depth and shadow passes: hard, at the material's threshold
     void LeafClip(float2 uv)
@@ -85,8 +126,11 @@ Shader "SailingGame/Foliage"
                 half3 normalWS    : TEXCOORD1;
                 half4 tangentWS   : TEXCOORD2;
                 float2 uv         : TEXCOORD3;
+                half wood         : TEXCOORD8;   // the wood's one shade on its low parts (IslandTerrain: gSunShade)
                 half shade        : TEXCOORD4;   // the crown's own shade × the forest's
                 half fogFactor    : TEXCOORD5;
+                nointerpolation half2 fade : TEXCOORD6;
+                half height       : TEXCOORD7;   // in the plant, 0 foot … 1 top
             };
 
             Varyings vert(Attributes v)
@@ -109,12 +153,16 @@ Shader "SailingGame/Foliage"
                 }
                 half low = 1.0h - saturate((half)v.color.g);
                 o.shade = (half)v.color.r * (1.0h - (half)_FoliageParams.y * saturate(cover * 1.5h) * low * low);
+                o.height = (half)v.color.g;
+                o.wood = 1.0h - smoothstep(0.1h, 0.75h, cover) * (half)_FloraShade.w * saturate(1.3h - 2.0h * (half)v.color.g);
                 o.fogFactor = ComputeFogFactor(pos.positionCS.z);
+                o.fade = FloraFade(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
                 return o;
             }
 
             half4 frag(Varyings i) : SV_Target
             {
+                FloraDither(i.fade, i.positionCS.xy);
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _BaseColor;
                 half alpha = 1.0h;
                 if (_Leaf > 0.5)
@@ -128,11 +176,19 @@ Shader "SailingGame/Foliage"
                     else clip(tex.a - _Cutoff);
                 }
 
-                half3 n = normalize(i.normalWS);
-                half3 t = normalize(i.tangentWS.xyz);
-                half3 bt = i.tangentWS.w * cross(n, t);
-                half3 nTS = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, i.uv), _BumpScale);
-                n = normalize(TransformTangentToWorld(nTS, half3x3(t, bt, n)));
+                // #333: with MSAA a value at a triangle's edge is taken past its corners: the normals of a tuft turned
+                // against each other pass through zero there, the shade leaves 0..1
+                half3 n = SafeNormalize(i.normalWS);
+                // the leaves' relief fades from 60 to 100 m, where a leaf is under a pixel; past it nothing is read
+                half bump = (half)saturate((100.0 - distance(i.positionWS, _WorldSpaceCameraPos)) / 40.0);
+                float2 bx = ddx(i.uv), by = ddy(i.uv);
+                [branch] if (bump > 0.0h)
+                {
+                    half3 t = SafeNormalize(i.tangentWS.xyz);
+                    half3 bt = i.tangentWS.w * cross(n, t);
+                    half3 nTS = UnpackNormalScale(SAMPLE_TEXTURE2D_GRAD(_BumpMap, sampler_BumpMap, i.uv, bx, by), _BumpScale * bump);
+                    n = SafeNormalize(TransformTangentToWorld(nTS, half3x3(t, bt, n)));
+                }
 
                 InputData d = (InputData)0;
                 d.positionWS = i.positionWS;
@@ -143,11 +199,13 @@ Shader "SailingGame/Foliage"
                 d.normalizedScreenSpaceUV = GetNormalizedScreenSpaceUV(i.positionCS);
                 AmbientOcclusionFactor ssao = CreateAmbientOcclusionFactor(d.normalizedScreenSpaceUV, 1.0h);
 
-                half shade = i.shade;
-                Light sun = SunLight(d, ssao);
+                half shade = saturate(i.shade);
+                Light sun = SunLightLeaves(d, ssao);
                 half cloud = CloudShadow(i.positionWS);
                 half3 sunC = sun.color * CloudGapTint(cloud);
-                half onSun = min(sun.shadowAttenuation, cloud) * lerp(1.0h, shade, _Leaf > 0.5 ? (half)_FoliageParams.z : (half)_FoliageParams.w);
+                half onSun = i.wood * FloraSunLeft(i.positionWS) * min(sun.shadowAttenuation, cloud) * lerp(1.0h, shade, _Leaf > 0.5 ? (half)_FoliageParams.z : (half)_FoliageParams.w);
+                if (_Leaf > 0.5) tex.rgb = FloraTone(tex.rgb);
+                if (_Leaf > 0.5) tex.rgb *= FloraDepth(shade) * FloraTops(saturate(i.height), FloraShadowGone(i.positionWS));
                 tex.rgb *= 0.96h;   // a dielectric's diffuse share, as URP Lit and the impostors
                 half3 col = tex.rgb * (sunC * (saturate(dot(n, sun.direction)) * onSun)
                                        + SampleSH(n) * (shade * ssao.indirectAmbientOcclusion));
@@ -160,7 +218,49 @@ Shader "SailingGame/Foliage"
                     col += tex.rgb * sunC * half3(1.0h, 1.05h, 0.55h) * (through * onSun * (0.3h + 0.7h * shade));
                 }
                 col = LandFog(LandVapour(col, i.positionWS), d.viewDirectionWS, InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor));   // M19.18
+                // never a NaN or a blinding value into the MSAA resolve and the bloom (as SailCanvas, Splinter)
+                col = any(isnan(col)) || any(isinf(col)) ? half3(0, 0, 0) : clamp(col, 0.0h, 16.0h);
                 return half4(col, alpha);
+            }
+            ENDHLSL
+        }
+
+        // #333: the near plants' depth first (Core/TerrainPrepass), as the impostors': the lit pass then shades the leaf seen,
+        // not every one behind it. Only the pixels the leaf covers whole — on its soft edge the samples it leaves free
+        // must stay open to what lies behind
+        Pass
+        {
+            Name "TerrainPrepass"
+            Tags { "LightMode" = "TerrainPrepass" }
+            Cull [_Cull]
+            ZWrite On ZTest LEqual ColorMask 0
+            Offset 1, 1
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_instancing
+            struct A { float4 positionOS : POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; nointerpolation half2 fade : TEXCOORD2; };
+            V vert(A v)
+            {
+                UNITY_SETUP_INSTANCE_ID(v);
+                V o;
+                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.fade = FloraFade(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
+                o.uv = v.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
+                return o;
+            }
+            half4 frag(V i) : SV_Target
+            {
+                FloraDither(i.fade, i.positionCS.xy);
+                if (_Leaf > 0.5)
+                {
+                    half a = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a * _BaseColor.a;
+                    clip(a - _Cutoff - (_AlphaToMask > 0.5 ? 0.5h * max(fwidth(a), 1e-4h) : 0.0h));
+                }
+                return 0;
             }
             ENDHLSL
         }
@@ -181,12 +281,13 @@ Shader "SailingGame/Foliage"
             float3 _LightDirection;
 
             struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; nointerpolation half gone : TEXCOORD2; };
 
             V vert(A v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
                 V o;
+                o.gone = FloraShadowGone(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23));
                 float3 p = TransformObjectToWorld(v.positionOS.xyz);
                 float3 nw = TransformObjectToWorldNormal(v.normalOS);
                 o.positionCS = TransformWorldToHClip(ApplyShadowBias(p, nw, _LightDirection));
@@ -198,7 +299,7 @@ Shader "SailingGame/Foliage"
                 o.uv = v.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
                 return o;
             }
-            half4 frag(V i) : SV_Target { LeafClip(i.uv); return 0; }
+            half4 frag(V i) : SV_Target { if (i.gone > 0.0h) FloraDither(half2(1.0h, i.gone), i.positionCS.xy); LeafClip(i.uv); return 0; }
             ENDHLSL
         }
 
@@ -215,16 +316,17 @@ Shader "SailingGame/Foliage"
             #pragma fragment frag
             #pragma multi_compile_instancing
             struct A { float4 positionOS : POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; };
+            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; nointerpolation half2 fade : TEXCOORD2; };
             V vert(A v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
                 V o;
                 o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.fade = FloraFade(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
                 o.uv = v.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
                 return o;
             }
-            half frag(V i) : SV_Target { LeafClip(i.uv); return i.positionCS.z; }
+            half frag(V i) : SV_Target { FloraDither(i.fade, i.positionCS.xy); LeafClip(i.uv); return i.positionCS.z; }
             ENDHLSL
         }
 
@@ -241,17 +343,18 @@ Shader "SailingGame/Foliage"
             #pragma fragment frag
             #pragma multi_compile_instancing
             struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; half3 normalWS : TEXCOORD1; };
+            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; half3 normalWS : TEXCOORD1; nointerpolation half2 fade : TEXCOORD2; };
             V vert(A v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
                 V o;
                 o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.fade = FloraFade(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
                 o.uv = v.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
                 o.normalWS = (half3)TransformObjectToWorldNormal(v.normalOS);
                 return o;
             }
-            half4 frag(V i) : SV_Target { LeafClip(i.uv); return half4(normalize(i.normalWS), 0.0h); }
+            half4 frag(V i) : SV_Target { FloraDither(i.fade, i.positionCS.xy); LeafClip(i.uv); return half4(normalize(i.normalWS), 0.0h); }
             ENDHLSL
         }
     }

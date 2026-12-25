@@ -13,7 +13,7 @@ namespace SailingGame.World
     /// </summary>
     public sealed class FloraImpostors : System.IDisposable
     {
-        public const int Grid = 8, Frame = 96, MaxSlices = 40;   // M19.24: 33 plants (was 18)
+        public const int Grid = 8, Frame = 128, MaxSlices = 40;   // M19.24: 33 plants (was 18)
         const float Cutout = 0.4f;
         const int DeepestMip = 3;
         /// <summary>#295: beyond this, m, an impostor shows its one nearest baked view, not three blended (Ryan Brucks'
@@ -72,7 +72,7 @@ namespace SailingGame.World
         }
 
         /// <summary>Bake the plants: per slice its LOD0 mesh and its materials, one per submesh.</summary>
-        public void Bake(Mesh[] meshes, Material[][] mats)
+        public void Bake(Mesh[] meshes, Material[][] mats, System.Func<int, bool> softWood = null)
         {
             if (!Ok) return;
             int slices = Mathf.Min(meshes.Length, MaxSlices), size = Grid * Frame;
@@ -148,6 +148,7 @@ namespace SailingGame.World
                                 props.SetFloat("_Cutoff", src.HasProperty("_Cutoff") ? src.GetFloat("_Cutoff") : 0.5f);
                                 props.SetFloat("_Clip", src.IsKeywordEnabled("_ALPHATEST_ON") || (src.HasProperty("_Leaf") && src.GetFloat("_Leaf") > 0.5f) ? 1f : 0f);   // #295: FloraFoliage marks leaves by _Leaf
                                 props.SetFloat("_Out", pass);
+                                props.SetFloat("_SoftWood", sub == 0 && m.Length > 1 && softWood != null && softWood(s) ? 1f : 0f);
                                 cmd.DrawMesh(mesh, Matrix4x4.identity, capture, sub, 0, props);   // the block is copied here
                             }
                         }
@@ -180,8 +181,10 @@ namespace SailingGame.World
             mpb.SetTexture("_ImpAlbedo", albedo);
             mpb.SetTexture("_ImpNormal", normal);
             mpb.SetVectorArray("_ImpBounds", bounds);
+            mpb.SetVectorArray("_ImpTint", tints);
             mpb.SetVector("_ImpParams", new Vector4(Grid, Frame, Cutout, DeepestMip));
             mpb.SetFloat("_ImpOneFrom", OneFrameFrom);
+            mpb.SetVector("_FloraFade", IslandFlora.FadeOf(2));
             // -impostorDebug N: 1 colour unlit, 2 normals, 3 sunlight (checking the bake in a build)
             var args = System.Environment.GetCommandLineArgs();
             for (int a = 0; a + 1 < args.Length; a++)
@@ -198,22 +201,30 @@ namespace SailingGame.World
             return t;
         }
 
-        public void Begin(Vector3 camera) { count = 0; eye = camera; }
+        readonly Vector4[] tints = NoTints();
+        static Vector4[] NoTints() { var t = new Vector4[MaxSlices]; for (int i = 0; i < MaxSlices; i++) t[i] = Vector4.one; return t; }
+        /// <summary>#333: a slice's colour × this (linear).</summary>
+        public void Tint(int slice, Vector4 rgb) { tints[slice] = rgb; mpb.SetVectorArray("_ImpTint", tints); }
+
+        public void SetFade(Vector4 fade) => mpb.SetVector("_FloraFade", fade);
+
+        public void Begin(Vector3 camera) { count = 0; castCount = 0; eye = camera; }
 
         /// <summary>A far plant: its base (world), scale, yaw (degrees) and slice.</summary>
-        public void Add(float x, float y, float z, float scale, float yawDeg, int slice)
+        public void Add(float x, float y, float z, float scale, float yawDeg, int slice, float seen = 1f)
         {
             if ((count + 1) * 2 > cpu.Length) { System.Array.Resize(ref cpu, cpu.Length * 2); System.Array.Resize(ref sorted, cpu.Length); }
             if (count >= band.Length) System.Array.Resize(ref band, band.Length * 2);
             float dx = x - eye.x, dy = y - eye.y, dz = z - eye.z;
             band[count] = (ushort)Mathf.Min(Bands, (int)(Mathf.Sqrt(dx * dx + dy * dy + dz * dz) * (1f / BandM)));
             cpu[count * 2] = new Vector4(x, y, z, scale);
-            cpu[count * 2 + 1] = new Vector4(yawDeg * Mathf.Deg2Rad, slice, 0f, 0f);
+            cpu[count * 2 + 1] = new Vector4(yawDeg * Mathf.Deg2Rad, slice, seen, 0f);
             count++;
         }
 
         public void Upload()
         {
+            UploadShadows();
             if (!Ok || count == 0) return;
             if (buffer == null || buffer.count < count * 2)
             {
@@ -248,9 +259,55 @@ namespace SailingGame.World
             Graphics.RenderPrimitives(rp, MeshTopology.Triangles, 6, count);
         }
 
+        // #333: the plants that cast a shadow, near ones drawn as meshes too: a list of their own
+        GraphicsBuffer castBuffer;
+        Vector4[] cast = new Vector4[4096];
+        int castCount;
+        MaterialPropertyBlock castMpb;
+
+        public void AddShadow(float x, float y, float z, float scale, float yawDeg, int slice)
+        {
+            if ((castCount + 1) * 2 > cast.Length) System.Array.Resize(ref cast, cast.Length * 2);
+            cast[castCount * 2] = new Vector4(x, y, z, scale);
+            cast[castCount * 2 + 1] = new Vector4(yawDeg * Mathf.Deg2Rad, slice, 1f, 0f);
+            castCount++;
+        }
+
+        void UploadShadows()
+        {
+            if (!Ok || castCount == 0) return;
+            if (castMpb == null)
+            {
+                castMpb = new MaterialPropertyBlock();
+                castMpb.SetTexture("_ImpAlbedo", albedo);
+                castMpb.SetVectorArray("_ImpBounds", bounds);
+                castMpb.SetVector("_ImpParams", new Vector4(Grid, Frame, Cutout, DeepestMip));
+            }
+            if (castBuffer == null || castBuffer.count < castCount * 2)
+            {
+                castBuffer?.Release();
+                castBuffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Mathf.NextPowerOfTwo(castCount * 2), 16);
+                castMpb.SetBuffer("_ImpInst", castBuffer);
+            }
+            castBuffer.SetData(cast, 0, 0, castCount * 2);
+        }
+
+        /// <summary>#333: the plants' shadows: each a quad turned to the sun with the plant's picture from that side.</summary>
+        public void DrawShadows(int layer)
+        {
+            if (!Ok || castCount == 0 || castBuffer == null) return;
+            var rp = new RenderParams(draw)
+            {
+                layer = layer, worldBounds = new Bounds(Vector3.zero, Vector3.one * 1e6f),
+                shadowCastingMode = ShadowCastingMode.ShadowsOnly, receiveShadows = false, matProps = castMpb,
+            };
+            Graphics.RenderPrimitives(rp, MeshTopology.Triangles, 6, castCount);
+        }
+
         public void Dispose()
         {
             buffer?.Release(); buffer = null;
+            castBuffer?.Release(); castBuffer = null;
             if (albedo != null) Object.DestroyImmediate(albedo);
             if (normal != null) Object.DestroyImmediate(normal);
             albedo = normal = null;

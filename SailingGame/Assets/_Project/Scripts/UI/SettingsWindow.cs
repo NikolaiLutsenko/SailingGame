@@ -254,12 +254,8 @@ namespace SailingGame.UI
             int buildQuality = GameSettings.BuildQuality;
             row.y += step;
             at = GameSettings.ForestDensity;
-            if (buildQuality == GraphicsPresets.Free)
-            {
-                pick = Choice(row, "Густота лісу", ForestNames, at);
-                if (pick != at) GameSettings.ForestDensity = pick;
-            }
-            else GUI.Label(Right(row, "Густота лісу"), ForestNames[at], value);
+            pick = Choice(row, "Густота лісу", ForestNames, at);   // TEMP #333: in every build, apart from the preset
+            if (pick != at) GameSettings.ForestDensity = pick;
 
             row.y += step;
             if (GraphicsPresets.IsPreset(buildQuality))

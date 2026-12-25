@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using SailingGame.Combat;
 using SailingGame.Ocean;
 using SailingGame.Ship;
@@ -352,6 +353,57 @@ namespace SailingGame.Core
             }
             viewTag = "";
             settle = wasSettle; measure = wasMeasure;
+            cam.Director = null;
+        }
+
+        // The flight's stretches, m off the shore: a line of perf.log each
+        static readonly float[] FlightMarks = { 1500f, 1000f, 600f, 300f, 100f, 30f };
+
+        /// <summary>
+        /// #333. -capturePerf -sweepIsland … -islandFlight: from 1500 m to 30 m off the shore of the same island at a deck's
+        /// height and an even 50 m/s, the game paused; a line of perf.log for each stretch. Flown twice, with the plants and
+        /// without, so the difference is their cost by distance; then a frame from each mark is saved (flight_&lt;m&gt;.png).
+        /// </summary>
+        public System.Collections.IEnumerator IslandFlight(Func<float, SailingGame.CameraControl.CameraPose> view, string shotDir)
+        {
+            var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            if (cam == null) { Debug.Log("[Perf] island flight: no camera"); yield break; }
+            const float Speed = 50f;
+            float far = FlightMarks[0];
+            cam.Director = dt => view(far);
+            GameTime.Hold(this);
+            live = true;   // the monitor's own 5 s lines wait
+            liveEnd = Time.realtimeSinceStartup + 2f * ((FlightMarks[0] - FlightMarks[FlightMarks.Length - 1]) / Speed + 2f);
+            foreach (bool plants in new[] { true, false })
+            {
+                SailingGame.World.IslandFlora.SweepHidden = !plants;
+                far = FlightMarks[0];
+                float until = Time.realtimeSinceStartup + 2f;
+                while (Time.realtimeSinceStartup < until) yield return null;
+                monitor.Note($"=== island flight, {(plants ? "with" : "without")} plants, {Speed:F0} m/s ===");
+                monitor.RestartWindow();
+                float start = Time.realtimeSinceStartup;
+                for (int mark = 1; mark < FlightMarks.Length;)
+                {
+                    yield return null;
+                    far = Mathf.Max(FlightMarks[FlightMarks.Length - 1], FlightMarks[0] - (Time.realtimeSinceStartup - start) * Speed);
+                    if (far > FlightMarks[mark]) continue;
+                    monitor.FlushNow($"flight {FlightMarks[mark - 1]:F0}-{FlightMarks[mark]:F0}m {(plants ? "full" : "no plants")}");
+                    monitor.RestartWindow();
+                    mark++;
+                }
+            }
+            SailingGame.World.IslandFlora.SweepHidden = false;
+            foreach (float at in new[] { 4000f }.Concat(FlightMarks))
+            {
+                far = at;
+                float until = Time.realtimeSinceStartup + 1.5f;
+                while (Time.realtimeSinceStartup < until) yield return null;
+                ScreenCapture.CaptureScreenshot(System.IO.Path.Combine(shotDir, $"flight_{at:F0}m.png"));
+                for (int k = 0; k < 3; k++) yield return null;
+            }
+            live = false;
+            GameTime.Release(this);
             cam.Director = null;
         }
 

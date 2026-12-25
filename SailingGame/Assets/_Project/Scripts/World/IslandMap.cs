@@ -148,6 +148,7 @@ namespace SailingGame.World
             /// <summary>Ambient occlusion of the land (hollows, valleys), <see cref="aoRes"/>² bytes; IslandTerrain.shader.</summary>
             public byte[] ao;
             public int aoRes;
+            public byte[] spots;   // #333: a spot at every tree's crown (CrownSpots)
             /// <summary>M19.18: the land's normals from the full heightmap, RG8 (x, z; 0.5 = level), <see cref="nrmRes"/>²,
             /// one per heightmap cell; IslandTerrain.shader lights by these, not by the LOD mesh's vertex normals.</summary>
             public byte[] nrm;
@@ -172,7 +173,7 @@ namespace SailingGame.World
         static readonly int MirrorMaxTexId = Shader.PropertyToID("_MirrorMaxTex");
         static readonly int MirrorMaxInfoId = Shader.PropertyToID("_MirrorMaxInfo");
         int iceMirrorRes;
-        Texture2D aoTex;
+        Texture2D aoTex, spotTex;
         Texture2D nrmTex;   // M19.18: the land's normals (Built.nrm)
         Texture2D exposureTex;
         static readonly int WaterTexId = Shader.PropertyToID("_IslandMapTex");
@@ -256,6 +257,7 @@ namespace SailingGame.World
             Destroy(iceMirrorTex);
             Destroy(mirrorMaxTex);
             Destroy(aoTex);
+            Destroy(spotTex);
             Destroy(nrmTex);
             Destroy(exposureTex);
             Destroy(hudMinimapTex);
@@ -1379,6 +1381,7 @@ namespace SailingGame.World
             b.exposure = Exposure(map);
             MapGenTimes.Mark("exposure");
             p.Step("Тіні в западинах", 0.98f);
+            b.spots = CrownSpots(map, b.flora);
             b.ao = AmbientOcclusion(coarse, b.minH, b.maxH - b.minH, map, rockKind, b.flora, channel, out b.aoRes);
             MapGenTimes.Mark("ao");
             b.nrm = Normals(heights, b.maxH - b.minH, map.size, out b.nrmRes);
@@ -1434,7 +1437,8 @@ namespace SailingGame.World
         /// crowns the ambient × (1 − 0.7 cover), the colour × (1 − 0.55 cover) (was 0.45 / 0.12; the user: «a little stronger»), and the sun dappled down
         /// to 15 % from 90–160 m (was 230–300 m: between 150 m, where the trees' own shadows end, and 230 m nothing shaded
         /// the ground under them). Set here, not in the material: a material made earlier keeps its old numbers.</summary>
-        static readonly Vector4 CanopyShade = new Vector4(0.45f, 0.25f, 0.6f, 90f);   // #295: was 0.7 / 0.55 / 0.85 — the user, with 3 × the trees: «too dark under the trees»
+        static readonly Vector4 CanopyShade = new Vector4(0.45f, 0.25f, 0f, 0f);   // #333: the sun's part (z, w) is IslandFlora's now (_FloraShade)
+          // #295: was 0.7 / 0.55 / 0.85 — the user, with 3 × the trees: «too dark under the trees»
         static readonly Vector4 BasaltTone = new Vector4(1.7f, 1.65f, 1.55f, 1f), LimestoneTone = new Vector4(1.6f, 1.35f, 1.2f, 1f);
 
         /// <summary>Every <paramref name="step"/>-th sample of a heightmap ((n − 1) / step + 1 a side).</summary>
@@ -1723,10 +1727,11 @@ namespace SailingGame.World
             int res = map.resolution, n = res * res;
             var tall = new float[n];   // m above the ground
             if (flora != null)
-                foreach (var it in flora.items)
+                for (int q = 0; q < flora.items.Length; q++)
                 {
+                    var it = flora.items[q];
                     if (it.proto >= IslandFlora.RockBase) continue;
-                    float hh = IslandFlora.ProtoHeight(it.proto) * it.scale;   // M19.24: every kind its own height
+                    float hh = IslandFlora.ProtoHeight(it.proto) * it.scale * IslandFlora.SizeOf(q, it.proto);   // #333   // M19.24: every kind its own height
                     int i = Mathf.Clamp(Mathf.RoundToInt((it.x - map.origin) / map.cellSize), 0, res - 1);
                     int j = Mathf.Clamp(Mathf.RoundToInt((it.z - map.origin) / map.cellSize), 0, res - 1);
                     int k = j * res + i;
@@ -1776,6 +1781,37 @@ namespace SailingGame.World
             return o;
         }
 
+        const int SpotRes = 4096;
+
+        /// <summary>#333 (the user: "a second, rough cascade of the trees' shadows — spots under them — to 500 m"): from above,
+        /// a soft round spot at each crown, ≈ 2.5 m a texel. The ground reads it shifted from the sun, past where the trees
+        /// cast real shadows (IslandTerrain.shader).</summary>
+        static byte[] CrownSpots(MapData map, IslandFlora.Data flora)
+        {
+            if (flora == null || SailingGame.Core.Looks.Off) return null;
+            var o = new byte[SpotRes * SpotRes];
+            float texel = map.size / SpotRes;
+            int shareMax = Core.GameSettings.ForestDensity * 85;   // as IslandFlora.Gather: only the trees that are drawn
+            for (int q = 0; q < flora.items.Length; q++)
+            {
+                var it = flora.items[q];
+                if (it.proto >= IslandFlora.BushBase || it.share > shareMax) continue;
+                float r = IslandFlora.CrownRadius(it.proto) * it.scale * IslandFlora.SizeOf(q, it.proto) / texel;
+                float cx = (it.x - map.origin) / texel - 0.5f, cz = (it.z - map.origin) / texel - 0.5f;
+                int x0 = Mathf.Max(0, Mathf.CeilToInt(cx - r - 0.5f)), x1 = Mathf.Min(SpotRes - 1, Mathf.FloorToInt(cx + r + 0.5f));
+                int z0 = Mathf.Max(0, Mathf.CeilToInt(cz - r - 0.5f)), z1 = Mathf.Min(SpotRes - 1, Mathf.FloorToInt(cz + r + 0.5f));
+                for (int z = z0; z <= z1; z++)
+                    for (int x = x0; x <= x1; x++)
+                    {
+                        float d = Mathf.Sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz));
+                        byte v = (byte)(255f * Mathf.Clamp01(r + 0.5f - d));
+                        int k = z * SpotRes + x;
+                        if (v > o[k]) o[k] = v;
+                    }
+            }
+            return o;
+        }
+
         static byte[] AmbientOcclusion(float[,] heights, float minH, float span, MapData map, byte[] rockKind, IslandFlora.Data flora, float[] channel, out int n)
         {
             int hr = heights.GetLength(0);
@@ -1805,10 +1841,11 @@ namespace SailingGame.World
             if (flora != null)
             {
                 float texel = map.size / (n - 1);
-                foreach (var it in flora.items)
+                for (int q = 0; q < flora.items.Length; q++)
                 {
+                    var it = flora.items[q];
                     if (it.proto >= IslandFlora.BushBase) continue;
-                    float r = IslandFlora.CrownRadius(it.proto) * it.scale;
+                    float r = IslandFlora.CrownRadius(it.proto) * it.scale * IslandFlora.SizeOf(q, it.proto);   // #333
                     float cx = (it.x - map.origin) / texel, cz = (it.z - map.origin) / texel, rt = r / texel;
                     int x0 = Mathf.Max(0, Mathf.FloorToInt(cx - rt)), x1 = Mathf.Min(n - 1, Mathf.CeilToInt(cx + rt));
                     int z0 = Mathf.Max(0, Mathf.FloorToInt(cz - rt)), z1 = Mathf.Min(n - 1, Mathf.CeilToInt(cz + rt));
@@ -2354,8 +2391,8 @@ namespace SailingGame.World
             if (Flora != null) Flora.SetData(b.flora);
             Lap("flora");
             Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), terrain set in {t.ElapsedMilliseconds} ms" +
-                      (b.flora != null ? $"; flora {b.flora.items.Length}: palms {b.flora.palms}, trees {b.flora.trees}, bushes {b.flora.bushes}, rocks {b.flora.rocks}, palm grounds {b.flora.palmGrounds}, corals {b.flora.corals} ({b.flora.reefObstacles.Count} obstacles), spires {b.flora.spires}, needles cut {b.needles}; " +
-                                         $"kinds coconut/broadleaf/fan/pandanus/umbrella/cloud/casuarina {string.Join("/", b.flora.kinds)}" : "") +
+                      (b.flora != null ? $"; flora {b.flora.items.Length}: palms {b.flora.palms}, trees {b.flora.trees}, bushes {b.flora.bushes} (the wood's fringe {b.flora.fringe}), rocks {b.flora.rocks}, palm grounds {b.flora.palmGrounds}, corals {b.flora.corals} ({b.flora.reefObstacles.Count} obstacles), spires {b.flora.spires}, needles cut {b.needles}; " +
+                                         $"kinds coconut/broadleaf/fan/pandanus/umbrella/cloud/casuarina {string.Join("/", b.flora.kinds)}, same-kind neighbours {b.flora.pure:P0}" : "") +
                       $"; stages: {b.stages}");
             if (!string.IsNullOrEmpty(b.subTimes)) Debug.Log($"[Map] passes, ms: {b.subTimes}");
             Debug.Log($"[Map] main thread, ms: {lap}");
@@ -2437,6 +2474,13 @@ namespace SailingGame.World
             customInstance.SetVectorArray("_AltTint", altTint);
             Shader.SetGlobalVectorArray("_IslandLayerAlt", alt);
             Shader.SetGlobalVectorArray("_IslandAltTint", altTint);
+            if (b.spots != null)
+            {
+                if (spotTex == null)
+                    spotTex = new Texture2D(SpotRes, SpotRes, TextureFormat.R8, true, true) { name = "Tree spots", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, hideFlags = HideFlags.DontSave };
+                spotTex.SetPixelData(b.spots, 0);
+                spotTex.Apply(true, false);
+            }
             if (b.ao != null)
             {
                 if (aoTex == null || aoTex.width != b.aoRes)
@@ -2493,6 +2537,7 @@ namespace SailingGame.World
             Shader.SetGlobalVectorArray("_IslandForeignK", foreign);
             Shader.SetGlobalVector("_IslandMacroVar", customInstance.GetVector("_MacroVar"));
             Shader.SetGlobalVector("_LandHaze", LandHaze);   // M19.18: WeatherFog.hlsl LandFog
+            Shader.SetGlobalTexture("_TreeSpots", spotTex != null ? spotTex : (Texture)Texture2D.blackTexture);
             Shader.SetGlobalTexture("_IslandAOTex", aoTex != null ? aoTex : (Texture)Texture2D.whiteTexture);
             Vector4 aoStr = customInstance.GetVector("_AOStrength");
             Shader.SetGlobalVector("_IslandAOParams", new Vector4(aoTex != null ? 1f / Map.size : 0f, aoStr.x, aoStr.y, 0f));
@@ -2588,6 +2633,8 @@ namespace SailingGame.World
             if (aoTex != null) DestroyImmediate(aoTex);
             if (nrmTex != null) DestroyImmediate(nrmTex);
             if (exposureTex != null) DestroyImmediate(exposureTex);
+            if (spotTex != null) DestroyImmediate(spotTex);
+            spotTex = null;
             aoTex = null; nrmTex = null; exposureTex = null;
             if (hudMinimapTex != null) DestroyImmediate(hudMinimapTex);
             if (controlTex != null) DestroyImmediate(controlTex);

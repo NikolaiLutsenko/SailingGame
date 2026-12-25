@@ -29,6 +29,9 @@ Shader "Hidden/SailingGame/FloraImpostorCapture"
             float4 _BaseMap_ST;
             float4 _BaseColor;
             float _Cutoff, _Clip, _Out;
+            // #333 (the user: "from afar this kind's trunks stand out"): 1 — a broadleaf's bark: toward the leaves' colour, less
+            // shaded, and of a lower coverage, so the mips thin it with distance
+            float _SoftWood;
 
             struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; float4 color : COLOR; };
             struct V { float4 positionCS : SV_POSITION; float3 normalOS : TEXCOORD0; float2 uv : TEXCOORD1; half shade : TEXCOORD2; };
@@ -49,11 +52,14 @@ Shader "Hidden/SailingGame/FloraImpostorCapture"
             {
                 half4 c = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * (half4)_BaseColor;
                 if (_Clip > 0.5) clip(c.a - _Cutoff);
+                half wood = (half)_SoftWood, cover = 1.0h - 0.4h * wood;
+                half shade = lerp(i.shade, max(i.shade, 0.65h), wood);
+                c.rgb = lerp(c.rgb, half3(0.085h, 0.130h, 0.055h), 0.55h * wood);
                 // x in alpha: BC3 codes alpha apart from the colour, so a block fits two axes with its colours, not three
-                if (_Out > 0.5) { half3 n = (half3)normalize(i.normalOS) * 0.5h + 0.5h; return half4(n.z, n.y, 0.0h, n.x); }
+                if (_Out > 0.5) { half3 n = (half3)normalize(i.normalOS) * 0.5h + 0.5h; return half4(n.z, n.y, shade * cover, n.x); }
                 // gamma-encoded by hand into a plain (UNORM) target, decoded by FloraImpostor.shader: no dependence on how
                 // a render texture's sRGB flag survives the copy into the array (it did not: the colour came out ≈ 3 × dark)
-                return half4(LinearToSRGB(c.rgb * i.shade), 1.0h);
+                return half4(LinearToSRGB(c.rgb * shade) * cover, cover);
             }
             ENDHLSL
         }

@@ -78,7 +78,40 @@ namespace SailingGame.World
             public void Tri(int sub, int a, int b, int c) { tris[sub].Add(a); tris[sub].Add(b); tris[sub].Add(c); }
             public void Quad(int sub, int a, int b, int c, int d) { Tri(sub, a, b, c); Tri(sub, a, c, d); }
 
-            public Mesh Build(string name, int leafSub = -1)
+            [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+            struct Packed { public Vector3 p; public uint n, t, c; public ushort u, v; }
+
+            static uint Signed(float x, float y, float z, float w)
+            {
+                uint B(float a) => (uint)(byte)(sbyte)Mathf.RoundToInt(Mathf.Clamp(a, -1f, 1f) * 127f);
+                return B(x) | B(y) << 8 | B(z) << 16 | B(w) << 24;
+            }
+
+            /// <summary>#333: 28 bytes a vertex, not 64: the woods by the shore are held by their vertices (measured, 2026-12-25).</summary>
+            void Pack(Mesh m)
+            {
+                var tan = m.tangents;
+                var o = new Packed[v.Count];
+                for (int i = 0; i < o.Length; i++)
+                {
+                    Color32 c = col[i];
+                    o[i] = new Packed
+                    {
+                        p = v[i], n = Signed(n[i].x, n[i].y, n[i].z, 0f), t = Signed(tan[i].x, tan[i].y, tan[i].z, tan[i].w),
+                        c = c.r | (uint)c.g << 8 | (uint)c.b << 16 | (uint)c.a << 24,
+                        u = Mathf.FloatToHalf(uv[i].x), v = Mathf.FloatToHalf(uv[i].y),
+                    };
+                }
+                m.SetVertexBufferParams(o.Length,
+                    new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.Position),
+                    new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.Normal, UnityEngine.Rendering.VertexAttributeFormat.SNorm8, 4),
+                    new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.Tangent, UnityEngine.Rendering.VertexAttributeFormat.SNorm8, 4),
+                    new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.Color, UnityEngine.Rendering.VertexAttributeFormat.UNorm8, 4),
+                    new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.TexCoord0, UnityEngine.Rendering.VertexAttributeFormat.Float16, 2));
+                m.SetVertexBufferData(o, 0, 0, o.Length);
+            }
+
+            public Mesh Build(string name, int leafSub = -1, bool packed = false)
             {
                 if (leafSub >= 0) Shade(leafSub);
                 int subs = tris[1].Count > 0 ? 2 : 1;
@@ -92,6 +125,8 @@ namespace SailingGame.World
                 for (int s = 0; s < subs; s++) m.SetTriangles(tris[s], s, false);
                 m.RecalculateBounds();
                 m.RecalculateTangents();
+                m.OptimizeIndexBuffers();
+                if (packed && col.Count == v.Count) Pack(m);
                 m.UploadMeshData(true);
                 return m;
             }
@@ -210,6 +245,109 @@ namespace SailingGame.World
             }
             Random.state = old;
             return b.Build($"Palm {variant} LOD{lod}", 1);
+        }
+
+        // ------------------------------------------------------------------ scanned trees
+
+        /// <summary>#333: a tree out of a Poly Haven model (CC0; Tools/Blender/Trees/bake_tree.py): its real trunk, its twigs as
+        /// cards where they grew. lod 0 many small cards, 1 and 2 few big ones. stretch: another shape of the same tree
+        /// (x &lt; 0 — mirrored). Null: not in Resources.</summary>
+        public static Mesh Scanned(string name, int lod, Vector3 stretch)
+        {
+            var file = Resources.Load<TextAsset>("Trees/" + name);
+            if (file == null) return null;
+            var b = new Builder();
+            using (var r = new System.IO.BinaryReader(new System.IO.MemoryStream(file.bytes)))
+            {
+                r.ReadInt32();
+                int levels = r.ReadInt32();
+                for (int l = 0; l < levels; l++)
+                {
+                    int verts = r.ReadInt32(), wood = r.ReadInt32(), leaves = r.ReadInt32();
+                    if (l != Mathf.Min(lod, levels - 1)) { r.BaseStream.Seek(verts * 36L + (wood + leaves) * 4L, System.IO.SeekOrigin.Current); continue; }
+                    var inv = new Vector3(1f / stretch.x, 1f / stretch.y, 1f / stretch.z);
+                    float top = 0.1f;
+                    for (int i = 0; i < verts; i++)
+                    {
+                        var p = Vector3.Scale(new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()), stretch);
+                        var n = Vector3.Scale(new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle()), inv);
+                        var t = new Vector2(r.ReadSingle(), r.ReadSingle());
+                        b.Vert(p, n, t, new Color(r.ReadSingle(), 0f, 0f, 1f));
+                        top = Mathf.Max(top, p.y);
+                    }
+                    for (int i = 0; i < verts; i++) { var c = b.col[i]; c.g = Mathf.Clamp01(b.v[i].y / top); b.col[i] = c; }
+                    bool flip = stretch.x < 0f;
+                    for (int s = 0; s < 2; s++)
+                        for (int i = 0, n = s == 0 ? wood : leaves; i < n; i += 3)
+                        {
+                            int x = r.ReadInt32(), y = r.ReadInt32(), z = r.ReadInt32();
+                            if (flip) b.Tri(s, x, z, y); else b.Tri(s, x, y, z);
+                        }
+                }
+            }
+            return b.Build($"{name} LOD{lod}", packed: true);
+        }
+
+        /// <summary>#333: a bush of a scanned tree's crown (its coarse level, no wood): every <paramref name="every"/>-th twig,
+        /// grown <paramref name="grow"/> times about its middle, the crown pressed to wide × high m and set on the ground.</summary>
+        public static Mesh Shrub(string name, float wide, float high, int every, float grow)
+        {
+            var file = Resources.Load<TextAsset>("Trees/" + name);
+            if (file == null) return null;
+            var b = new Builder();
+            using (var r = new System.IO.BinaryReader(new System.IO.MemoryStream(file.bytes)))
+            {
+                r.ReadInt32();
+                int levels = r.ReadInt32(), verts = 0, wood = 0, leaves = 0;
+                for (int l = 0; l < levels; l++)
+                {
+                    verts = r.ReadInt32(); wood = r.ReadInt32(); leaves = r.ReadInt32();
+                    if (l < levels - 1) r.BaseStream.Seek(verts * 36L + (wood + leaves) * 4L, System.IO.SeekOrigin.Current);
+                }
+                var pos = new Vector3[verts]; var nrm = new Vector3[verts]; var uv = new Vector2[verts]; var shade = new float[verts];
+                for (int i = 0; i < verts; i++)
+                {
+                    pos[i] = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                    nrm[i] = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                    uv[i] = new Vector2(r.ReadSingle(), r.ReadSingle());
+                    shade[i] = r.ReadSingle();
+                }
+                r.BaseStream.Seek(wood * 4L, System.IO.SeekOrigin.Current);
+                var tri = new int[leaves];
+                Vector3 lo = Vector3.one * 1e9f, hi = -lo;
+                for (int i = 0; i < leaves; i++) { tri[i] = r.ReadInt32(); lo = Vector3.Min(lo, pos[tri[i]]); hi = Vector3.Max(hi, pos[tri[i]]); }
+                var mid = new Vector3((lo.x + hi.x) * 0.5f, lo.y, (lo.z + hi.z) * 0.5f);
+                var k = new Vector3(wide / (hi.x - lo.x), high / (hi.y - lo.y), wide / (hi.z - lo.z));
+                var inv = new Vector3(1f / k.x, 1f / k.y, 1f / k.z);
+                // a twig: a run of triangles that share vertices
+                var seen = new Dictionary<int, int>();
+                for (int i = 0, twig = 0; i < leaves; twig++)
+                {
+                    seen.Clear();
+                    int e = i;
+                    Vector3 c = Vector3.zero;
+                    while (e < leaves && (e == i || seen.ContainsKey(tri[e]) || seen.ContainsKey(tri[e + 1]) || seen.ContainsKey(tri[e + 2])))
+                    {
+                        for (int q = 0; q < 3; q++) if (!seen.ContainsKey(tri[e + q])) { seen[tri[e + q]] = -1; c += pos[tri[e + q]]; }
+                        e += 3;
+                    }
+                    c /= seen.Count;
+                    if (twig % every == 0)
+                        for (int t = i; t < e; t++)
+                        {
+                            int from = tri[t];
+                            if (seen[from] < 0)
+                            {
+                                Vector3 p = Vector3.Scale(c + (pos[from] - c) * grow - mid, k);
+                                seen[from] = b.Vert(p, Vector3.Scale(nrm[from], inv).normalized, uv[from], new Color(shade[from], Mathf.Clamp01(p.y / high), 0f, 1f));
+                            }
+                            tri[t] = seen[from];
+                            if ((t - i) % 3 == 2) b.Tri(0, tri[t - 2], tri[t - 1], tri[t]);
+                        }
+                    i = e;
+                }
+            }
+            return b.Build($"Shrub {name} /{every}", packed: true);
         }
 
         // ------------------------------------------------------------------ broadleaf tree

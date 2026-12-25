@@ -73,6 +73,7 @@ namespace SailingGame.Core
         static int seaAniso = 4, restAniso = 16;   // the sea 4x: the user's pick by eye (#118), ~0.6 ms under 16x
         static float rippleReach = 300f;
         static bool ignored, capture;
+        static int capturePreset;   // #333: -capturePreset 1..4, 0 = none
         static bool prepareNextMap = true, showCrew = true;
         static int islandCoarseness = 1;
         static int forestDensity = 3;
@@ -221,7 +222,7 @@ namespace SailingGame.Core
         }
 
         /// <summary>#295: how dense the island forest is — 0 none (no trees or palms), 1 few (the forest before #295),
-        /// 2 medium, 3 dense. A map is scattered with it (IslandFlora.Capture): from the next map. -forest N for the bench.</summary>
+        /// 2 medium, 3 dense. At once, the map holds the whole forest (Instance.share). TEMP #333: apart from the graphics presets. -forest N for the bench.</summary>
         public static int ForestDensity
         {
             get => forestDensity;
@@ -235,8 +236,7 @@ namespace SailingGame.Core
         static void SetForestDensity(int density)
         {
             if (forestDensity == density) return;
-            forestDensity = density;
-            World.IslandMap.Instance?.RefreshNextForest();
+            forestDensity = density;   // #333: drawn by it at once (IslandFlora.Gather), the map holds the whole forest
         }
 
         /// <summary>The islands' mesh: IslandMap.pixelError × this. At once on the terrain there is.</summary>
@@ -290,7 +290,6 @@ namespace SailingGame.Core
                         restAniso == preset.OtherAniso && shadowQuality == preset.Shadows && smokeMirror == preset.SmokeReflection &&
                         rippleReach == 300f && shipMirror == mirror && islandMirror == mirror &&
                         smokeQuality == (low ? LowSmoke : HighSmoke) && showCrew == !low &&
-                        forestDensity == (forestOverride ?? preset.Forest) &&
                         islandCoarseness == (number == GraphicsPresets.Medium || low ? 3 : 1))
                         return number;
                 }
@@ -328,6 +327,16 @@ namespace SailingGame.Core
             Combat.GunSmoke.Instance?.ApplySmokeMirror();
         }
 
+        /// <summary>#333: a preset for the captures in one launch (IslandViewCapture, -capturePresets): nothing is saved.</summary>
+        public static void ApplyCapturePreset(int number)
+        {
+            if (!ignored || !GraphicsPresets.IsPreset(number)) return;
+            SetGraphicsPresetValues(number);
+            ApplyTextures();
+            ApplyToScene();
+            World.IslandMap.Instance?.ApplyPixelError();
+        }
+
         static void SetGraphicsPresetValues(int number)
         {
             var preset = GraphicsPresets.Get(number);
@@ -343,7 +352,7 @@ namespace SailingGame.Core
             smokeMirror = preset.SmokeReflection;
             islandCoarseness = number == GraphicsPresets.Medium || low ? 3 : 1;
             showCrew = !low;
-            SetForestDensity(forestOverride ?? preset.Forest);
+            if (ignored) SetForestDensity(forestOverride ?? preset.Forest);   // TEMP #333: the bench only; the player picks it apart from the preset
         }
 
         static int InitialBuildPreset()
@@ -390,6 +399,13 @@ namespace SailingGame.Core
             BuildQuality = GraphicsPresets.Medium;
 #endif
             capture = Array.Exists(args, a => a.StartsWith("-capture"));
+            // #333: every capture run goes on without the focus, from its first frame: the user works in another window
+            // (only the career's bench had it, the others stood still and gave up)
+            if (capture)
+            {
+                Application.runInBackground = true;
+                Debug.Log("[Capture] runs without the focus");   // looked for by the agents after the start (CLAUDE.local.md)
+            }
             AudioMutedForRun = capture || Array.IndexOf(args, "-muteAudio") >= 0;
             if (AudioMutedForRun)
             {
@@ -405,6 +421,17 @@ namespace SailingGame.Core
             if (ignored)
             {
                 if (BuildQuality != GraphicsPresets.Free) SetGraphicsPresetValues(InitialBuildPreset());
+                // #333: -capturePreset 1..4 (GraphicsPresets' numbers): a capture run on that preset, whole, as the player
+                // would have it; nothing is saved
+                int pa = Array.IndexOf(args, "-capturePreset");
+                if (capture && pa >= 0 && pa + 1 < args.Length && int.TryParse(args[pa + 1], out int preset) && AllowsGraphicsPreset(preset))
+                {
+                    capturePreset = preset;
+                    SetGraphicsPresetValues(preset);
+                    ignored = false;
+                    ApplyTextures();
+                    ignored = true;
+                }
                 ApplySmokeLaunchOptions(args);
                 return;
             }
@@ -540,6 +567,15 @@ namespace SailingGame.Core
                 if (capture && m >= 0 && m + 1 < a.Length && float.TryParse(a[m + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float boost))
                     ShipMirrorBoost = Mathf.Max(0f, boost);
                 ApplyShipMirror(shipMirror);
+                if (capturePreset > 0)
+                {
+                    ApplyShadowQuality();
+                    ignored = false;   // ApplyAntiAliasing works only for the player's settings
+                    ApplyAntiAliasing();
+                    ignored = true;
+                    Debug.Log($"[Capture] graphics preset {capturePreset} ({GraphicsPresets.Get(capturePreset).Name})");
+                    Report();
+                }
                 // #118 (kept with the sea's bench): -captureMsaa 1|2|4 — a capture run with the player's smoothing, not the project's 4×
                 var args = Environment.GetCommandLineArgs();
                 int k = Array.IndexOf(args, "-captureMsaa");

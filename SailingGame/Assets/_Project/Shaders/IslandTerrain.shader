@@ -47,6 +47,10 @@ Shader "SailingGame/IslandTerrain"
         float4 _BorderWarp;                        // x: big warp (m), y: fine warp (m)
         float4 _MacroVar;                          // x: brightness swing (±), y: dry / lush tint amount
         float4 _Canopy;                            // x: how much the forest far away turns into crowns (0…1)
+        float4 _FloraShade;                        // #333, global: where the trees' shadows give way to shade (FloraFoliage.shader)
+        float _GroundTone;                         // #333, global: the green ground's hue toward the crowns' (it went mint from afar)
+        float _GrassDull;                          // #333, global: the open slopes' bright grass toward olive
+        float _ForestSoil;                         // #333, global: IslandFlora.PushTone
         float4 _Eco;                               // M19.29: x dry/wet tint of green ground, y far canopy by moisture
         float4 _LayerFar[TERRAIN_MAX_LAYERS];      // x: how much the layer is smoothed far away (albedo → its mean, normal flat)
         float4 _Wet;                               // x: top of the wet band above the sea (m), y: its fade (m), z: amount, w: how far inland (m)
@@ -190,6 +194,8 @@ Shader "SailingGame/IslandTerrain"
             TEXTURE2D_ARRAY(_AlbedoArr); SAMPLER(sampler_AlbedoArr);
             TEXTURE2D_ARRAY(_NormalArr); SAMPLER(sampler_NormalArr);
             TEXTURE2D(_AOTex); SAMPLER(sampler_AOTex);
+            TEXTURE2D(_TreeSpots);   // #333, global: a spot at every crown (IslandMap.CrownSpots)
+            float4 _TreeSpot;        // #333, global: x how dark, y to, m
             // the sea's water map (IslandMap.FineWater, global): y = signed distance to the shore, m (negative on land)
             TEXTURE2D(_IslandMapTex); SAMPLER(sampler_IslandMapTex);
             float4 _IslandMapParams;   // xy = world xz of texel (0, 0), z = texels per m, w = texels per side
@@ -655,6 +661,8 @@ Shader "SailingGame/IslandTerrain"
                     float greenW = saturate((w[1] + w[2] + w[15]) / max(wSum, 1e-4));
                     sd.albedo *= lerp(half3(1, 1, 1), half3(1.42, 1.12, 0.6), (half)(ecoDry * greenW) * openSky);
                     sd.albedo *= lerp(half3(1, 1, 1), half3(0.74, 0.9, 0.78), (half)(ecoWet * greenW));
+                    // the hue of the scanned trees' leaves at the same brightness
+                    sd.albedo = lerp(sd.albedo, dot(sd.albedo, half3(0.2126h, 0.7152h, 0.0722h)) * half3(0.68h, 1.14h, 0.42h), (half)(greenW * _GroundTone));
                 }
                 // Forest from afar (v11, PLAN_MapGen next step 3, PLAN_TerrainAAA 7.1; MECHANICS.md M19.9): from 250 m out
                 // to 900 m the forest floor gives way to a canopy seen from above — dark olive crowns (the references,
@@ -669,7 +677,7 @@ Shader "SailingGame/IslandTerrain"
                     float2 cp = xz + 13.7;
                     float l1 = ValueNoise(cp / 9.0), l2 = ValueNoise(cp / 3.5 + 5.3);
                     float lump = 0.6 * l1 + 0.4 * l2;
-                    half3 crown = half3(0.063, 0.112, 0.038) * (half)(0.75 + 0.45 * lump);
+                    half3 crown = lerp(half3(0.072h, 0.105h, 0.058h), half3(0.045h, 0.070h, 0.025h), (half)_GroundTone) * (half)(0.75 + 0.45 * lump);
                     crown *= lerp(half3(1, 1, 1), half3(1.5, 1.22, 0.8), (half)(ecoDry * _Eco.y));
                     crown *= lerp(half3(1, 1, 1), half3(0.8, 0.92, 0.88), (half)(ecoWet * _Eco.y));
                     sd.albedo = lerp(sd.albedo, crown, canopy);
@@ -691,13 +699,28 @@ Shader "SailingGame/IslandTerrain"
                 // beyond the real shadows' reach (trees cast their own nearer), not where the canopy texture is drawn
                 {
                     half cover = crownShade * (half)(1.0 - canopy);
+                    half dull = (half)(saturate(w[1] / max(wSum, 1e-4)) * _GrassDull) * (1.0h - cover);
+                    sd.albedo = lerp(sd.albedo, dot(sd.albedo, half3(0.2126h, 0.7152h, 0.0722h)) * half3(0.78h, 0.9h, 0.36h), dull);
                     sd.occlusion *= 1.0h - cover * (half)_CanopyShade.x;
+                    // #333 (photographs of Praslin, Dominica): under the crowns litter and earth, not grass — the ground's own
+                    // light and dark kept, its colour brown
+                    half soil = cover * (half)(saturate((w[1] + w[2] + w[15]) / max(wSum, 1e-4)) * _ForestSoil);
+                    sd.albedo = lerp(sd.albedo, dot(sd.albedo, half3(0.2126h, 0.7152h, 0.0722h)) * half3(1.9h, 1.08h, 0.55h), soil);
                     sd.albedo *= 1.0h - cover * (half)_CanopyShade.y;
-                    float farSun = smoothstep(_CanopyShade.w, _CanopyShade.w + 70.0, viewDist);
-                    [branch] if (farSun > 0.001 && cover > 0.01)
+                    // (the user: one shadow for the whole wood, by the map of its density, not tree by tree): at every distance,
+                    // under the far canopy's colour too; a tree's own shadow nearer lies in it
+                    gSunShade = 1.0h - smoothstep(0.1h, 0.75h, crownShade) * (half)_FloraShade.w;
+                    // #333 (the user: spots for shadows to ≈ 500 m): where the trees' real shadows end the spots begin. Shifted
+                    // from the sun by the crown's lower and upper half, so a low sun draws them out
+                    half spotFade = (half)(_TreeSpot.x * smoothstep(0.0, 1.0, saturate((viewDist - _FloraShade.x) * _FloraShade.y))
+                                         * (1.0 - smoothstep(_TreeSpot.y * 0.7, _TreeSpot.y, viewDist)));
+                    float2 sdx = ddx(xz) * _ControlUV.xy, sdy = ddy(xz) * _ControlUV.xy;
+                    [branch] if (spotFade > 0.01h)
                     {
-                        float dapple = saturate(0.55 + 0.6 * ValueNoise(xz / 3.3 + 1.9) + 0.3 * ValueNoise(xz / 1.2 + 6.1));
-                        gSunShade = (half)(1.0 - cover * dapple * _CanopyShade.z * farSun);
+                        float2 off = _MainLightPosition.xz / max(_MainLightPosition.y, 0.25);
+                        half spot = SAMPLE_TEXTURE2D_GRAD(_TreeSpots, sampler_AOTex, (xz + off * 5.0) * _ControlUV.xy, sdx, sdy).r
+                                  + SAMPLE_TEXTURE2D_GRAD(_TreeSpots, sampler_AOTex, (xz + off * 11.0) * _ControlUV.xy, sdx, sdy).r;
+                        gSunShade = min(gSunShade, 1.0h - spot * 0.5h * spotFade);   // the darker of the two, not both
                     }
                 }
                 sd.alpha = 1.0h;

@@ -17,12 +17,54 @@ Shader "Hidden/SailingGame/FloraImpostor"
 
         StructuredBuffer<float4> _ImpInst;          // per plant two: (base position, scale), (yaw rad, slice, 0, 0)
         float4 _ImpBounds[40];                      // per slice: the mesh's bounding sphere, centre xyz and radius
+        float4 _ImpTint[40];   // FloraImpostors.Tint, MaxSlices
         float4 _ImpParams;
         float _ImpOneFrom;                          // #295 (FloraImpostors.OneFrameFrom): beyond, m, the one nearest view
         float _ImpDebug;                            // 1: colour unlit, 2: normal (world), 3: N·L (FloraImpostors: -impostorDebug)                          // x: grid (frames a side), y: frame size, px, z: cut-out, w: deepest mip
         TEXTURE2D_ARRAY(_ImpAlbedo); SAMPLER(sampler_ImpAlbedo);
         TEXTURE2D_ARRAY(_ImpNormal);
 
+    // #333 (the user: "the shadow gone — the crown darker, in one action"): one share by distance (IslandFlora.PushTone:
+    // x from, y 1 / width, z how much of the sun a crown loses instead, w the ground under it) — the plants' shadows dissolve
+    // out of the shadow map by it, and the crowns, and the ground (IslandTerrain.shader), darken by the same
+    float4 _FloraShade;
+    half FloraShadowGone(float3 at) { return (half)smoothstep(0.0, 1.0, saturate((distance(at, _WorldSpaceCameraPos) - _FloraShade.x) * _FloraShade.y)); }
+    float _CrownDepth;   // #333: the inside and the bottom of a crown darker still: its own shade to this power more
+    half FloraDepth(half shade) { return pow(max(shade, 0.05h), (half)_CrownDepth); }
+    // #333 (the user: "a middle shade: the lower leaves darker, the tops lit"): by the height in the plant, 0 foot … 1 top;
+    // x the low leaves darker, y the tops lighter; half of it where the trees' real shadows still do the work
+    float4 _FloraTops;
+    half FloraTops(half h, half gone)
+    {
+        half k = lerp(0.5h, 1.0h, gone);
+        return lerp(1.0h - (half)_FloraTops.x * k, 1.0h + (half)_FloraTops.y * k, smoothstep(0.3h, 1.0h, h));
+    }
+    half FloraSunLeft(float3 at) { return 1.0h - (half)_FloraShade.z * FloraShadowGone(at); }
+    // #333: the leaves by photographs of real islands: x toward grey, yzw × red, green, blue (IslandFlora.PushTone)
+    float4 _FloraTone;
+    half3 FloraTone(half3 c)
+    {
+        c = lerp(c, dot(c, half3(0.2126h, 0.7152h, 0.0722h)).xxx, (half)_FloraTone.x);
+        return c * (half3)_FloraTone.yzw;
+    }
+    // #333 (the user: "the change between the zones must not be sharp"): two levels of a plant dissolve into one another by
+    // the distance of its foot — x, 1/width comes in, z, 1/width goes out (IslandFlora); all 0: no fade
+    float4 _FloraFade;
+    half2 FloraFade(float3 foot, float size)
+    {
+        float d = distance(foot, _WorldSpaceCameraPos) / clamp(size, 1.0, 2.0);   // a bigger tree changes further off (IslandFlora.Gather: the same)
+        // every plant changes at its own distance within the band and quickly: the pixel pattern shows on a few at a time,
+        // not on the whole wood. A smooth hash: the mesh's and the impostor's foot differ by a rounding
+        float h = frac(dot(foot.xz, float2(0.1370, 0.0713))) * (1.0 - 0.15);
+        float2 t = saturate((saturate((d - _FloraFade.xz) * _FloraFade.yw) - h) / 0.15);
+        return half2(_FloraFade.y > 0.0 ? t.x : 1.0, _FloraFade.w > 0.0 ? t.y : 0.0);
+    }
+    void FloraDither(half2 fade, float2 px)
+    {
+        float n = frac(52.9829189 * frac(dot(floor(px), float2(0.06711056, 0.00583715))));
+        // comes in where n < x, goes out where n < y: the two levels' pixels never overlap and leave no hole
+        clip(((fade.x >= 1.0 || n < fade.x) && (fade.y <= 0.0 || n >= fade.y)) ? 1.0 : -1.0);
+    }
         float3 RotY(float3 p, float c, float s) { return float3(p.x * c + p.z * s, p.y, -p.x * s + p.z * c); }
         float3 UnrotY(float3 p, float c, float s) { return float3(p.x * c - p.z * s, p.y, p.x * s + p.z * c); }
 
@@ -56,9 +98,12 @@ Shader "Hidden/SailingGame/FloraImpostor"
             nointerpolation float4 frame2w : TEXCOORD4;   // xy frame 2, z slice, w yaw
             nointerpolation float3 weights : TEXCOORD5;
             half fogFactor    : TEXCOORD6;
+            nointerpolation half2 fade : TEXCOORD7;
+            float4 crown      : TEXCOORD8;   // xy across the quad, −1…1; z height in the plant; w how much higher the crown's near side is
         };
 
-        Varyings ImpostorVert(uint vid : SV_VertexID, uint iid : SV_InstanceID)
+        // sun: seen from the sun (toSun), for the shadow map; else from the camera
+        Varyings Impostor(uint vid, uint iid, bool sun, float3 toSun)
         {
             Varyings o = (Varyings)0;
             const float2 corners[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
@@ -70,7 +115,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
             float3 C = a.xyz + RotY(bd.xyz, cy, sy) * s;
             float R = bd.w * s;
 
-            float3 V = normalize(_WorldSpaceCameraPos - C);
+            float3 V = sun ? toSun : normalize(_WorldSpaceCameraPos - C);
             float3 r, u;
             Basis(V, r, u);
 
@@ -86,7 +131,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
             if (f.x + f.y < 1.0) { fA = g0; fB = g0 + float2(1, 0); fC = g0 + float2(0, 1); w = float3(1.0 - f.x - f.y, f.x, f.y); }
             else { fA = g0 + float2(1, 1); fB = g0 + float2(1, 0); fC = g0 + float2(0, 1); w = float3(f.x + f.y - 1.0, 1.0 - f.y, 1.0 - f.x); }
             // #295: far away the one nearest view only (its weight the largest), in place of the three blended
-            [branch] if (distance(C, _WorldSpaceCameraPos) > _ImpOneFrom)
+            [branch] if (sun || distance(C, _WorldSpaceCameraPos) > _ImpOneFrom)
             {
                 fA = w.x >= w.y && w.x >= w.z ? fA : (w.y >= w.z ? fB : fC);
                 w = float3(1, 0, 0);
@@ -111,21 +156,41 @@ Shader "Hidden/SailingGame/FloraImpostor"
             o.frame01 = float4(fA, fB);
             o.frame2w = float4(fC, slice, b.x);
             o.weights = w;
+            o.fade = FloraFade(a.xyz, a.w);
+            o.fade.x = min(o.fade.x, (half)b.z);   // the thinning far away (IslandFlora.FarKeep)
+            if (sun)
+            {
+                // a little behind the crown's middle as the sun sees it: the sunny half is lit, the far half lies in its own shade
+                o.fade = half2(b.z, FloraShadowGone(a.xyz));
+                if (o.fade.y >= 1.0h) { o.positionCS = float4(2, 2, 2, 1); return o; }   // no shadow left: nothing drawn
+                o.positionCS = TransformWorldToHClip(P - V * R * 0.1);
+            #if UNITY_REVERSED_Z
+                o.positionCS.z = min(o.positionCS.z, UNITY_NEAR_CLIP_VALUE);
+            #else
+                o.positionCS.z = max(o.positionCS.z, UNITY_NEAR_CLIP_VALUE);
+            #endif
+                return o;
+            }
 
             // depth: the quad through the centre would sink into a slope; its depth is taken nearer the camera
             float4 cs = TransformWorldToHClip(P);
             float4 csNear = TransformWorldToHClip(P + V * R * 0.6);
             o.positionCS = float4(cs.xy, csNear.z / csNear.w * cs.w, cs.w);
             o.positionWS = P;
+            float top = max(2.0 * bd.y * s, 0.1);   // the box stands on the foot: its centre is half the height
+            o.crown = float4(c, (P.y - a.y) / top, V.y * R * 0.6 / top);
             o.fogFactor = ComputeFogFactor(cs.z);
             return o;
         }
 
+        Varyings ImpostorVert(uint vid : SV_VertexID, uint iid : SV_InstanceID) { return Impostor(vid, iid, false, 0); }
+
         // the three views blended: colour (premultiplied) and normal (plant space), coverage in a. #295: the colour first
         // and the cut-out right after it — the normals are read only for the pixels kept (half the samples of a pixel
         // that is thrown away, and most of a far wood's quad is)
-        void ImpostorSample(Varyings i, out half3 albedo, out half alpha, out float3 nOS)
+        void ImpostorSample(Varyings i, out half3 albedo, out half alpha, out float3 nOS, out half shade)
         {
+            FloraDither(i.fade, i.positionCS.xy);
             float N = _ImpParams.x;
             float slice = i.frame2w.z;
             // one mip for all three, from the frame's own scale on screen; never so deep the frames run together
@@ -134,7 +199,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
             float2 fr[3] = { i.frame01.xy, i.frame01.zw, i.frame2w.xy };
             float2 uv[3] = { i.uv01.xy, i.uv01.zw, i.uv2 };
             float wk[3] = { i.weights.x, i.weights.y, i.weights.z };
-            half4 acc = 0; float3 nacc = 0;
+            half4 acc = 0; float4 nacc = 0;
             float2 auv[3];
             bool use[3];
             [unroll] for (int k = 0; k < 3; k++)
@@ -147,15 +212,18 @@ Shader "Hidden/SailingGame/FloraImpostor"
             alpha = acc.a;
             clip(alpha - _ImpParams.z);
             [unroll] for (int k2 = 0; k2 < 3; k2++)
-                [branch] if (use[k2]) nacc += (SAMPLE_TEXTURE2D_ARRAY_LOD(_ImpNormal, sampler_ImpAlbedo, auv[k2], slice, lod).agr - 128.0 / 255.0) * wk[k2];
-            albedo = SRGBToLinear(acc.rgb / max(acc.a, 1e-3h));   // stored gamma-encoded (FloraImpostorCapture)
-            nOS = normalize(nacc + float3(0.0, 1e-4, 0.0));   // x in alpha, y in g, z in r; the empty background is the middle grey, a zero normal (FloraImpostors.Bake)
+                [branch] if (use[k2]) nacc += (SAMPLE_TEXTURE2D_ARRAY_LOD(_ImpNormal, sampler_ImpAlbedo, auv[k2], slice, lod).agrb - float4(128.0, 128.0, 128.0, 0.0) / 255.0) * wk[k2];
+            albedo = FloraTone(SRGBToLinear(acc.rgb / max(acc.a, 1e-3h)));   // stored gamma-encoded (FloraImpostorCapture)
+            shade = max((half)saturate(nacc.w / max(acc.a, 0.3h)), 0.2h);
+            albedo *= FloraDepth(shade) * (half3)_ImpTint[(uint)slice].rgb;   // the crown's own shade, premultiplied (FloraImpostorCapture: b)
+            nOS = normalize(nacc.xyz + float3(0.0, 1e-4, 0.0));   // x in alpha, y in g, z in r; the empty background is the middle grey, a zero normal (FloraImpostors.Bake)
         }
 
         // #295: the coverage alone (the depth prepass): the same views, weights and mip as ImpostorSample, so the same
         // pixels are kept
         half ImpostorAlpha(Varyings i)
         {
+            FloraDither(i.fade, i.positionCS.xy);
             float N = _ImpParams.x;
             float slice = i.frame2w.z;
             float2 dx = ddx(i.uv01.xy), dy = ddy(i.uv01.xy);
@@ -223,8 +291,8 @@ Shader "Hidden/SailingGame/FloraImpostor"
 
             half4 frag(Varyings i) : SV_Target
             {
-                half3 albedo; half alpha; float3 nOS;
-                ImpostorSample(i, albedo, alpha, nOS);
+                half3 albedo; half alpha, shade; float3 nOS;
+                ImpostorSample(i, albedo, alpha, nOS, shade);
                 clip(alpha - _ImpParams.z);
                 float yaw = i.frame2w.w;
                 half3 n = (half3)RotY(nOS, cos(yaw), sin(yaw));
@@ -233,21 +301,48 @@ Shader "Hidden/SailingGame/FloraImpostor"
                 // #295: the shadow map at the plant (the quad's point; impostors cast none themselves, so no acne), faded
                 // out toward the shadow distance as URP fades it on the meshes
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
-                half3 diffuse = albedo * 0.96h;
+                half height = (half)saturate(i.crown.z + i.crown.w * sqrt(saturate(1.0 - dot(i.crown.xy, i.crown.xy))));
+                half3 diffuse = albedo * (0.96h * FloraTops(height, FloraShadowGone(i.positionWS)));
                 // (no sun.distanceAttenuation: it comes from the per-object unity_LightData, which a procedural draw never gets —
                 // it read 0 and the impostors were lit by the sky alone, ≈ 3 × darker than the meshes)
                 // #295: the clouds' shadow and the sun through the leaves, as FloraFoliage.shader lights the meshes nearer
                 // (the crown's own shade is baked into the atlas: FloraImpostorCapture × the vertex shade)
                 half cloud = CloudShadow(i.positionWS);
                 half3 sunC = sun.color * CloudGapTint(cloud);
-                half onSun = min(sun.shadowAttenuation, cloud);
+                // the colour holds the crown's whole shade; the sun takes only a part of it on a mesh's leaves (z): the same here,
+                // or the flat trees are darker and harder than the solid ones beside them
+                half sunShade = lerp(1.0h, shade, (half)_FoliageParams.z) / shade;
+                half onSun = sunShade * FloraSunLeft(i.positionWS) * min(sun.shadowAttenuation, cloud);
                 half3 col = diffuse * (sunC * (saturate(dot(n, sun.direction)) * onSun) + SampleSH(n));
                 half toSun = saturate(dot(-GetWorldSpaceNormalizeViewDir(i.positionWS), sun.direction));
                 half through = (half)_FoliageParams.x * (toSun * toSun * toSun * toSun * 0.8h + 0.05h * saturate(-dot(n, sun.direction)));
-                col += diffuse * sunC * half3(1.0h, 1.05h, 0.55h) * (through * onSun * 0.65h);
+                col += diffuse * sunC * half3(1.0h, 1.05h, 0.55h) * (through * onSun * (0.3h + 0.7h * shade));
                 if (_ImpDebug > 0.5) return half4(_ImpDebug < 1.5 ? albedo : _ImpDebug < 2.5 ? n * 0.5h + 0.5h : saturate(dot(n, sun.direction)).xxx, 1.0h);
                 col = LandFog(LandVapour(col, i.positionWS), GetWorldSpaceNormalizeViewDir(i.positionWS), InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor));   // M19.18: the land's haze, as the terrain under it
+                // never a NaN or a blinding value into the MSAA resolve and the bloom (as SailCanvas, Splinter)
+                col = any(isnan(col)) || any(isinf(col)) ? half3(0, 0, 0) : clamp(col, 0.0h, 16.0h);
                 return half4(col, 1.0h);
+            }
+            ENDHLSL
+        }
+
+        // #333: the far plants' shadows: the picture of the plant from the sun's side, one quad
+        Pass
+        {
+            Name "ShadowCaster"
+            Tags { "LightMode" = "ShadowCaster" }
+            ZWrite On ZTest LEqual ColorMask 0
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertSun
+            #pragma fragment fragSun
+            float3 _LightDirection;
+            Varyings vertSun(uint vid : SV_VertexID, uint iid : SV_InstanceID) { return Impostor(vid, iid, true, _LightDirection); }
+            half4 fragSun(Varyings i) : SV_Target
+            {
+                clip(ImpostorAlpha(i) - _ImpParams.z);
+                return 0;
             }
             ENDHLSL
         }
@@ -265,8 +360,8 @@ Shader "Hidden/SailingGame/FloraImpostor"
             #pragma fragment fragDepth
             half fragDepth(Varyings i) : SV_Target
             {
-                half3 albedo; half alpha; float3 nOS;
-                ImpostorSample(i, albedo, alpha, nOS);
+                half3 albedo; half alpha, shade; float3 nOS;
+                ImpostorSample(i, albedo, alpha, nOS, shade);
                 clip(alpha - _ImpParams.z);
                 return i.positionCS.z;
             }
@@ -285,8 +380,8 @@ Shader "Hidden/SailingGame/FloraImpostor"
             #pragma fragment fragDN
             half4 fragDN(Varyings i) : SV_Target
             {
-                half3 albedo; half alpha; float3 nOS;
-                ImpostorSample(i, albedo, alpha, nOS);
+                half3 albedo; half alpha, shade; float3 nOS;
+                ImpostorSample(i, albedo, alpha, nOS, shade);
                 clip(alpha - _ImpParams.z);
                 float yaw = i.frame2w.w;
                 return half4(normalize(RotY(nOS, cos(yaw), sin(yaw))), 0.0h);

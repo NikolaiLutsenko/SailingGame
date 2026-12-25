@@ -1,0 +1,31 @@
+{
+ "id": 333404,
+ "label": "#333 island bench: map 404, day, light wind, few clouds",
+ "when": "",
+ "pinned": false,
+ "battle": {
+  "player": "Фрегат «Олександр» (1790)",
+  "enemy": "Bon Homme Richard (1779)",
+  "mode": 1,
+  "difficulty": 1,
+  "captains": [],
+  "biome": "Temperate",
+  "time": "Day",
+  "state": "Light",
+  "clouds": "Few",
+  "precipitation": 2,
+  "weatherSeed": 12345,
+  "mapSeed": 404,
+  "ice": false,
+  "startSeed": 333,
+  "spotSeed": 333,
+  "x": 0.0,
+  "z": 0.0,
+  "yaw": 0.0,
+  "playerSails": "",
+  "enemySails": "",
+  "flagMine": -1,
+  "flagFoes": -1,
+  "mixed": false
+ }
+}

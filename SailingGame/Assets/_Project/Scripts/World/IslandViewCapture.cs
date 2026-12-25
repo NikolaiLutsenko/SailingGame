@@ -292,6 +292,14 @@ namespace SailingGame.World
                         string shots = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "islands", seedName, Arg("-captureTag", "bench")));
                         Directory.CreateDirectory(shots);
                         yield return sweep.ViewBench(views, shots);
+                        // #333: -islandFlight - from 1500 m to the shore, the frame by distance (PerfSweep.IslandFlight)
+                        if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-islandFlight") >= 0)
+                            yield return sweep.IslandFlight(off =>
+                            {
+                                Vector3 at = shore + outward * off;
+                                at.y = Mathf.Max(0f, land.SampleHeight(at) + land.transform.position.y) + 8f;
+                                return new SailingGame.CameraControl.CameraPose(at, Quaternion.LookRotation(new Vector3(centre.x, Mathf.Max(centre.y, 15f), centre.z) - at, Vector3.up), 60f);
+                            }, shots);
                     }
                 }
                 else if (sweep != null)
@@ -302,8 +310,33 @@ namespace SailingGame.World
                 Application.Quit();
                 yield break;
             }
+            if (Arg("-captureHours", "") != "") { yield return Set(); Application.Quit(); yield break; }
             yield return Run();
             Application.Quit();
+        }
+
+        // #333. -captureHours 7.5,10,12 [-capturePresets 1,3] [-captureViews 1_,2_]: the F12 views at each solar hour and graphics
+        // preset in one launch, a clear sky, the views' names by their beginnings; into <-captureTag>/p<preset>_<hour>h
+        float setHour = -1f;
+        string setTag;
+
+        IEnumerator Set()
+        {
+            Application.runInBackground = true;   // the user works in another window meanwhile
+            Debug.Log("[Capture] runs without the focus");
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            foreach (string preset in Arg("-capturePresets", "0").Split(','))
+            {
+                if (int.TryParse(preset, out int number) && number > 0) GameSettings.ApplyCapturePreset(number);
+                for (float until = Time.realtimeSinceStartup + 5f; Time.realtimeSinceStartup < until;) yield return null;   // the textures
+                foreach (string hour in Arg("-captureHours", "").Split(','))
+                {
+                    if (!float.TryParse(hour, System.Globalization.NumberStyles.Float, inv, out setHour)) continue;
+                    setTag = Path.Combine(Arg("-captureTag", "set"), $"p{preset}_{hour}h");
+                    yield return Run();
+                }
+            }
+            setHour = -1f;
         }
 
         /// <summary>
@@ -483,6 +516,18 @@ namespace SailingGame.World
                 weather.TuneClouds(weather.Snapshot.clouds);
                 changed = true;
             }
+            if (setHour >= 0f && weather != null && weather.database != null && weather.Selection.state != null)
+            {
+                var sel = weather.Selection;
+                sel.time = Find(weather.database.times, setHour < 9f ? "Morning" : "Day") ?? sel.time;
+                sel.cloudiness = Find(weather.database.cloudiness, "Clear") ?? sel.cloudiness;
+                weather.Apply(sel, 12345);
+                weather.SetSolarHour(setHour);
+                weather.TuneClouds(weather.Snapshot.clouds);
+                if (FogEffect.Instance != null) FogEffect.Instance.level = FogLevel.None;
+                for (float until = Time.realtimeSinceStartup + 3f; Time.realtimeSinceStartup < until;) yield return null;
+                Debug.Log($"[Capture] hour {setHour}, sun {weather.Snapshot.sunElevation:F0}° up, preset {GameSettings.CurrentGraphicsPreset}, forest {GameSettings.ForestDensity}");
+            }
             // -captureRain Weak|Heavy|Storm (2026-12-11): rain for the views (it needs clouds: -captureClouds Overcast),
             // the ships soaked at once (M14.7, M17.9)
             if (System.Enum.TryParse(Arg("-captureRain", ""), true, out SailingGame.Weather.RainMode rainMode) && SailingGame.Weather.RainEffect.Instance != null)
@@ -495,7 +540,7 @@ namespace SailingGame.World
             string seed = IslandMap.Instance != null && IslandMap.Instance.Map != null ? IslandMap.Instance.Map.seed.ToString() : "map";
             string root = Application.isEditor ? Path.Combine(Application.dataPath, "..", "..", "Screenshots", "islands")
                                                : Path.Combine(Application.dataPath, "..", "Screenshots", "islands");
-            string tag = Arg("-captureTag", "");   // a sub-folder per variant
+            string tag = setTag ?? Arg("-captureTag", "");   // a sub-folder per variant
             string dir = Path.GetFullPath(Path.Combine(root, seed, tag));
             Directory.CreateDirectory(dir);
             // -captureProfile: the ground's height from the island's centre out to the open sea, 8 ways, every 8 m
@@ -526,7 +571,8 @@ namespace SailingGame.World
             }
             cam.fieldOfView = 50f;
             cam.farClipPlane = Mathf.Max(main.farClipPlane, 12000f);
-            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 1 };
+            int msaa = setHour >= 0f && UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset own ? Mathf.Max(1, own.msaaSampleCount) : 1;
+            var rt = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = msaa };
             cam.targetTexture = rt;
             cam.depth = main.depth - 1;
             IslandFlora.ViewOverride = cam;
@@ -610,6 +656,8 @@ namespace SailingGame.World
                     views.Add(("15_forest_edge_above", floor + Vector3.up * 45f - outward * 70f, floor + outward * 40f));
                 }
             }
+            if (Arg("-captureViews", "") != "")
+                views.RemoveAll(v => !System.Array.Exists(Arg("-captureViews", "").Split(','), b => v.Item1.StartsWith(b)));
             // -captureHdr 32|64: the camera's HDR colour buffer for an A/B (banding in the sky and the dark water)
             if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset hdrAsset)
             {

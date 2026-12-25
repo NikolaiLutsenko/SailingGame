@@ -58,4 +58,34 @@ Light SunLight(InputData d, AmbientOcclusionFactor ao)
 #endif
     return light;
 }
+
+// #333, leaves: past 45 m four reads of the map, not 12–24 — a leaf is a few pixels there, and its own cut-out hides the
+// steps of the edge (a wood by the shore: the sun's shadow was most of the plants' price)
+Light SunLightLeaves(InputData d, AmbientOcclusionFactor ao)
+{
+    float3 to = d.positionWS - _WorldSpaceCameraPos;
+    [branch] if (dot(to, to) < 45.0 * 45.0) return SunLight(d, ao);
+    Light light = GetMainLight();
+#if defined(MAIN_LIGHT_CALCULATE_SHADOWS)
+    [branch] if (!(BEYOND_SHADOW_FAR(d.shadowCoord)))
+    {
+        float2 r = 3.0 * _MainLightShadowmapSize.xy;
+        float sum = 0.0;
+        // past 170 m only the land casts on them: one read
+        [branch] if (dot(to, to) > 170.0 * 170.0)
+            sum = 4.0 * SAMPLE_TEXTURE2D_SHADOW(_MainLightShadowmapTexture, sampler_LinearClampCompare, d.shadowCoord.xyz);
+        else
+        {
+            [unroll] for (int k = 3; k < 7; k++)
+                sum += SAMPLE_TEXTURE2D_SHADOW(_MainLightShadowmapTexture, sampler_LinearClampCompare, float3(d.shadowCoord.xy + SunDisk[k] * r, d.shadowCoord.z));
+        }
+        half lit = lerp(1.0, sum * 0.25, _MainLightShadowParams.x);
+        light.shadowAttenuation = lerp(lit, 1.0h, GetMainLightShadowFade(d.positionWS));
+    }
+#endif
+#if defined(_SCREEN_SPACE_OCCLUSION) && !defined(_SURFACE_TYPE_TRANSPARENT)
+    light.color *= ao.directAmbientOcclusion;
+#endif
+    return light;
+}
 #endif
