@@ -781,7 +781,7 @@ namespace SailingGame.UI
             dayText.Show(seen && size >= 9);
             if (!seen) return;
             if (cabin.Struck) dial.Strike();
-            dialView.Picture(dial.Draw(career.Climate, hour, half * 2f, dt));
+            dialView.Picture(dial.Draw(career.Climate, career.MoonAge, hour, half * 2f, dt));
             dialView.PlaceMoving(new Rect(mid.x - half, mid.y - half, half * 2f, half * 2f));
             if (size < 9) return;
             dayText.Size(size);

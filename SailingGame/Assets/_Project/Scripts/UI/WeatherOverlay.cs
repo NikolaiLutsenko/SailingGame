@@ -376,6 +376,11 @@ namespace SailingGame.UI
 
             if (s.night != NightLight.None)   // the night's light: a look only, not recorded
             {
+                if (s.night != NightLight.FaintAurora && s.night != NightLight.BrightAurora)
+                {
+                    float phase = s.moon;
+                    if (Tuned(x, ref y, width, "Moon phase", ref phase, -0.5f, 0.5f, v => $"{(v < 0f ? "waxing" : "waning")}, {s.MoonLit * 100f:F0}% lit")) ws.TuneMoon(phase);
+                }
                 if (sky == null) sky = FindAnyObjectByType<WeatherSky>();
                 if (sky != null)
                 {

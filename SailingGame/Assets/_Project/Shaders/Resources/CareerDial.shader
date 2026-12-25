@@ -22,7 +22,7 @@ Shader "Hidden/SailingGame/CareerDial"
 
             sampler2D _Canvas;    // r: the wash's grain, g: its slow stains, b: stars, a: the ring and the compass's points
             sampler2D _Waves;     // r: ink, g: water; four seas, the calmest on top
-            sampler2D _Clouds, _Fog, _Discs, _Bolt;   // r: ink (the bolt: itself), g: what hides things behind (the bolt: its glow)
+            sampler2D _Clouds, _Fog, _SunDisc, _Moons, _Bolt;   // r: ink (the bolt: itself), g: what hides things behind (the bolt: its glow)
             sampler2D _Ships;     // premultiplied, in their own colours; three sails, one over another
             float _Px;            // units in a pixel
             float4 _Sky0, _Sky1;  // rgb; w of the first: how dense, of the second: how even
@@ -43,8 +43,8 @@ Shader "Hidden/SailingGame/CareerDial"
             float4 _FogRect[6];   // as the clouds'; the first two behind the ship
             float4 _FogOf[6];     // x: which bank, y: how much
             float4 _FogTint;
-            float4 _Sun, _Moon;   // xy: the middle, z: half its size
-            float4 _SunInk, _SunWash, _MoonInk, _MoonWash;
+            float4 _Sun, _Moon;   // xy: the middle, z: half its size; the moon's w: how far the drawing has come in place of the last one
+            float4 _SunInk, _SunWash, _MoonInk, _MoonWash, _MoonWasInk, _MoonWasWash;   // the inks' w: which of the drawings
             float _Stars, _Course;
 
             float Lod(float texels) { return max(0.0, log2(texels * _Px)); }   // texels in a unit
@@ -94,11 +94,11 @@ Shader "Hidden/SailingGame/CareerDial"
                 return c;
             }
 
-            float3 Disc(float3 c, inout float a, float2 p, float4 at, float which, float3 ink, float3 wash, float grain)
+            float3 Disc(sampler2D t, float count, float texels, float3 c, inout float a, float2 p, float3 at, float4 ink, float3 wash, float grain)
             {
-                float4 d = Cell(_Discs, (p - at.xy) / at.z * 0.5 + 0.5, which, 2.0, Lod(256.0 / at.z));
+                float4 d = Cell(t, (p - at.xy) / at.z * 0.5 + 0.5, ink.w, count, Lod(texels * 0.5 / at.z));
                 a = max(a, max(d.g, 1.0 - d.r));
-                return Drawn(c, d.r, d.g, wash, ink, 0.92, grain, 1.0);
+                return Drawn(c, d.r, d.g, wash, ink.rgb, 0.92, grain, 1.0);
             }
 
             float4 Frag(v2f_img i) : SV_Target
@@ -183,8 +183,16 @@ Shader "Hidden/SailingGame/CareerDial"
                     a = max(a, inside);
                 }
 
-                c = Disc(c, a, p, _Moon, 1.0, _MoonInk.rgb, _MoonWash.rgb, grain);
-                c = Disc(c, a, p, _Sun, 0.0, _SunInk.rgb, _SunWash.rgb, grain);
+                float was = a;
+                float3 sky0 = c;
+                c = Disc(_Moons, 6.0, 320.0, sky0, a, p, _Moon.xyz, _MoonInk, _MoonWash.rgb, grain);
+                if (_Moon.w < 1.0)
+                {
+                    float3 last = Disc(_Moons, 6.0, 320.0, sky0, was, p, _Moon.xyz, _MoonWasInk, _MoonWasWash.rgb, grain);
+                    c = lerp(last, c, _Moon.w);
+                    a = lerp(was, a, _Moon.w);
+                }
+                c = Disc(_SunDisc, 1.0, 512.0, c, a, p, _Sun.xyz, _SunInk, _SunWash.rgb, grain);
                 return float4(GammaToLinearSpace(saturate(c)), saturate(a));
             }
             ENDHLSL

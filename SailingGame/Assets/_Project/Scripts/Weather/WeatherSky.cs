@@ -106,6 +106,10 @@ namespace SailingGame.Weather
         public float starBrightness = 0.8f;
         [Tooltip("The moon's disc: radiance, and its radius in degrees (the real one: 0.26)")]
         public float moonDisc = 1.1f;
+        /// <summary>A new moon's light × the full one's (the user, 2026-12-25: a night must stay playable), and the midnight sky's.</summary>
+        const float NewMoonLight = 0.2f, NewMoonSky = 0.6f;
+        /// <summary>The dark side × the lit one, and how far the light on the moon leans down to the horizon, degrees.</summary>
+        const float DarkSide = 0.015f, MoonLean = 26f;
         [Range(0.1f, 2f)] public float moonRadius = 0.55f;
 
         [Header("Quality")]
@@ -131,7 +135,7 @@ namespace SailingGame.Weather
                             CubeId = Shader.PropertyToID("_WeatherSkyCube"), GapId = Shader.PropertyToID("_WeatherSunGap"), GapFromId = Shader.PropertyToID("_WeatherSunGapFrom"), WSunDirId = Shader.PropertyToID("_WeatherSunDir"),
                             DiscId = Shader.PropertyToID("_WeatherSunDisc");
 
-        static readonly int NightId = Shader.PropertyToID("_NightSky"), SkyNightId = Shader.PropertyToID("_SkyNight"),
+        static readonly int NightId = Shader.PropertyToID("_NightSky"), MoonLightId = Shader.PropertyToID("_MoonLight"), SkyNightId = Shader.PropertyToID("_SkyNight"),
                             ZenithId = Shader.PropertyToID("_NightZenith"), HorizonId = Shader.PropertyToID("_NightHorizon"),
                             TwilightId = Shader.PropertyToID("_NightTwilight"), GlowId = Shader.PropertyToID("_NightGlow"),
                             WarmId = Shader.PropertyToID("_NightWarm"), NightSunId = Shader.PropertyToID("_NightSunDir"),
@@ -250,6 +254,8 @@ namespace SailingGame.Weather
             Vector3 toSun = snap.LightDirection;   // by night the moon, or the northern lights
             bool night = snap.night != NightLight.None, low = TimeOfDay.IsTwilight(snap.night), young = snap.night == NightLight.FaintAurora, moon = low || young || snap.night == NightLight.Moon;
             auroraNow = snap.night == NightLight.BrightAurora ? 1f : snap.night == NightLight.FaintAurora ? faintAurora : 0f;
+            // The moon's phase (the career's, #329): its light, the glow round it and its path on the sea; the aurora's young moon has its own
+            float lit = moon && !young ? snap.MoonLit : 1f, moonlight = Mathf.Lerp(NewMoonLight, 1f, lit);
             float mie = Mie(snap.turbidity);
 
             // The sun light: the colour that gets through the air, dimmer the more air it crosses
@@ -272,7 +278,7 @@ namespace SailingGame.Weather
                 sun.transform.rotation = Quaternion.LookRotation(-toSun);
                 sun.color = low ? lowMoonColor : young ? Color.Lerp(moonColor, auroraColor, 0.4f) : moon ? moonColor : auroraColor;
                 sun.intensity = low ? lowMoonIntensity : moon && !young ? moonIntensity : auroraIntensity * Mathf.Lerp(0.6f, 1f, auroraNow);
-                sun.intensity *= nightLight * Mathf.Lerp(1f, cloudDim, CloudLook.Overcastness(cloudy));   // clouds before the moon: only the career has thick ones by night
+                sun.intensity *= moonlight * nightLight * Mathf.Lerp(1f, cloudDim, CloudLook.Overcastness(cloudy));   // clouds before the moon: only the career has thick ones by night
                 Shader.SetGlobalVector(GapId, new Vector4(1f, 1f, 1f, 0f));
             }
             else if (sun != null)
@@ -302,15 +308,16 @@ namespace SailingGame.Weather
             float boost = Mathf.Clamp(-exposureResponse * Mathf.Log(Mathf.Max(rel, 1e-3f), 2f), 0f, maxExposureBoost);
             float look = skyLook * Mathf.Pow(2f, -boost);
             if (night) { boost = nightExposure; look = nightLook; }
-            Shader.SetGlobalVector(NightId, night ? new Vector4(auroraNow, starBrightness * (low ? 0.4f : moon ? 0.6f : 1f), low ? lowMoonPath : moon ? highMoonPath : 0f, young ? 2f : moon ? 1f : 0f) : Vector4.zero);
+            Shader.SetGlobalVector(NightId, night ? new Vector4(auroraNow, starBrightness * (low ? 0.4f : moon ? Mathf.Lerp(1f, 0.6f, lit) : 1f), (low ? lowMoonPath : moon ? highMoonPath : 0f) * lit / moonlight, moon ? 1f : 0f) : Vector4.zero);
+            if (moon) Shader.SetGlobalVector(MoonLightId, MoonLight(young ? 0.2985f : snap.moon, young ? 36.9f : MoonLean));
             bakeMat.SetVector(SkyNightId, new Vector4(night ? 1f : 0f, 0f));
-            float dark = nightLight * (auroraNow > 0f ? auroraSky : 1f);
+            float dark = nightLight * (auroraNow > 0f ? auroraSky : low ? 1f : Mathf.Lerp(NewMoonSky, 1f, lit));   // a twilight's sky is the sun's
             bakeMat.SetVector(ZenithId, (low ? duskZenith : nightZenith) * dark);
             bakeMat.SetVector(HorizonId, (low ? duskHorizon : nightHorizon) * dark);
             bakeMat.SetVector(TwilightId, (low ? duskTwilight : nightTwilight) * dark);
             bakeMat.SetVector(WarmId, low ? duskWarm * dark : Vector3.zero);
             bakeMat.SetVector(NightSunId, SunPosition.Direction(0f, snap.sunAzimuth));   // where the twilight is
-            bakeMat.SetVector(GlowId, (low ? lowMoonGlow : young ? moonGlow * 0.35f : moon ? moonGlow : Vector3.zero) * (nightLight * (1f - cloudy)));
+            bakeMat.SetVector(GlowId, (low ? lowMoonGlow : young ? moonGlow * 0.35f : moon ? moonGlow : Vector3.zero) * (lit * nightLight * (1f - cloudy)));
             bakeMat.SetVector(AuroraGlowId, auroraGlow * (auroraNow * nightLight));
             if (auroraNow > 0f && Application.isPlaying) DrawAurora();
             for (int f = 0; f < 6; f++) faces[f].SetFloat(ScaleId, look);
@@ -375,11 +382,19 @@ namespace SailingGame.Weather
             Regrade();
 
             Summary = System.FormattableString.Invariant(
-                $"sun {snap.sunElevation:F0}° at {snap.sunAzimuth:F0}° ({SunPosition.Compass(snap.sunAzimuth)}), {SunPosition.Clock(snap.solarHour)} solar, haze {snap.turbidity:F1}{(night ? $", night: {snap.night}" : "")}");
+                $"sun {snap.sunElevation:F0}° at {snap.sunAzimuth:F0}° ({SunPosition.Compass(snap.sunAzimuth)}), {SunPosition.Clock(snap.solarHour)} solar, haze {snap.turbidity:F1}{(night ? $", night: {snap.night}{(moon ? $", moon {snap.moon:+0.00;-0.00;0} ({lit * 100f:F0}% lit)" : "")}" : "")}");
             Color lc = sun != null ? sun.color : Color.black;
             float li = sun != null ? sun.intensity : 0f;
             Debug.Log(System.FormattableString.Invariant(
                 $"[Weather] sky: {Summary}; light {li:F2} ({lc.r:F2}, {lc.g:F2}, {lc.b:F2}), exposure +{boost:F2}; post {post.Weather}; {ambient}; baked in {clock.Elapsed.TotalMilliseconds:F1} ms"));
+        }
+
+        /// <summary>Toward the sun from the moon, as it is seen: right, up, to us. It grows on its right side, wanes to its left (the northern half).</summary>
+        static Vector4 MoonLight(float phase, float lean)
+        {
+            float a = 2f * Mathf.PI * phase, side = -Mathf.Sin(a);
+            lean *= Mathf.Deg2Rad;
+            return new Vector4(side * Mathf.Cos(lean), -Mathf.Abs(side) * Mathf.Sin(lean), Mathf.Cos(a), DarkSide);
         }
 
         PostGrade grade;        // the weather's, and the dim sun's exposure, as baked last

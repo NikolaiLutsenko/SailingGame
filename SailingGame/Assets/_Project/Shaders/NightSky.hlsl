@@ -3,7 +3,7 @@
 #ifndef SAILINGGAME_NIGHT_SKY
 #define SAILINGGAME_NIGHT_SKY
 
-float4 _NightSky;   // x: the northern lights are on; y: the stars' brightness (0 by day); z: × the sea's glint by night (0: no moon); w: the moon is up (2: a young one)
+float4 _NightSky;   // x: the northern lights are on; y: the stars' brightness (0 by day); z: × the sea's glint by night (0: no moon); w: the moon is up
 TEXTURE2D(_AuroraMap);
 
 #include "AuroraMap.hlsl"

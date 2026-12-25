@@ -333,6 +333,7 @@ namespace SailingGame.UI
             if (biome == null) return "";
             var now = career.Climate;
             var sel = WeatherResolver.Between(ws.database, biome, now.windFrom + 180f, now.windSpeed, now.clouds, (float)career.Hour, out var numbers);
+            numbers.moon = career.Moon;
             // the clouds' and the fog's own places: the same all day, so also after a load
             ws.Begin(1 + ((career.world.seed ^ career.Day * 7919) & 0x7FFFFF), sel, numbers);
             if (RainEffect.Instance != null)
@@ -345,7 +346,7 @@ namespace SailingGame.UI
                 FogEffect.Instance.level = PrecipitationRules.Fog(now.fall);
                 FogEffect.Instance.force = now.force;
             }
-            return System.FormattableString.Invariant($", career day {career.time + 1:F2}: {sel}, clouds {now.clouds:F1}, {now.fall} ×{now.force:F2}");
+            return System.FormattableString.Invariant($", career day {career.time + 1:F2}: {sel}, clouds {now.clouds:F1}, {now.fall} ×{now.force:F2}, moon {numbers.moon:F2}");
         }
 
         // ------------------------------------------------------------------ the button's picture

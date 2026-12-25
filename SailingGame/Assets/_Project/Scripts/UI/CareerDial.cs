@@ -15,10 +15,14 @@ namespace SailingGame.UI
         public const float Half = 410f / 391f;
         const int Clouds = 11, Fogs = 6;
         const float Horizon = 41f;
+        /// <summary>One moon goes over into the next in so many real seconds.</summary>
+        const float MoonSeconds = 1.5f;
 
         // What the weather shows now, eased
         float level, speed, rain, downpour, thunder, mist, thickFog;
         bool begun;
+        int moonShown = -1, moonWas;   // the moon's drawing, and the one it comes in place of
+        float moonIn = 1f;             // how far it has, 0..1
         float course, fall, clock, drift, flash = 9f, boltSide = 1f, boltAt = 75f;
 
         readonly Material mat;
@@ -80,8 +84,8 @@ namespace SailingGame.UI
             var shader = Resources.Load<Shader>("CareerDial");
             if (shader == null) { Debug.LogError("[Career] no CareerDial shader"); return; }
             mat = new Material(shader) { hideFlags = HideFlags.DontSave };
-            foreach (var layer in new[] { "Canvas", "Waves", "Clouds", "Fog", "Discs", "Ships", "Bolt" })
-                mat.SetTexture("_" + layer, Resources.Load<Texture2D>("CareerDial/" + layer));
+            foreach (var layer in new[] { "Canvas", "Waves", "Clouds", "Fog", "Sun", "Moons", "Ships", "Bolt" })
+                mat.SetTexture(layer == "Sun" ? "_SunDisc" : "_" + layer, Resources.Load<Texture2D>("CareerDial/" + layer));
         }
 
         public void Dispose()
@@ -101,8 +105,11 @@ namespace SailingGame.UI
             return hour < 12f ? new Vector4(1f - dawn, dawn - day, day, 0f) : new Vector4(dark, 0f, 1f - late, late - dark);
         }
 
-        /// <summary>The picture of this weather and hour; <paramref name="side"/> — of its square on the screen, px.</summary>
-        public Texture Draw(in CareerClimate now, float hour, float side, float dt)
+        /// <summary>The moon's drawing at its age, 0…28 (Moons.png): new (asleep), a youth's crescent, the first quarter, full, the last quarter, an old man's crescent.</summary>
+        static int Moon(int age) => age == 0 ? 0 : age < 6 ? 1 : age < 10 ? 2 : age < 20 ? 3 : age < 24 ? 4 : 5;
+
+        /// <summary>The picture of this weather, moon (its age, days) and hour; <paramref name="side"/> — of its square on the screen, px.</summary>
+        public Texture Draw(in CareerClimate now, int moonAge, float hour, float side, float dt)
         {
             if (mat == null) return Texture2D.blackTexture;
             int size = side <= 420f ? 512 : 1024;
@@ -115,6 +122,10 @@ namespace SailingGame.UI
                 };
             }
             Ease(now, dt);
+            int moon = Moon(moonAge);
+            if (moonShown < 0) moonShown = moonWas = moon;
+            else if (moon != moonShown && moonIn >= 1f) { moonWas = moonShown; moonShown = moon; moonIn = 0f; }
+            moonIn = Mathf.Min(1f, moonIn + dt / MoonSeconds);
             Set(hour, size);
             Graphics.Blit(null, picture, mat);
             return picture;
@@ -239,12 +250,21 @@ namespace SailingGame.UI
             float angle = (hour - 6f) * 15f * Mathf.Deg2Rad, up = Mathf.Sin(angle), x0 = -327f * Mathf.Cos(angle), y0 = -327f * up;
             float sunUp = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-0.2f, 0.1f, up)), moonUp = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.1f, -0.2f, up));
             mat.SetVector("_Sun", new Vector4(x0, y0, Mathf.Lerp(57f, 78f, sunUp)));
-            mat.SetVector("_Moon", new Vector4(-x0, -y0, Mathf.Lerp(49f, 66f, moonUp)));
+            mat.SetVector("_Moon", new Vector4(-x0, -y0, Mathf.Lerp(49f, 66f, moonUp), Mathf.SmoothStep(0f, 1f, moonIn)));
             Vector4 below = SunWash[0], belowInk = SunInk[0];
             mat.SetVector("_SunInk", Vector4.Lerp(belowInk, Vector4.Lerp(Lit(SunInk), Lit(DullInk), dull), sunUp));
             mat.SetVector("_SunWash", Vector4.Lerp(below, Vector4.Lerp(Lit(SunWash), Lit(DullWash), dull), sunUp));
-            mat.SetVector("_MoonInk", Vector4.Lerp(belowInk, C(.20f, .22f, .32f), moonUp));
-            mat.SetVector("_MoonWash", Vector4.Lerp(below, C(.90f, .93f, .97f), moonUp));
+            Moon("_MoonWasInk", "_MoonWasWash", moonWas);
+            Moon("_MoonInk", "_MoonWash", moonShown);
+
+            // The new moon sleeps in the shadow: dark, its lines a little lighter. w: which of the drawings
+            void Moon(string ink, string wash, int which)
+            {
+                Vector4 pen = Vector4.Lerp(belowInk, which == 0 ? C(.50f, .56f, .70f) : C(.20f, .22f, .32f), moonUp);
+                pen.w = which;
+                mat.SetVector(ink, pen);
+                mat.SetVector(wash, Vector4.Lerp(below, which == 0 ? C(.20f, .24f, .40f) : C(.90f, .93f, .97f), moonUp));
+            }
         }
     }
 }

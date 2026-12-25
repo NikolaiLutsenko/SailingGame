@@ -13,6 +13,8 @@ namespace SailingGame.Career
     {
         /// <summary>A career begins in the morning: the first island is seen by daylight.</summary>
         const double StartHour = 8.0;
+        /// <summary>Days from one new moon to the next, and the moon's age when a career begins: a young crescent (the user, 2026-12-25).</summary>
+        const double MoonDays = 29.0, StartMoon = 2.0;
 
         public string name;
         /// <summary>Where the player is, world m (<see cref="WorldData"/>).</summary>
@@ -41,6 +43,10 @@ namespace SailingGame.Career
         public int Day => (int)Math.Floor(time) + 1;
         /// <summary>Hour of that day, 0…24.</summary>
         public double Hour => (time - Math.Floor(time)) * 24.0;
+        /// <summary>The moon's phase now, in cycles from the full one, −0.5..0.5 (WeatherSnapshot.moon).</summary>
+        public float Moon => (float)((time + StartMoon) / MoonDays - Math.Floor((time + StartMoon) / MoonDays) - 0.5);
+        /// <summary>The moon's whole age this night, 0 (new)…28: one from noon to noon, for the map's pictures.</summary>
+        public int MoonAge => (int)((Math.Floor(time + 0.5) + StartMoon) % MoonDays);
         /// <summary>The weather now, one for the whole world.</summary>
         public CareerClimate Climate => CareerClimate.At(world.seed, world.windAng, time);
         public CareerShip ActiveShip => ships[activeShip];

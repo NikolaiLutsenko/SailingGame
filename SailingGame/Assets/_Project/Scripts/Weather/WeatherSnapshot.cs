@@ -53,6 +53,8 @@ namespace SailingGame.Weather
 
         [Tooltip("What lights the night; None — the sun")]
         public NightLight night;
+        [Tooltip("The moon's phase, in cycles from the full one: −0.25 the first quarter, 0 full (every battle but the career's), 0.25 the last, ±0.5 new")]
+        public float moon;
 
         [Header("Clouds")]
         [Tooltip("The clouds' look: from the cloudiness level (WeatherClouds draws it)")]
@@ -61,6 +63,9 @@ namespace SailingGame.Weather
         [Header("Colour grade")]
         [Tooltip("The weather's colour grade: the layers' Post grade summed (WeatherPost adds it to the neutral one)")]
         public PostGrade grade;
+
+        /// <summary>The lit share of the moon's disc, 0..1.</summary>
+        public float MoonLit => (1f + Mathf.Cos(2f * Mathf.PI * moon)) * 0.5f;
 
         /// <summary>World direction toward the sun.</summary>
         public Vector3 SunDirection => SunPosition.Direction(sunElevation, sunAzimuth);
@@ -94,6 +99,7 @@ namespace SailingGame.Weather
             solarHour = Mathf.Lerp(a.solarHour, b.solarHour, t),
             turbidity = Mathf.Lerp(a.turbidity, b.turbidity, t),
             night = t < 0.5f ? a.night : b.night,
+            moon = Mathf.LerpAngle(a.moon * 360f, b.moon * 360f, t) / 360f,
             grade = PostGrade.Lerp(a.grade, b.grade, t),
             clouds = CloudLook.Lerp(a.clouds, b.clouds, t),
         };

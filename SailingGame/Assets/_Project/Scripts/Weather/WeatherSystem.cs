@@ -98,6 +98,7 @@ namespace SailingGame.Weather
             var snap = WeatherResolver.Resolve(sel, rng, WeatherResolver.NoLimit);
             if (keepSun && selection.state != null && sel.biome == selection.biome && sel.time == selection.time)
                 WeatherResolver.SetSun(ref snap, sel, snapshot.solarHour);
+            if (keepSun) snap.moon = snapshot.moon;
             if (keepWind && selection.state != null)
             {
                 snap.windDirection = WindSystem.Instance != null ? WindSystem.Instance.baseDirection : snapshot.windDirection;
@@ -125,6 +126,17 @@ namespace SailingGame.Weather
             WeatherResolver.SetSun(ref snapshot, selection, hour);
             BattleStart = false;
             Changed?.Invoke(this);
+        }
+
+        /// <summary>Another phase of the moon (WeatherSnapshot.moon), the rest kept (debug overlay).</summary>
+        public void TuneMoon(float phase)
+        {
+            if (selection.state == null) return;
+            snapshot.moon = phase;
+            BattleStart = false;
+            Instant = true;
+            Changed?.Invoke(this);
+            Instant = false;
         }
 
         /// <summary>
