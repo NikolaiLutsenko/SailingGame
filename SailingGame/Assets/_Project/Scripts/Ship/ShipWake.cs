@@ -249,11 +249,12 @@ namespace SailingGame.Ship
             if (ocean == null || ocean.DisplacementTexture == null) return;
 
             accumulator += Time.deltaTime;
-            int steps = Mathf.FloorToInt(accumulator * StepRate);
+            float rate = StepRate / SailingGame.Core.GameTime.Speed;   // #332: longer steps at a faster game, not more of them (exact at any length)
+            int steps = Mathf.FloorToInt(accumulator * rate);
             if (steps <= 0) return;
-            accumulator -= steps / StepRate;
+            accumulator -= steps / rate;
             if (steps > 4) { steps = 4; accumulator = 0f; }
-            float dt = 1f / StepRate;
+            float dt = 1f / rate;
 
             // Grid follows the hull, snapped to whole cells
             Vector3 c = hull.transform.TransformPoint(new Vector3(hull.centerX, hull.waterlineY, (hull.zMin + hull.zMax) * 0.5f));

@@ -940,7 +940,7 @@ namespace SailingGame.Combat
         }
 
         static bool PointerFree(Vector2 p) =>
-            !SailingGame.UI.GameMenu.Blocks(p) && !SailingGame.UI.BattleMinimap.Blocks(p) && !SailingGame.UI.CrewOrdersHud.Blocks(p) && !SailingGame.UI.CareerVoyage.Blocks(p) &&
+            !SailingGame.UI.GameMenu.Blocks(p) && !SailingGame.UI.BattleMinimap.Blocks(p) && !SailingGame.UI.BattleSpeed.Blocks(p) && !SailingGame.UI.CrewOrdersHud.Blocks(p) && !SailingGame.UI.CareerVoyage.Blocks(p) &&
             !SailingGame.UI.CheckListPanel.Blocks(p) && !SailingGame.UI.AmmoHud.Blocks(p) && !ShipDamage.PanelBlocks(p) && !SailingGame.UI.WeatherOverlay.Blocks(p) && !SailingGame.UI.BattleSummaryWindow.Blocks(p);
 
         void AimAt(Broadside side, Vector3 p)

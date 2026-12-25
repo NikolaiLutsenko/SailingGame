@@ -2054,7 +2054,7 @@ namespace SailingGame.Ship
                     dangerText = $"ПОЖЕЖА БІЛЯ ПОРОХОВОГО ПОГРЕБА — {(mine ? "ТВІЙ КОРАБЕЛЬ" : name)}: вибух через {dangerLeft} с";
                 }
                 float pulse = 0.65f + 0.35f * Mathf.Sin(Time.time * 9f);
-                float dangerTop = Mathf.Max(70f, SailingGame.UI.TeamFlagsHud.Bottom + 10f, SailingGame.UI.ActivePause.Bottom + 6f);   // under the sides' flags (#221) and the pause label (#224)
+                float dangerTop = Mathf.Max(70f, SailingGame.UI.TeamFlagsHud.Bottom + 10f, SailingGame.UI.ActivePause.Bottom + 6f, SailingGame.UI.BattleSpeed.Bottom + 6f);   // under the sides' flags (#221), the pause label (#224) and the speed (#332)
                 dangerLabel.Place(Screen.width * 0.5f - 400f, dangerTop + 28f * All.IndexOf(this), 800f, 28f);
                 dangerLabel.Set(dangerText, new Color(1f, 0.35f, 0.2f, pulse));
                 dangerLabel.Shadow(1f, new Color(0f, 0f, 0f, 0.75f * pulse));

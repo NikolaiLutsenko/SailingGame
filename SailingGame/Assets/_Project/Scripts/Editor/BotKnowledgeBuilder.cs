@@ -148,6 +148,9 @@ namespace SailingGame.EditorTools
                         case "tune":   // the combat knobs moved in the battle (F11, #117)
                             b.tune = Str(line, "tune");
                             break;
+                        case "speed":   // the game's clock made faster or slower (#332)
+                            b.topSpeed = Mathf.Max(1f, b.topSpeed, Num(line, "timeSpeed", 1f));
+                            break;
                         case "weather":   // changed by hand in the battle (overlay F11)
                             b.weatherEdited = true;
                             break;

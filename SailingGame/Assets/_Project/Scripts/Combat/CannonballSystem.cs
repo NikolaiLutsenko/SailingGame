@@ -291,12 +291,18 @@ namespace SailingGame.Combat
         /// <summary>Ball gravity when there is no system in the scene (the default scale).</summary>
         public static Vector3 DefaultBallGravity => Physics.gravity * 1.8f;
 
-        /// <summary>One step of a ball's flight (the same physics for real balls and the aiming prediction).</summary>
+        /// <summary>
+        /// One step of a ball's flight (the same physics for real balls and the aiming prediction): half the gravity, the
+        /// drag, the other half. The arc hardly depends on the step's length, so a ball lands where it was laid at ×4 too
+        /// (#332; was: the end speed over the whole step — a metre low after 1.5 s of flight at steps of 67 ms).
+        /// </summary>
         public static void Step(ref Vector3 pos, ref Vector3 vel, float dragK, Vector3 gravity, float dt)
         {
-            float speed = vel.magnitude;
-            vel += (gravity - vel * (dragK * speed)) * dt;
-            pos += vel * dt;
+            Vector3 half = gravity * (0.5f * dt);
+            vel += half;
+            float drag = dragK * vel.magnitude * dt;
+            pos += vel * (dt / (1f + 0.5f * drag));
+            vel = vel / (1f + drag) + half;
         }
 
         void OnEnable()
@@ -419,6 +425,25 @@ namespace SailingGame.Combat
         float YardLoss(in Ball b) => b.ammo != null ? b.ammo.yardPenetrationSpeed : yardPenetrationSpeed;
         float SailKept(in Ball b) => b.ammo != null ? b.ammo.sailSpeedKept : sailSpeedKept;
 
+        /// <summary>A step longer than this (s; a fast game or a slow frame) is looked at closer against land and water (#332).</summary>
+        const float LongStep = 0.034f;
+
+        /// <summary>
+        /// A long step's end drawn back to where the ball first met land or the sea, to a sixteenth of the step: at 60 ms it
+        /// is tens of metres, enough to fly through a ridge or to splash far beyond the place.
+        /// </summary>
+        static Vector3 FirstTouch(Vector3 from, Vector3 to, SailingGame.World.IslandMap islands, OceanFFT ocean, float waterTop)
+        {
+            const int Parts = 16;
+            for (int k = 1; k < Parts; k++)
+            {
+                Vector3 p = Vector3.Lerp(from, to, k / (float)Parts);
+                if (islands != null && islands.GroundAt(p, out float ground) && ground > 0f && p.y <= ground) return p;
+                if (ocean != null && p.y <= waterTop && p.y <= ocean.GetWaterHeight(p, 2)) return p;
+            }
+            return to;
+        }
+
         void Update()
         {
             if (balls.Count == 0) return;
@@ -457,6 +482,7 @@ namespace SailingGame.Combat
                 b.age += dt;
                 if (ships && !TraceShips(ref b, prev, ocean)) { BallGone(b); balls.RemoveAt(i); continue; }
                 if (ships && b.insideHull == null) SweepDecks(ref b, prev);
+                if (dt > LongStep && !b.underwater && b.insideHull == null) b.pos = FirstTouch(prev, b.pos, islands, ocean, waterTop);
                 float splashScale = b.ammo != null ? b.ammo.splashScale : 1f;
 
                 if (b.underwater)

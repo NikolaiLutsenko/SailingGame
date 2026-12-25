@@ -425,7 +425,7 @@ namespace SailingGame.AI
                     captainDetails = manager != null ? manager.CaptainDetails() : new List<string>(),
                     windSpeed = w0 != null ? w0.baseSpeed : 0f, outcome = "unfinished",
                     windFrom = w0 != null ? WindFrom(w0) : 0f,
-                    arena = arena, tune = SailingGame.Core.CombatTune.Describe(),
+                    topSpeed = 1f, arena = arena, tune = SailingGame.Core.CombatTune.Describe(),
                     // M20.11: the game's fixes on trial (the key's or the settings'), kept out of the AI's knowledge too
                     fixes = !arena && ShipAI.DefaultFixes != ShipAI.Fix.None ? ShipAI.FixNames(ShipAI.DefaultFixes) : "",
                 };
@@ -472,6 +472,16 @@ namespace SailingGame.AI
             summary.tune = now.Length > 0 ? now : "back to x1";
             Begin("tune");
             Str("tune", summary.tune);
+            End();
+        }
+
+        /// <summary>The game's speed was changed in the battle (#332): a "speed" event, and the summary keeps the fastest.</summary>
+        public void SpeedChanged(float speed)
+        {
+            if (file == null || summary == null || ended) return;
+            summary.topSpeed = Mathf.Max(summary.topSpeed, speed);
+            Begin("speed");
+            Num("timeSpeed", speed);
             End();
         }
 

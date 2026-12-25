@@ -167,6 +167,7 @@ namespace SailingGame.AI
             public bool arena;          // bot against bot, nobody playing (MECHANICS.md M20): kept apart, in Logs/arena
             public string tune;         // the combat knobs off x1 in the battle (F11, #117), "" = none: not learnt from
             public string fixes;        // a game battle's bots had fixes on trial ("A, B": -botFix or the settings, M20.11): not learnt from
+            public float topSpeed;      // the fastest the game's clock ran in the battle (#332; 0 = before it, ×1): for sorting out, learnt from as any
             public int converter;   // made from a full record by this version of the converter (0: written by the game)
             public List<VolleyRow> volleys = new List<VolleyRow>();
             public List<MoveRow> moves = new List<MoveRow>();

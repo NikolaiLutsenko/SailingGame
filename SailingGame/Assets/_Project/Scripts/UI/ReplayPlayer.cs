@@ -294,6 +294,7 @@ namespace SailingGame.UI
         {
             botPage = 0;
             ActivePause.Set(false);
+            GameTime.SetSpeed(1f);   // a replay has its own speeds
             CannonballSystem.Instance?.ClearAll();
             GunSmoke.Instance?.ClearAll();
             if (IslandMap.Instance != null) IslandMap.Instance.PlaceAt(new Vector3(data.head.mx, 0f, data.head.mz));
@@ -358,7 +359,7 @@ namespace SailingGame.UI
             Above(false);
             chat.Close();
             GameTime.Release(PauseKey);
-            if (!GameTime.Paused) Time.timeScale = 1f;
+            GameTime.SetSpeed(1f);
             Application.runInBackground = wasInBackground;
             foreach (var a in actors)
             {
