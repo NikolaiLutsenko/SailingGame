@@ -93,6 +93,10 @@ namespace SailingGame.UI
             new Binding("leaf.red", "Листя: червоний ×", "slider", 0.3f, 2f, () => World.IslandFlora.LeafRgb.x, v => { var c = World.IslandFlora.LeafRgb; c.x = v; World.IslandFlora.LeafRgb = c; }),
             new Binding("leaf.green", "Листя: зелений ×", "slider", 0.3f, 2f, () => World.IslandFlora.LeafRgb.y, v => { var c = World.IslandFlora.LeafRgb; c.y = v; World.IslandFlora.LeafRgb = c; }),
             new Binding("leaf.blue", "Листя: синій ×", "slider", 0.3f, 2f, () => World.IslandFlora.LeafRgb.z, v => { var c = World.IslandFlora.LeafRgb; c.z = v; World.IslandFlora.LeafRgb = c; }),
+            new Binding("leaf.sky", "Світло неба на лісі ×", "slider", 0.5f, 3f, () => World.IslandFlora.LeafSky, v => World.IslandFlora.LeafSky = v),   // TEMP #333
+            new Binding("palm.red", "Пальми: червоний ×", "slider", 0.3f, 3f, () => World.IslandFlora.PalmRgb.x, v => { var c = World.IslandFlora.PalmRgb; c.x = v; World.IslandFlora.PalmRgb = c; }),
+            new Binding("palm.green", "Пальми: зелений ×", "slider", 0.3f, 3f, () => World.IslandFlora.PalmRgb.y, v => { var c = World.IslandFlora.PalmRgb; c.y = v; World.IslandFlora.PalmRgb = c; }),
+            new Binding("palm.blue", "Пальми: синій ×", "slider", 0.3f, 3f, () => World.IslandFlora.PalmRgb.z, v => { var c = World.IslandFlora.PalmRgb; c.z = v; World.IslandFlora.PalmRgb = c; }),
             new Binding("tree.size", "Розмір дерев ×", "slider", 0.7f, 2.5f, () => World.IslandFlora.TreeSize, v => World.IslandFlora.TreeSize = v),
             new Binding("tree.giants", "Велетні, частка дерев", "slider", 0f, 0.3f, () => World.IslandFlora.Giants, v => World.IslandFlora.Giants = v),
             new Binding("lod.full", "Повна деталь дерев до, м", "slider", 40f, 300f, () => World.IslandFlora.FullTo, v => World.IslandFlora.FullTo = v),

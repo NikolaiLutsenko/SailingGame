@@ -51,6 +51,7 @@ Shader "SailingGame/Foliage"
     half FloraSunLeft(float3 at) { return 1.0h - (half)_FloraShade.z * FloraShadowGone(at); }
     // #333: the leaves by photographs of real islands: x toward grey, yzw × red, green, blue (IslandFlora.PushTone)
     float4 _FloraTone;
+    float _LeafSky;   // the sky's light on the plants × (IslandFlora.LeafSky)
     half3 FloraTone(half3 c)
     {
         c = lerp(c, dot(c, half3(0.2126h, 0.7152h, 0.0722h)).xxx, (half)_FloraTone.x);
@@ -208,7 +209,7 @@ Shader "SailingGame/Foliage"
                 if (_Leaf > 0.5) tex.rgb *= FloraDepth(shade) * FloraTops(saturate(i.height), FloraShadowGone(i.positionWS));
                 tex.rgb *= 0.96h;   // a dielectric's diffuse share, as URP Lit and the impostors
                 half3 col = tex.rgb * (sunC * (saturate(dot(n, sun.direction)) * onSun)
-                                       + SampleSH(n) * (shade * ssao.indirectAmbientOcclusion));
+                                       + SampleSH(n) * ((half)_LeafSky * shade * ssao.indirectAmbientOcclusion));
                 // the sun through the leaves: most when looking at the sun through the crown, a little on every leaf
                 // turned away from it; the outer leaves (light shade) carry it
                 if (_Leaf > 0.5)

@@ -42,6 +42,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
     half FloraSunLeft(float3 at) { return 1.0h - (half)_FloraShade.z * FloraShadowGone(at); }
     // #333: the leaves by photographs of real islands: x toward grey, yzw × red, green, blue (IslandFlora.PushTone)
     float4 _FloraTone;
+    float _LeafSky;   // the sky's light on the plants × (IslandFlora.LeafSky)
     half3 FloraTone(half3 c)
     {
         c = lerp(c, dot(c, half3(0.2126h, 0.7152h, 0.0722h)).xxx, (half)_FloraTone.x);
@@ -313,7 +314,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
                 // or the flat trees are darker and harder than the solid ones beside them
                 half sunShade = lerp(1.0h, shade, (half)_FoliageParams.z) / shade;
                 half onSun = sunShade * FloraSunLeft(i.positionWS) * min(sun.shadowAttenuation, cloud);
-                half3 col = diffuse * (sunC * (saturate(dot(n, sun.direction)) * onSun) + SampleSH(n));
+                half3 col = diffuse * (sunC * (saturate(dot(n, sun.direction)) * onSun) + SampleSH(n) * (half)_LeafSky);
                 half toSun = saturate(dot(-GetWorldSpaceNormalizeViewDir(i.positionWS), sun.direction));
                 half through = (half)_FoliageParams.x * (toSun * toSun * toSun * toSun * 0.8h + 0.05h * saturate(-dot(n, sun.direction)));
                 col += diffuse * sunC * half3(1.0h, 1.05h, 0.55h) * (through * onSun * (0.3h + 0.7h * shade));

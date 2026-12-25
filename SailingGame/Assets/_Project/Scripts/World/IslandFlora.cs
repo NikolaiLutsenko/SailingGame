@@ -1529,7 +1529,17 @@ namespace SailingGame.World
                 if (leafOwn[p].w > 0f) { Vector4 s = sum[LeafMat(p).GetTexture("_BaseMap")]; leafMean[p] = s / s.w; }
         }
 
-        Vector4 LeafColour(int p) => Vector4.Lerp(leafMean[p], leafOwn[p], leafVary);
+        static bool IsPalm(int p) => p < BushBase && KindOf(p) is KCoconut or KFan or KPandanus;
+        static Vector3 palmRgb = new Vector3(0.69f, 0.79f, 0.67f);   // the user's, in the game (2026-12-25)
+        /// <summary>#333: the palms' and pandans' red, green and blue × over LeafRgb, which is chosen for the
+        /// scanned trees.</summary>
+        public static Vector3 PalmRgb { get => palmRgb; set { palmRgb = value; varyVersion++; } }
+
+        Vector4 LeafColour(int p)
+        {
+            Vector4 c = Vector4.Lerp(leafMean[p], leafOwn[p], leafVary);
+            return IsPalm(p) ? Vector4.Scale(c, new Vector4(palmRgb.x, palmRgb.y, palmRgb.z, 1f)) : c;
+        }
 
         /// <summary>The tints into the meshes' materials; the impostors, baked with others, get the difference.</summary>
         void VaryLeaves()
@@ -1578,6 +1588,10 @@ namespace SailingGame.World
         static float grassDull = 0.4f;
         /// <summary>#333: the bright grass of the open slopes toward dry olive.</summary>
         public static float GrassDull { get => grassDull; set { grassDull = value; PushTone(); } }
+        static float leafSky = 1.7f;
+        /// <summary>#333: the sky's light on the plants ×. The crown's shade is taken from it twice (as baked and by CrownDepth):
+        /// a wood behind a hill in the morning, lit by the sky alone, was nearly black. In the sun it is a small part.</summary>
+        public static float LeafSky { get => leafSky; set { leafSky = value; PushTone(); } }
         static float leafGrey = 0.1f, forestSoil = 0.4f, treeSize = 1.6f, giants = 0.1f;   // the user's, in the game (2026-12-25)
         static Vector3 leafRgb = new Vector3(0.79f, 0.49f, 0.35f);
         /// <summary>#333: how much the leaves' colour is taken to grey, every plant at every distance.</summary>
@@ -1609,6 +1623,7 @@ namespace SailingGame.World
         {
             Shader.SetGlobalVector("_FloraTone", new Vector4(leafGrey, leafRgb.x, leafRgb.y, leafRgb.z));
             Shader.SetGlobalFloat("_ForestSoil", forestSoil);
+            Shader.SetGlobalFloat("_LeafSky", leafSky);
             Shader.SetGlobalFloat("_GrassDull", grassDull);
             Shader.SetGlobalVector("_TreeSpot", new Vector4(spotDark, spotEnd, 0f, 0f));
             Shader.SetGlobalFloat("_GroundTone", groundTone);
