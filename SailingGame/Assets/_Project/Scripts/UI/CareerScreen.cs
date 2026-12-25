@@ -97,8 +97,7 @@ namespace SailingGame.UI
             s.open = true;
             s.madeSince = Time.unscaledTime;
             GameTime.Hold(s);
-            foreach (var b in FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
-                if (b.enabled && (MainMenu.HiddenInMenu(b) || b is CameraControl.ShipCamera)) { b.enabled = false; s.hidden.Add(b); }
+            s.HideScene();
             UnityEngine.Cursor.lockState = CursorLockMode.None;
             UnityEngine.Cursor.visible = !PadInput.UsingPad;
             s.TakeMap();
@@ -107,11 +106,18 @@ namespace SailingGame.UI
             s.Go(Page.Map);
         }
 
+        void HideScene()
+        {
+            foreach (var b in FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+                if (b.enabled && (MainMenu.HiddenInMenu(b) || b is CameraControl.ShipCamera)) { b.enabled = false; hidden.Add(b); }
+        }
+
         /// <summary>The scene under the map goes, or goes on: what was off comes back on.</summary>
         void Uncover()
         {
             foreach (var b in hidden) if (b != null) b.enabled = true;
             hidden.Clear();
+            bare = false;
             GameTime.Release(this);
         }
 
@@ -173,6 +179,39 @@ namespace SailingGame.UI
 
         void Awake() => instance = this;
 
+        static int boot;
+        /// <summary>The game's first scene is being made for the quick start's career: no menu, no new battle window.</summary>
+        internal static bool Booting => boot > 0;
+        /// <summary>No main menu and no island under this screen, only the game's bare first scene: it is not to be seen.</summary>
+        bool bare;
+
+        /// <summary>Before the first scene: does the quick start (M11.9) go on with a career?</summary>
+        internal static bool DecideBoot()
+        {
+            int slot = QuickStart.CareerLaunch;
+            boot = slot <= CareerSaves.Slots ? slot : 0;
+            return Booting;
+        }
+
+        /// <summary>The quick start: the career the game was closed from, with no main menu made under it.</summary>
+        System.Collections.IEnumerator Start()
+        {
+            if (!Booting) yield break;
+            int slot = boot;
+            bare = true;
+            GameTime.Hold(this);
+            Open();
+            if (open)
+            {
+                Debug.Log($"[QuickStart] the career of slot {slot}");
+                Continue(slot);
+            }
+            yield return null;   // the scene's Starts have run
+            boot = 0;
+            if (!open && bare) Leave();   // no panel to show it on: the main menu
+            else if (bare) HideScene();
+        }
+
         void OnDestroy()
         {
             SceneCover.Set(false);
@@ -191,7 +230,7 @@ namespace SailingGame.UI
             Listen(null);
             root.Show(false);
             if (MainMenu.CanReturn) return;
-            // over an island's scene: the main menu is made anew
+            // over an island's scene, or the bare one of the quick start: the main menu is made anew
             int scene = Scene;
             BattleSession.ToMenu(scene);
             Uncover();
@@ -310,7 +349,7 @@ namespace SailingGame.UI
             if (page == Page.Map && (map.TakeReady() || (map.Failed && buttons.Count == 0))) Build();
             bool onMap = page == Page.Map && map.Ready;
             // over the menu's black curtain (the GUI's, drawn over this) while its world is still being made
-            root.Fill(new Color(Dark.r, Dark.g, Dark.b, onMap ? 1f : Mathf.Max(0.72f, MainMenu.Curtain)));
+            root.Fill(new Color(Dark.r, Dark.g, Dark.b, onMap || bare ? 1f : Mathf.Max(0.72f, MainMenu.Curtain)));
             if (page == Page.Making || (page == Page.Map && !map.Ready && !map.Failed))
                 progress.Set((page == Page.Making ? "Створюється світ" : "Розгортається мапа") + new string('.', 1 + (int)((Time.unscaledTime - madeSince) * 2f) % 3), TextColor);
             if (page == Page.New) { Draw(nameField); Draw(seedField); }
@@ -414,10 +453,12 @@ namespace SailingGame.UI
         {
             if (CareerSaves.Continue(slot))
             {
+                QuickStart.CareerPlayed = slot;
                 if (CareerSaves.Current.atIsland) ToIsland();
                 if (open) Go(Page.Map);
                 return;
             }
+            QuickStart.CareerPlayed = 0;
             slots[slot - 1] = CareerSaves.Read(slot);
             Go(Page.Slots, "Не вдалося відкрити збереження.");
         }
@@ -458,7 +499,11 @@ namespace SailingGame.UI
             Debug.Log($"[Career] world of seed {world.seed} made in {world.generationSeconds:F1} s: {world.islands.Count} islands, {world.ports.Count} ports");
             string name = nameField.text.Trim();
             bool begun = CareerSaves.Begin(newSlot, CareerState.New(name.Length > 0 ? name : nameField.empty, world));
-            if (begun) Go(Page.Map);
+            if (begun)
+            {
+                QuickStart.CareerPlayed = newSlot;
+                Go(Page.Map);
+            }
             else
             {
                 slots[newSlot - 1] = CareerSaves.Read(newSlot);
@@ -475,7 +520,7 @@ namespace SailingGame.UI
 
         void ToMenu()
         {
-            if (CareerSaves.Close()) { Leave(); return; }
+            if (CareerSaves.Close()) { QuickStart.CareerPlayed = 0; Leave(); return; }
             unsaved = true;
             if (map != null) map.NotSaved = true;
             Build();
@@ -484,6 +529,7 @@ namespace SailingGame.UI
         void ToMenuUnsaved()
         {
             CareerSaves.Drop();
+            QuickStart.CareerPlayed = 0;
             Leave();
         }
 

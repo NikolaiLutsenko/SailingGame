@@ -12,7 +12,8 @@ namespace SailingGame.UI
     /// beside the game (the folder of the .exe; in the editor, the project's) as a slot — the ships, the captains, the
     /// mode, the biome, the weather (its seed), the time of day, the map's seed, the start's layout, the sails. With
     /// "record the last battles" on there are up to <see cref="MaxSlots"/> of them (★ pinned ones stay), else one.
-    /// The quick start box: the next launch skips the main menu and begins the last slot played. Esc lists the slots in
+    /// The quick start box: the next launch skips the main menu and begins the last slot played, or goes on with the
+    /// career the game was closed from (<see cref="CareerPlayed"/>). Esc lists the slots in
     /// test mode and begins one at once. -slot N / -slotFile &lt;file&gt; begin one from the command line, capture runs too.
     /// In test mode the maps are kept whole on disk (QuickStart/maps, IslandMap.GameCache.cs): a slot's map is read, not made.
     /// One file per game folder, not the registry: two or three copies of the game on one machine each keep their own.
@@ -74,6 +75,7 @@ namespace SailingGame.UI
             public bool enabled;    // quick start: the next launch begins the last slot played
             public bool record;     // keep the last MaxSlots battles, not one
             public long last;       // the slot played last
+            public int career;      // the career's save slot being played; 0: none, or a battle since
             public Slot[] slots = new Slot[0];
             public Battle battle;   // the file before the slots (2026-12-12): read once into the first slot
         }
@@ -184,6 +186,21 @@ namespace SailingGame.UI
         public static IReadOnlyList<Slot> Slots => Data.slots;
         public static long LastPlayed => Data.last;
 
+        /// <summary>The career's save slot being played, 0 for none. Written as it changes, not at the exit: a killed game keeps it too.</summary>
+        public static int CareerPlayed
+        {
+            get => Data.career;
+            set
+            {
+                if (Ignored || Data.career == value) return;
+                Data.career = value;
+                Write();
+            }
+        }
+
+        /// <summary>The career's save slot this launch goes on with; 0: none. A battle from the command line goes first.</summary>
+        public static int CareerLaunch => !Ignored && !FromArgs && Data.enabled ? Data.career : 0;
+
         /// <summary>
         /// Before the scene: with the quick start box (or a slot from the command line) the game goes on without the focus
         /// (the project's setting: it stops) — for performance runs and typing in another window meanwhile; in test mode the
@@ -238,7 +255,7 @@ namespace SailingGame.UI
                 Debug.LogWarning($"[QuickStart] -slot {n}: no such slot (there are {Data.slots.Length})");
                 return null;
             }
-            if (Ignored || !Data.enabled) return null;
+            if (Ignored || !Data.enabled || Data.career > 0) return null;
             var last = Find(Data.last) ?? (Data.slots.Length > 0 ? Data.slots[0] : null);
             return last?.battle;
         }
@@ -261,6 +278,7 @@ namespace SailingGame.UI
             list.Insert(0, s);
             Trim(list);
             Data.last = s.id;
+            Data.career = 0;
             Write();
         }
 
@@ -297,6 +315,7 @@ namespace SailingGame.UI
         {
             if (s == null || s.battle == null || instance != null || BattleSession.Loading) return;
             Data.last = s.id;
+            Data.career = 0;
             Write();
             Run(s.battle);
         }

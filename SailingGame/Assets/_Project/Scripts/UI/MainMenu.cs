@@ -81,6 +81,8 @@ namespace SailingGame.UI
             if (Application.isBatchMode) return;
             // the saved battle's map at once, no menu (M11.9) — also a capture run's -slot: no random map made for nothing
             if (QuickStart.Active) { IslandMap.HoldFirstMap = true; return; }
+            // the career the game was closed from: the menu is made when it is left for it (#334)
+            if (CareerScreen.DecideBoot()) { IslandMap.HoldFirstMap = true; return; }
             bool shots = Shots;   // -captureMenu: the menu itself is what is shot
             foreach (var a in System.Environment.GetCommandLineArgs())
                 if (a.StartsWith("-arena") || (a.StartsWith("-capture") && !shots)) return;
@@ -91,6 +93,7 @@ namespace SailingGame.UI
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         internal static void Create()
         {
+            if (CareerScreen.Booting) CareerScreen.Spawn();
             if (!Wanted || instance != null) return;
             var go = new GameObject("Main Menu");
             DontDestroyOnLoad(go);

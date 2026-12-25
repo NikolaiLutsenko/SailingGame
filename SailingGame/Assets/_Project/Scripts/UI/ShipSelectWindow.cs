@@ -134,10 +134,10 @@ namespace SailingGame.UI
             Recall();
             SyncHeads();
             // only the chosen player's ship lives; the others wait switched off
-            bool preview = !BattleSession.Loading && !QuickStart.Active && !ArenaRunner.On;
+            bool preview = !BattleSession.Loading && !QuickStart.Active && !CareerScreen.Booting && !ArenaRunner.On;
             for (int i = 0; i < ships.Length; i++) SetPlayerActive(i, preview && i == playerIndex);
             // the game starts in the main menu: its «В бій» opens this (M11.8); the quick start begins its battle itself (M11.9)
-            if (!MainMenu.Wanted && !QuickStart.Active && !BattleSession.Loading && !ArenaRunner.On) Open();
+            if (!MainMenu.Wanted && !QuickStart.Active && !CareerScreen.Booting && !BattleSession.Loading && !ArenaRunner.On) Open();
         }
 
         void Update()

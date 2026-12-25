@@ -251,7 +251,11 @@ namespace SailingGame.UI
         /// <summary>The game menu's «Вийти в головне меню»: saved here, gone on with here. Not saved: to the map, whose menu says so.</summary>
         internal static void ToMainMenu()
         {
-            if (CareerSaves.Close()) BattleSession.ToMenu(instance.gameObject.scene.buildIndex);
+            if (CareerSaves.Close())
+            {
+                QuickStart.CareerPlayed = 0;
+                BattleSession.ToMenu(instance.gameObject.scene.buildIndex);
+            }
             else ToMap("");
         }
 
