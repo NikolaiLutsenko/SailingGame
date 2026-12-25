@@ -351,6 +351,9 @@ namespace SailingGame.UI
             off.Add(b);
         }
 
+        /// <summary>To the main menu out of a replay: no battle begins there to end it.</summary>
+        internal static void Stop() { if (instance != null) instance.Leave(); }
+
         /// <summary>Everything back as the game had it (a new battle is beginning).</summary>
         void Leave()
         {

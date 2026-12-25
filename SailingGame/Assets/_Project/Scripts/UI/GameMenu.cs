@@ -4,7 +4,7 @@ namespace SailingGame.UI
 {
     /// <summary>
     /// The game menu: a "Меню" button in the top left corner (or Esc) opens it, the game waits while it is open.
-    /// New battle (back to the ship choice: your ship and the enemy's), statistics, settings, quit. Created on its own in every
+    /// New battle (back to the ship choice: your ship and the enemy's), statistics, settings, the main menu, quit. Created on its own in every
     /// scene, like the statistics window. MECHANICS.md → M11.4.
     /// </summary>
     public class GameMenu : MonoBehaviour
@@ -96,7 +96,7 @@ namespace SailingGame.UI
             }
 
             bool voyage = CareerVoyage.Active;   // the career at an island: no battles, statistics and replays from there (M22.9)
-            float w = 360f, h = voyage ? 300f : 404f;
+            float w = 360f, h = voyage ? 300f : 456f;
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
             var back = GUI.color; GUI.color = Back;
             GUI.DrawTexture(box, Texture2D.whiteTexture);
@@ -128,15 +128,13 @@ namespace SailingGame.UI
             }
             if (!voyage) y += 52f;
             if (PadNav.Button(new Rect(bx, y, bw, 44), "Налаштування", item)) SettingsWindow.Open();
-            if (voyage)
+            y += 52f;
+            if (PadNav.Button(new Rect(bx, y, bw, 44), "Вийти в головне меню", item))
             {
-                y += 52f;
-                if (PadNav.Button(new Rect(bx, y, bw, 44), "Вийти в головне меню", item))
-                {
-                    Close();
-                    CareerVoyage.ToMainMenu();
-                    return;
-                }
+                Close();
+                if (voyage) CareerVoyage.ToMainMenu();
+                else BattleSession.ToMenu(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
+                return;
             }
             y += 52f;
             if (PadNav.Button(new Rect(bx, y, bw, 44), "Вийти з гри", item))

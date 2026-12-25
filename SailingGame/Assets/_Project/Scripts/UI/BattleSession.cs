@@ -37,12 +37,13 @@ namespace SailingGame.UI
             return true;
         }
 
-        /// <summary>From an island of the career, or the map over it, to the main menu, as at the game's start.</summary>
+        /// <summary>From a battle, a replay, an island of the career or the map over it to the main menu, as at the game's start.</summary>
         internal static bool ToMenu(int scene)
         {
             if (!Make(scene)) return false;
             transition.text = "Завантаження…";
             transition.StartCoroutine(transition.Replace(scene, 0f, null, null));
+            ReplayPlayer.Stop();   // the time is held already
             return true;
         }
 
