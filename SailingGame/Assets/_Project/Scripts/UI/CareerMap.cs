@@ -139,7 +139,7 @@ namespace SailingGame.UI
             if (picture != null) UnityEngine.Object.Destroy(picture);
             picture = null;
             CareerChartMaker.Release(world);
-            dial.Dispose();
+            dial.ReleaseGraphics();
             cabin.Dispose();
         }
 
@@ -630,6 +630,7 @@ namespace SailingGame.UI
         /// <summary>She is back on the map, where she sailed to.</summary>
         public void Return(string say)
         {
+            dial.ReleaseGraphics();
             note = say;
             returned = Time.frameCount;
             following = true;

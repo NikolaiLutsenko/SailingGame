@@ -25,7 +25,8 @@ namespace SailingGame.UI
         float moonIn = 1f;             // how far it has, 0..1
         float course, fall, clock, drift, flash = 9f, boltSide = 1f, boltAt = 75f;
 
-        readonly Material mat;
+        Material mat;
+        bool triedLoading;
         RenderTexture picture;
         readonly Vector4[] rects = new Vector4[Clouds], washes = new Vector4[Clouds], kinds = new Vector4[Clouds], fogRects = new Vector4[Fogs], fogOf = new Vector4[Fogs];
 
@@ -79,20 +80,34 @@ namespace SailingGame.UI
         /// <summary>The winds the four seas are drawn for, m/s.</summary>
         static readonly float[] SeaWind = { 2.2f, 4.5f, 8.5f, 12.5f };
 
-        public CareerDial()
+        void LoadMaterial()
         {
+            triedLoading = true;
             var shader = Resources.Load<Shader>("CareerDial");
             if (shader == null) { Debug.LogError("[Career] no CareerDial shader"); return; }
-            mat = new Material(shader) { hideFlags = HideFlags.DontSave };
+            var material = new Material(shader) { hideFlags = HideFlags.DontSave };
             foreach (var layer in new[] { "Canvas", "Waves", "Clouds", "Fog", "Sun", "Moons", "Ships", "Bolt" })
-                mat.SetTexture(layer == "Sun" ? "_SunDisc" : "_" + layer, Resources.Load<Texture2D>("CareerDial/" + layer));
+            {
+                var texture = Resources.Load<Texture2D>("CareerDial/" + layer);
+                if (texture == null)
+                {
+                    Debug.LogError($"[Career] missing weather dial layer: {layer}");
+                    Object.Destroy(material);
+                    return;
+                }
+                material.SetTexture(layer == "Sun" ? "_SunDisc" : "_" + layer, texture);
+            }
+            mat = material;
         }
 
-        public void Dispose()
+        /// <summary>The next map frame binds its own layers again after the voyage's scene changes.</summary>
+        public void ReleaseGraphics()
         {
             if (picture != null) { picture.Release(); Object.Destroy(picture); }
             if (mat != null) Object.Destroy(mat);
             picture = null;
+            mat = null;
+            triedLoading = false;
         }
 
         /// <summary>How much of the night there is at an hour, 0..1.</summary>
@@ -111,7 +126,8 @@ namespace SailingGame.UI
         /// <summary>The picture of this weather, moon (its age, days) and hour; <paramref name="side"/> — of its square on the screen, px.</summary>
         public Texture Draw(in CareerClimate now, int moonAge, float hour, float side, float dt)
         {
-            if (mat == null) return Texture2D.blackTexture;
+            if (!triedLoading) LoadMaterial();
+            if (mat == null) return null;
             int size = side <= 420f ? 512 : 1024;
             if (picture == null || picture.width != size)
             {
