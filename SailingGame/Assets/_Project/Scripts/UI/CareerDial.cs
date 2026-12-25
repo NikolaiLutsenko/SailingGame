@@ -257,13 +257,13 @@ namespace SailingGame.UI
             Moon("_MoonWasInk", "_MoonWasWash", moonWas);
             Moon("_MoonInk", "_MoonWash", moonShown);
 
-            // The new moon sleeps in the shadow: dark, its lines a little lighter. w: which of the drawings
+            // The new moon sleeps under a slate wash with the same ink as the other phases. w: the drawing index
             void Moon(string ink, string wash, int which)
             {
-                Vector4 pen = Vector4.Lerp(belowInk, which == 0 ? C(.50f, .56f, .70f) : C(.20f, .22f, .32f), moonUp);
+                Vector4 pen = Vector4.Lerp(belowInk, C(.20f, .22f, .32f), moonUp);
                 pen.w = which;
                 mat.SetVector(ink, pen);
-                mat.SetVector(wash, Vector4.Lerp(below, which == 0 ? C(.20f, .24f, .40f) : C(.90f, .93f, .97f), moonUp));
+                mat.SetVector(wash, Vector4.Lerp(below, which == 0 ? C(.39f, .49f, .74f) : C(.90f, .93f, .97f), moonUp));
             }
         }
     }
