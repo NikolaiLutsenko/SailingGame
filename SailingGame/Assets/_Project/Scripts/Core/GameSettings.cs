@@ -64,7 +64,7 @@ namespace SailingGame.Core
             ShipMirrorKey = "Settings.ShipMirror", IslandMirrorKey = "Settings.IslandMirror",
             SmokeQualityKey = "Settings.SmokeQuality", ShadowQualityKey = "Settings.ShadowQuality", SmokeMirrorKey = "Settings.SmokeMirror",
             ShipPanelKey = "Settings.ShipPanelScale", MinimapKey = "Settings.MinimapScale", EnemyPanelKey = "Settings.EnemyPanelScale", ShowCrewKey = "Settings.ShowCrew",
-            ForestKey = "Settings.ForestDensity";
+            TreesKey = "Settings.Trees";
 
         static float volume = 1f, shipPanelScale = 1f, minimapScale = 1f, enemyPanelScale = 1f;
         static bool vsync;
@@ -76,8 +76,8 @@ namespace SailingGame.Core
         static int capturePreset;   // #333: -capturePreset 1..4, 0 = none
         static bool prepareNextMap = true, showCrew = true;
         static int islandCoarseness = 1;
-        static int forestDensity = 3;
-        static int? forestOverride;
+        static bool trees = true;
+        static bool? treesOverride;
         static int shipMirror = DefaultShipMirror, islandMirror = DefaultIslandMirror;
         static int smokeQuality = HighSmoke, smokeMirror = SmokeMirrorShape, shadowQuality = DefaultShadowQuality;
         const string BuildPresetKey = "Settings.BuildGraphicsPreset";
@@ -221,22 +221,16 @@ namespace SailingGame.Core
             }
         }
 
-        /// <summary>#295: how dense the island forest is — 0 none (no trees or palms), 1 few (the forest before #295),
-        /// 2 medium, 3 dense. At once, the map holds the whole forest (Instance.share). TEMP #333: apart from the graphics presets. -forest N for the bench.</summary>
-        public static int ForestDensity
+        /// <summary>#333: the islands' trees and palms; off — their picture on the ground in their place (IslandTerrain.shader). At
+        /// once. A preset sets it, in every build the player may set it apart. -trees 0|1 for the bench.</summary>
+        public static bool Trees
         {
-            get => forestDensity;
+            get => trees;
             set
             {
-                SetForestDensity(Mathf.Clamp(value, 0, 3));
-                PlayerPrefs.SetInt(ForestKey, forestDensity);
+                trees = value;
+                PlayerPrefs.SetInt(TreesKey, value ? 1 : 0);
             }
-        }
-
-        static void SetForestDensity(int density)
-        {
-            if (forestDensity == density) return;
-            forestDensity = density;   // #333: drawn by it at once (IslandFlora.Gather), the map holds the whole forest
         }
 
         /// <summary>The islands' mesh: IslandMap.pixelError × this. At once on the terrain there is.</summary>
@@ -301,6 +295,7 @@ namespace SailingGame.Core
         {
             if (!AllowsGraphicsPreset(number)) return;
             SetGraphicsPresetValues(number);
+            Trees = GraphicsPresets.Get(number).Trees;
             if (BuildQuality == GraphicsPresets.Free)
             {
                 PlayerPrefs.SetInt(AntiAliasingKey, antiAliasing);
@@ -313,7 +308,6 @@ namespace SailingGame.Core
                 PlayerPrefs.SetInt(ShipMirrorKey, shipMirror);
                 PlayerPrefs.SetInt(IslandMirrorKey, islandMirror);
                 PlayerPrefs.SetInt(IslandKey, islandCoarseness);
-                PlayerPrefs.SetInt(ForestKey, forestDensity);
                 PlayerPrefs.SetInt(ShowCrewKey, showCrew ? 1 : 0);
                 PlayerPrefs.SetFloat(RippleKey, rippleReach);
             }
@@ -352,7 +346,7 @@ namespace SailingGame.Core
             smokeMirror = preset.SmokeReflection;
             islandCoarseness = number == GraphicsPresets.Medium || low ? 3 : 1;
             showCrew = !low;
-            if (ignored) SetForestDensity(forestOverride ?? preset.Forest);   // TEMP #333: the bench only; the player picks it apart from the preset
+            if (ignored) trees = treesOverride ?? preset.Trees;   // the player's own choice stays when the game starts (SelectGraphicsPreset)
         }
 
         static int InitialBuildPreset()
@@ -371,7 +365,7 @@ namespace SailingGame.Core
                           $" | aniso sea {seaAniso}x rest {restAniso}x | ripples {(rippleReach == 0f ? "all" : rippleReach < 0f ? "off" : rippleReach.ToString("F0") + " m")}" +
                           $" | mirror ships {MirrorName(shipMirror)} islands {MirrorName(islandMirror)}" +
                           $" | ship panel {shipPanelScale * 100f:F0}% enemy panel {enemyPanelScale * 100f:F0}% minimap {minimapScale * 100f:F0}%" +
-                          $" | smoke {smokeQuality} mirror {MirrorName(smokeMirror)} | crew {(showCrew ? "on" : "off")} | forest {forestDensity}";
+                          $" | smoke {smokeQuality} mirror {MirrorName(smokeMirror)} | crew {(showCrew ? "on" : "off")} | trees {(trees ? "on" : "off")}";
             Debug.Log(line);
             HitchLog.Write?.Invoke(line);
         }
@@ -413,10 +407,9 @@ namespace SailingGame.Core
                 AudioListener.pause = true;
                 Debug.Log("[Audio] Disabled for this run");
             }
-            int fa = Array.IndexOf(args, "-forest");
-            forestOverride = fa >= 0 && fa + 1 < args.Length && int.TryParse(args[fa + 1], out int density)
-                ? Mathf.Clamp(density, 0, 3) : (int?)null;
-            forestDensity = forestOverride ?? 3;
+            int ta = Array.IndexOf(args, "-trees");
+            treesOverride = ta >= 0 && ta + 1 < args.Length && int.TryParse(args[ta + 1], out int wanted) ? wanted > 0 : (bool?)null;
+            trees = treesOverride ?? true;
             ignored = capture || Array.Exists(args, a => a == "-arena");
             if (ignored)
             {
@@ -444,7 +437,7 @@ namespace SailingGame.Core
             prepareNextMap = PlayerPrefs.GetInt(PrepareMapKey, 1) != 0;
             showCrew = PlayerPrefs.GetInt(ShowCrewKey, 1) != 0;
             islandCoarseness = OneOf(IslandCoarseness, PlayerPrefs.GetInt(IslandKey, 1), 1);
-            forestDensity = forestOverride ?? Mathf.Clamp(PlayerPrefs.GetInt(ForestKey, 3), 0, 3);
+            trees = treesOverride ?? PlayerPrefs.GetInt(TreesKey, InitialBuildPreset() == GraphicsPresets.Low ? 0 : 1) != 0;
             seaAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(SeaAnisoKey, 4), 4);
             restAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(RestAnisoKey, 16), 16);
             rippleReach = PlayerPrefs.GetFloat(RippleKey, 300f);

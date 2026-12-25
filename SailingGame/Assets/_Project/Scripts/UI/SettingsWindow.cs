@@ -24,7 +24,6 @@ namespace SailingGame.UI
         static readonly string[] AnisoNames = { "Вимк", "2×", "4×", "8×", "16×" };
         static readonly string[] RippleNames = { "Увімк", "Вимк" };
         static readonly string[] IslandNames = { "Низька", "Середня", "Висока" };
-        static readonly string[] ForestNames = { "Немає", "Мало", "Середньо", "Густо" };
         static readonly string[] ShipMirrorNames = { "Вимк", "SSR" };
         static readonly string[] SmokeQualityNames = { "Низька", "Середня", "Висока" };
         static readonly string[] ShadowQualityNames = { "Низька (без тіней на вітрилах)", "Середня (2К)", "Висока (4К)" };
@@ -253,9 +252,9 @@ namespace SailingGame.UI
 
             int buildQuality = GameSettings.BuildQuality;
             row.y += step;
-            at = GameSettings.ForestDensity;
-            pick = Choice(row, "Густота лісу", ForestNames, at);   // TEMP #333: in every build, apart from the preset
-            if (pick != at) GameSettings.ForestDensity = pick;
+            at = GameSettings.Trees ? 1 : 0;
+            pick = Choice(row, "Дерева", OnOff, at);   // in every build, apart from the preset (#333)
+            if (pick != at) GameSettings.Trees = pick == 1;
 
             row.y += step;
             if (GraphicsPresets.IsPreset(buildQuality))

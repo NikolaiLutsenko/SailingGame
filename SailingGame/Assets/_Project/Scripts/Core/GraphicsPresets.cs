@@ -11,13 +11,13 @@ namespace SailingGame.Core
 
         public static bool IsPreset(int number) => number >= Medium && number <= Low;
 
-        public static (string Name, int Aa, int Textures, int Sea, int OtherAniso, int Shadows, int SmokeReflection, int Forest) Get(int number) =>
+        public static (string Name, int Aa, int Textures, int Sea, int OtherAniso, int Shadows, int SmokeReflection, bool Trees) Get(int number) =>
             number switch
             {
-                Medium => ("Середня", GameSettings.SmaaOnly, 2048, 2, 4, 1, GameSettings.SmokeMirrorShape, 1),
-                AboveMedium => ("Вище середньої", 2, 2048, 4, 4, 2, GameSettings.SmokeMirrorShape, 2),
-                High => ("Висока", 4, 4096, 8, 8, 2, GameSettings.SmokeMirrorShape, 3),
-                Low => ("Низька", 1, 1024, 1, 1, 0, GameSettings.SmokeMirrorOff, 0),
+                Medium => ("Середня", GameSettings.SmaaOnly, 2048, 2, 4, 1, GameSettings.SmokeMirrorShape, true),
+                AboveMedium => ("Вище середньої", 2, 2048, 4, 4, 2, GameSettings.SmokeMirrorShape, true),
+                High => ("Висока", 4, 4096, 8, 8, 2, GameSettings.SmokeMirrorShape, true),
+                Low => ("Низька", 1, 1024, 1, 1, 0, GameSettings.SmokeMirrorOff, false),
                 _ => throw new ArgumentOutOfRangeException(nameof(number)),
             };
 

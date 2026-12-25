@@ -60,7 +60,7 @@ namespace MapGenPreview
                 land.Gather(hole);
                 double make = c.Elapsed.TotalMilliseconds;
                 var cut = land.Cut(hole);
-                foreach (int n in cut) land.Refine(n, WorldTerrain.MakeIsland(w, n, s));
+                foreach (int n in cut) land.Refine(n, WorldTerrain.MakeIsland(w, n, s), null);
                 double sun = 10.0 * Math.PI / 180.0;
                 float sx = (float)Math.Cos(sun), sy = (float)Math.Sin(sun);
                 land.Bake(hole.x, hole.z, 20f, hole, sx, sy, 0f, out _, out _);
@@ -104,7 +104,7 @@ namespace MapGenPreview
                     all.Gather(new FarLand.Hole(q.x, q.z, 1f));
                     float High() { float h = 0f; all.Isles.First(v => v.index == q.id).Model(out var v3, out _, out _, out _); for (int n = 1; n < v3.Length; n += 6) h = Math.Max(h, v3[n]); return h; }
                     float coarse = High();
-                    all.Refine(q.id, WorldTerrain.MakeIsland(w, q.id, s));
+                    all.Refine(q.id, WorldTerrain.MakeIsland(w, q.id, s), null);
                     Console.WriteLine($"   {q.type} {q.radius * 2f / 1000f:F1} km: top by the passport alone {coarse:F0} m, by the terrain {High():F0} m");
                 }
             }

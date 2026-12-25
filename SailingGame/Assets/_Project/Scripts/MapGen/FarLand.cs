@@ -51,12 +51,15 @@ namespace SailingGame.MapGen
             public int index;
             /// <summary>By the island's own terrain, not by its passport alone.</summary>
             public bool real;
+            public float[] ash;   // a volcano's bare ash, 0…1; null: none
             /// <summary>The middle, world m, and the radius.</summary>
             public float x, z, radius;
             internal float x0, z0, cell;
             internal int res;
             internal float[] h;             // m; under 0: water
             internal byte[] rock, sand, grass;   // 0…255, the rest is woods
+            internal float[] thick;              // how thick the woods stand, 1 the usual (Thicken)
+            internal float[] noise;              // the plants' noise it comes of, about −1…1
             internal byte[] wet;                 // how wet, as MapMoisture: 0 dry … 255
             /// <summary>Its rock, as the terrain takes it (<see cref="RockRelief"/>).</summary>
             public byte kind;
@@ -78,10 +81,10 @@ namespace SailingGame.MapGen
 
             /// <summary>Nothing of it is outside the hole.</summary>
             public bool Inside(Hole hole) =>
-                Math.Max(Math.Abs(x - hole.x), Math.Abs(z - hole.z)) + radius < hole.half;
+                !All && Math.Max(Math.Abs(x - hole.x), Math.Abs(z - hole.z)) + radius < hole.half;
 
             /// <summary>The whole island as triangles about its middle: x, y, z and normal x, y, z per vertex, its cover
-            /// (rock, sand, grass, the light left in the valleys), how wet it is with the highest ground round it, m, and the indices.</summary>
+            /// (rock, sand, grass, the light left in the valleys), how wet it is with the highest ground round it, m, and the noise its woods stand by, and the indices.</summary>
             public void Model(out float[] vertices, out byte[] cover, out float[] moist, out int[] indices)
             {
                 var at = new int[res * res];
@@ -99,7 +102,7 @@ namespace SailingGame.MapGen
                     }
                 vertices = new float[list.Count * 6];
                 cover = new byte[list.Count * 4];
-                moist = new float[list.Count * 2];
+                moist = new float[list.Count * 3];
                 for (int n = 0; n < list.Count; n++)
                 {
                     int k = list[n], i = k % res, j = k / res;
@@ -109,11 +112,12 @@ namespace SailingGame.MapGen
                     int q = n * 6;
                     vertices[q] = x0 + i * cell - x; vertices[q + 1] = h[k]; vertices[q + 2] = z0 + j * cell - z;
                     vertices[q + 3] = -gx * up; vertices[q + 4] = up; vertices[q + 5] = -gz * up;
-                    moist[n * 2] = wet[k] / 255f;
+                    moist[n * 3] = wet[k] / 255f;
+                    moist[n * 3 + 2] = (noise != null ? noise[k] : 0f) - (ash != null ? 10f * ash[k] : 0f);   // far below −1: ash, no woods
                     float top = h[k];
                     for (int b = Math.Max(0, j - 3); b <= Math.Min(res - 1, j + 3); b++)
                         for (int a = Math.Max(0, i - 3); a <= Math.Min(res - 1, i + 3); a++) top = Math.Max(top, h[b * res + a]);
-                    moist[n * 2 + 1] = top;
+                    moist[n * 3 + 1] = top;
                     cover[n * 4] = rock[k]; cover[n * 4 + 1] = sand[k]; cover[n * 4 + 2] = grass[k]; 
                     float shut = 0f;   // how far it lies below the ground round it
                     for (int ring = 0; ring < 2; ring++)
@@ -189,7 +193,6 @@ namespace SailingGame.MapGen
             float most = 0f;
             for (int q = 0; q < n; q++) most = Math.Max(most, inland[q] * cell / k);
             var isle = New(index, p.x - r * cell, p.z - r * cell, cell, res);
-            float climate = MapMoisture.Climate * (2f * ((MapHash.Hash(isl.noiseSeed, 0xEC0UL) & 0xFFFF) / 65535f) - 1f);
             for (int j = 0; j < res; j++)
                 for (int i = 0; i < res; i++)
                 {
@@ -215,11 +218,11 @@ namespace SailingGame.MapGen
                     isle.sand[q] = (byte)(255f * (1f - MapMath.Smoothstep(2f, 5f, v)) * (1f - cliff[q]));
                     // grass and woods by the terrain's rule (MapBiomes), its places by a noise of the island's own
                     float px = isle.x0 + i * cell, pz = isle.z0 + j * cell;
-                    // how wet, as MapMoisture without the clouds on the tops
+                    // how wet, as on the terrain, without its slow noise
                     float side2 = Math.Max(-1f, Math.Min(1f, ((px - p.x) * (float)Math.Cos(p.windAng) + (pz - p.z) * (float)Math.Sin(p.windAng)) / (p.radius * 0.6f)));
-                    float wet = MapMath.Saturate(0.5f + climate + MapMoisture.RainShadow * isl.exposure * MapMath.Smoothstep(MapMoisture.LowTop, MapMoisture.HighTop, p.peak) * side2);
+                    float wet = MapMoisture.At(isl.noiseSeed, isl.exposure, p.peak, v, side2, 0f);
                     float veg = 0.5f + 0.5f * Noise2D.Fbm(p.seed, px / 260f, pz / 260f, 3);
-                    isle.grass[q] = (byte)(255f * Math.Max(MapMath.Smoothstep(isl.forest - 0.05f, isl.forest + 0.05f, veg), Open(Glade(p.seed, px, pz), wet)));
+                    isle.grass[q] = (byte)(255f * MapMath.Smoothstep(isl.forest - 0.05f, isl.forest + 0.05f, veg));
                     isle.wet[q] = (byte)(255f * wet);
                 }
             for (int q = 0; q < n; q++) isle.h[q] += Crowns * MapMath.Smoothstep(2f, 8f, isle.h[q]) * (1f - isle.rock[q] / 255f);
@@ -228,7 +231,8 @@ namespace SailingGame.MapGen
 
         /// <summary>The island by its own terrain (<see cref="WorldTerrain.MakeIsland"/>), every third cell: at a hole's rim the
         /// two meet.</summary>
-        public void Refine(int index, MapData map)
+        /// <param name="ash">0…1 per cell of the map: a volcano's bare ash and crater; null: none</param>
+        public void Refine(int index, MapData map, float[] ash)
         {
             const int step = 3;
             var p = world.islands[index];
@@ -238,6 +242,18 @@ namespace SailingGame.MapGen
             var isle = New(index, mx + map.origin, mz + map.origin, cell, res);
             isle.real = true;
             var wet = map.Moisture;
+            // #333 (the user: "the picture does not respect the rocks"): a steep face is rock whatever grows round it, as the
+            // terrain's shader turns it (IslandTerrain: side); up to a slope of 1.9 shrubs and low trees cover a part of it (IslandFlora.Steep)
+            var steep = new float[map.resolution * map.resolution];
+            Parallel.For(1, map.resolution - 1, MapThreads.Options, j =>
+            {
+                for (int i = 1; i < map.resolution - 1; i++)
+                {
+                    int m = j * map.resolution + i;
+                    float gx = (map.height[m + 1] - map.height[m - 1]) / (2f * map.cellSize), gz = (map.height[m + map.resolution] - map.height[m - map.resolution]) / (2f * map.cellSize);
+                    steep[m] = MapMath.Smoothstep(1f, 1.9f, (float)Math.Sqrt(gx * gx + gz * gz));
+                }
+            });
             for (int j = 0; j < res; j++)
                 for (int i = 0; i < res; i++)
                 {
@@ -259,29 +275,57 @@ namespace SailingGame.MapGen
                             float share = (step + 1 - Math.Abs(u)) * (step + 1 - Math.Abs(w));
                             var on = (Biome)map.biome[m];
                             all += share;
-                            if (on == Biome.Rock || on == Biome.Cliff) rocky += share;
-                            else if (on == Biome.Grass) grassy += share;
-                            else if (on != Biome.Forest) sandy += share;
+                            if ((on == Biome.Rock || on == Biome.Cliff) && (steep[m] <= SteepFrom || steep[m] >= 1f)) rocky += share;   // a crest, a wall
+                            else
+                            {
+                                rocky += share * steep[m];
+                                share *= 1f - steep[m];
+                                if (on == Biome.Grass) grassy += share;
+                                else if (on != Biome.Forest && on != Biome.Rock && on != Biome.Cliff) sandy += share;
+                            }
                         }
                     if (all <= 0f) { sandy = all = 1f; }   // the sea floor by the shore
-                    isle.rock[q] = (byte)(255f * rocky / all);
-                    isle.sand[q] = (byte)(255f * sandy / all);
-                    float open = Open(Glade(p.seed, isle.x0 + i * cell, isle.z0 + j * cell), wet != null ? wet[from] : 0.5f);
-                    isle.grass[q] = (byte)(255f * Math.Max(grassy / all, open * (1f - (rocky + sandy) / all)));
+                    float burnt = ash != null ? ash[from] : 0f;
+                    if (ash != null) (isle.ash ??= new float[res * res])[q] = burnt;
+                    isle.rock[q] = (byte)(255f * MapMath.Lerp(rocky / all, 1f, burnt));
+                    isle.sand[q] = (byte)(255f * sandy / all * (1f - burnt));
+                    isle.grass[q] = (byte)(255f * grassy / all * (1f - burnt));
                     isle.wet[q] = (byte)(255f * (wet != null ? wet[from] : 0.5f));
                 }
             isles[index] = isle;
         }
 
-        /// <summary>How open the woods are at a place, 0…≈0.7 (as IslandFlora.ForestCover: glades of 90…320 m).</summary>
-        static float Glade(ulong seed, float x, float z)
+        /// <summary>How thick the woods of the islands with models stand, 1 the usual: by the terrain's own mask in the hole, so a
+        /// glade cut by its edge goes on past it.</summary>
+        /// <param name="at">by x, z from the hole's middle and the moisture; many threads</param>
+        /// <param name="noiseAt">by x, z: the noise under it (IslandFlora.ForestNoise)</param>
+        public void Thicken(Hole hole, Func<float, float, float, float> at, Func<float, float, float> noiseAt)
         {
-            float n = 0.6f * Noise2D.Fbm(seed + 11, x / 320f, z / 320f, 2) + 0.3f * Noise2D.Fbm(seed + 12, x / 90f, z / 90f, 2);
-            return 0.7f * (1f - MapMath.Smoothstep(-0.3f, -0.12f, n));
+            foreach (var isle in isles.Values)
+            {
+                if (isle.Inside(hole) || isle.From(hole) >= ModelReach) continue;
+                var t = new float[isle.res * isle.res]; var noise = new float[isle.res * isle.res];
+                Parallel.For(0, isle.res, MapThreads.Options, j =>
+                {
+                    for (int i = 0; i < isle.res; i++)
+                    {
+                        int q = j * isle.res + i;
+                        if (isle.h[q] <= 0f) continue;
+                        float x = isle.x0 + i * isle.cell - hole.x, z = isle.z0 + j * isle.cell - hole.z;
+                        t[q] = at(x, z, isle.wet[q] / 255f);
+                        noise[q] = noiseAt(x, z);
+                    }
+                });
+                isle.thick = t;
+                isle.noise = noise;
+            }
         }
 
         /// <summary>A tree past the hole's rim: world x, z, the ground there, m, and where it grows (0 woods, 1 grass, 2 sand).</summary>
-        public struct FringeTree { public float x, z, y; public byte on; public uint dice; }
+        public struct FringeTree { public float x, z, y, thick; public byte on; public uint dice; }
+        /// <summary>The terrain's own islands get models too, for a comparison with their trees (FarIslands: -voyageFarOver).</summary>
+        public static bool All;
+        static readonly float SteepFrom = MapMath.Smoothstep(1f, 1.9f, 1.3f);
         const float FringeWide = 700f, FringeStep = 8f;
 
         /// <summary>The terrain's trees going on past its edge, fewer and fewer: without them the woods end in a straight line,
@@ -312,14 +356,11 @@ namespace SailingGame.MapGen
                         byte on = isle.sand[q] > 128 ? (byte)2 : isle.grass[q] > 115 ? (byte)1 : (byte)0;
                         if (c > keep * (on == 0 ? 1f : on == 1 ? 0.25f : 0.1f)) continue;
                         if (on == 0) h -= Crowns * MapMath.Smoothstep(2f, 8f, h);
-                        list.Add(new FringeTree { x = x, z = z, y = h, on = on, dice = (uint)(hash >> 40) });
+                        list.Add(new FringeTree { x = x, z = z, y = h, thick = isle.thick != null ? isle.thick[q] : 1f, on = on, dice = (uint)(hash >> 40) });
                     }
             }
             return list;
         }
-
-        /// <summary>The woods' openness with their glades and their dryness (MapMoisture.Cover: down to 0.3 of the trees).</summary>
-        static float Open(float glade, float wet) => 1f - (1f - glade) * Math.Min(1f, MapMoisture.Cover(wet));
 
         /// <summary>The map of the land that has models: texels a side, its side, m (about the hole's middle).</summary>
         public const int LandSize = 1024;

@@ -404,18 +404,20 @@ namespace SailingGame.EditorTools
             AssetDatabase.SaveAssets();
         }
 
-        /// <summary>The far islands' woods (World/FarWoods): the photographs kept as PNGs packed into two arrays in Resources —
-        /// colour × cover, and shape (normal x, z, height). Made again if missing or older than a PNG. Called before every build.</summary>
+        /// <summary>The far islands' woods (World/FarWoods): the photographs kept as PNGs packed into three arrays in Resources —
+        /// colour × cover, shape (normal x, z, height, shade) and the plants' places in the queue. Made again if missing or older than a PNG. Called before every build.</summary>
         public static void EnsureFarWoods()
         {
             const int size = FarWoods.Size;
-            foreach (bool shape in new[] { false, true })
+            foreach (string what in new[] { "Color", "Shape", "Queue" })
             {
-                string path = "Assets/_Project/Shaders/Resources/" + (shape ? "FarWoodsShape.asset" : "FarWoodsColor.asset");
-                var png = System.Array.ConvertAll(FarWoods.Names, s => Tex + "FarWoods_" + s + (shape ? "_shape.png" : "_baseColor.png"));
+                bool shape = what != "Color";   // numbers, not a colour
+                var format = what == "Queue" ? TextureFormat.BC4 : TextureFormat.BC7;
+                string path = "Assets/_Project/Shaders/Resources/FarWoods" + what + ".asset";
+                var png = System.Array.ConvertAll(FarWoods.Names, s => Tex + "FarWoods_" + s + (what == "Color" ? "_baseColor.png" : what == "Shape" ? "_shape.png" : "_queue.png"));
                 if (System.Array.Exists(png, f => !System.IO.File.Exists(f))) { Debug.LogWarning("[Islands] no FarWoods PNGs: run the game with -bakeFarWoods"); return; }
                 if (System.IO.File.Exists(path) && System.Array.TrueForAll(png, f => System.IO.File.GetLastWriteTimeUtc(f) < System.IO.File.GetLastWriteTimeUtc(path))) continue;
-                var arr = new Texture2DArray(size, size, png.Length, TextureFormat.BC7, true, shape) { name = shape ? "FarWoodsShape" : "FarWoodsColor", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
+                var arr = new Texture2DArray(size, size, png.Length, format, true, shape) { name = "FarWoods" + what, wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 4 };
                 for (int s = 0; s < png.Length; s++)
                 {
                     var tex = new Texture2D(size, size, TextureFormat.RGBA32, true, shape);
@@ -423,7 +425,7 @@ namespace SailingGame.EditorTools
                     src.LoadImage(System.IO.File.ReadAllBytes(png[s]));
                     tex.SetPixels32(src.GetPixels32());
                     tex.Apply(true, false);
-                    EditorUtility.CompressTexture(tex, TextureFormat.BC7, TextureCompressionQuality.Normal);
+                    EditorUtility.CompressTexture(tex, format, TextureCompressionQuality.Normal);
                     for (int m = 0; m < tex.mipmapCount; m++) arr.SetPixelData(tex.GetPixelData<byte>(m), m, s);
                     Object.DestroyImmediate(tex);
                     Object.DestroyImmediate(src);

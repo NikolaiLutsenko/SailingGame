@@ -33,6 +33,7 @@ namespace SailingGame.World
         internal static void Prepare(WorldData world, WorldPlace place, MapGenSettings st, Task terrain, Func<int, MapData> real)
         {
             if (SailingGame.Core.Looks.Off) return;
+            FarLand.All = Array.IndexOf(Environment.GetCommandLineArgs(), "-voyageFarOver") >= 0;
             if (landOf != world) { land = new FarLand(world, st); landOf = world; ready = null; }
             var of = land;
             var hole = FarLand.Hole.Of(place, st);
@@ -50,7 +51,7 @@ namespace SailingGame.World
                     var here = WorldTerrain.IslandsIn(world, place, st);
                     int refined = 0;
                     foreach (int i in of.Cut(hole))
-                        if (here.Contains(i)) { of.Refine(i, real(i)); refined++; }
+                        if (here.Contains(i)) { var own = real(i); of.Refine(i, own, IslandMap.VolcanoBare(own, (ulong)own.seed)); refined++; }
                     Debug.Log($"[Far] {of.Count} islands raised in {raised} ms, {refined} by their terrain in {t.ElapsedMilliseconds - raised} ms");
                 }
                 return of;
@@ -73,6 +74,10 @@ namespace SailingGame.World
         static readonly Vector3[] Around = { Vector3.up, Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
         readonly Color[] light = new Color[5];
 
+        /// <summary>#333: the models stand on the terrain's place too, no damp air over them: the same land by its own trees and by
+        /// their picture, to compare (IslandViewCapture: -voyageFarOver, which hides the terrain).</summary>
+        internal static bool SweepOver;
+        bool over;
         /// <summary>For the performance sweep.</summary>
         internal static bool SweepHidden, SweepNoModels, SweepNoMirror, SweepNoShade, SweepNoVapour, SweepNearPlane, SweepNoShoals, SweepFlipUnread;
 
@@ -106,6 +111,7 @@ namespace SailingGame.World
         bool noShoals;
         float foggy;   // 0…1, faded as the sea's fog: a pale vapour over all the land instead (WeatherFog.hlsl LandVapour)
         static readonly int VapourId = Shader.PropertyToID("_LandVapour");
+        static readonly int WoodsId = Shader.PropertyToID("_FarWoodsShare");
         static readonly int MurkId = Shader.PropertyToID("_FarMurk");
         internal static bool Shown { get; private set; }
 
@@ -164,14 +170,18 @@ namespace SailingGame.World
                             land2 = Halves(near);
                             hollows = FarLand.Hollows(hole, near, terrain);
                             landTop = Mathf.Max(landTop, top2);
+                            ulong plants = terrain != null ? IslandFlora.FloraSeed(terrain) : 0;
+                            mine.Result.Thicken(hole, (x, z, moist) => FarWoods.Thick(plants, x, z, moist), (x, z) => IslandFlora.ForestNoise(plants, x, z));
                             var trees = mine.Result.Fringe(hole);
+                            // in a glade none, in a thin wood few: as on the terrain
+                            trees.RemoveAll(t => t.on == 0 && ((t.dice * 2654435761u) >> 16) / 65536f > t.thick);
                             fringe = new IslandFlora.Instance[trees.Count];
                             for (int i = 0; i < fringe.Length; i++)
                             {
                                 var t = trees[i];
                                 fringe[i] = new IslandFlora.Instance
                                 {
-                                    proto = (ushort)FarWoods.Pick(t.on, t.dice), x = t.x - middle.x, y = t.y - 0.3f, z = t.z - middle.y,
+                                    proto = (ushort)FarWoods.Pick(t.on, t.dice), share = t.on == 0 ? (byte)(1 + (t.dice * 40503u >> 8) % 255) : (byte)0, x = t.x - middle.x, y = t.y - 0.3f, z = t.z - middle.y,
                                     yaw = t.dice % 360, scale = 0.7f + 0.6f * ((t.dice >> 9) & 255) / 255f,
                                 };
                             }
@@ -197,10 +207,13 @@ namespace SailingGame.World
             RenderSettings.ambientProbe.Evaluate(Around, light);
             Shader.SetGlobalVector(SkyUpId, Vector4.Max(light[0], Vector4.zero));
             Shader.SetGlobalVector(SkySideId, Vector4.Max((light[1] + light[2] + light[3] + light[4]) * 0.25f, Vector4.zero));
+            // the share of the tile's trees that stands here, as on the terrain: there without trees it is the whole wood's picture
+            Shader.SetGlobalFloat(WoodsId, (SailingGame.Core.GameSettings.Trees ? IslandFlora.TreesDrawn / 255f : 1f) / FarWoods.TileThick);
             var at = new Vector2(cam.transform.position.x, cam.transform.position.z);
             var fog = Weather.FogEffect.Instance;
             foggy = Mathf.MoveTowards(foggy, fog == null || !fog.On ? 0f : fog.level == Weather.FogLevel.Light ? 0.6f : 1f, Time.unscaledDeltaTime * 0.5f);
-            Shader.SetGlobalVector(MurkId, new Vector4(MurkThick * (1f - foggy), MurkLight, 0f, 0f));
+            Shader.SetGlobalVector(MurkId, new Vector4(SweepOver ? 0f : MurkThick * (1f - foggy), MurkLight, 0f, 0f));
+            if (over != SweepOver) Shader.SetGlobalVector(HoleId, new Vector4(0f, 0f, (over = SweepOver) ? 0f : hole.half));
             Shader.SetGlobalVector(VapourId, new Vector4(0f, 0f, 0f, SweepNoVapour ? 0f : foggy));
             float eye = Mathf.Max(cam.transform.position.y, 0f);
             Vector3 sun = Sun;
@@ -315,14 +328,15 @@ namespace SailingGame.World
             current = this;
 
             var look = Resources.Load<Shader>("FarIsland");
-            Texture woods = Resources.Load<Texture2DArray>("FarWoodsColor"), shape = Resources.Load<Texture2DArray>("FarWoodsShape");
-            if (woods == null || shape == null) Debug.LogWarning("[Far] no woods' textures (IslandArtBuilder.EnsureFarWoods)");
+            Texture woods = Resources.Load<Texture2DArray>("FarWoodsColor"), shape = Resources.Load<Texture2DArray>("FarWoodsShape"), queue = Resources.Load<Texture2DArray>("FarWoodsQueue");
+            if (woods == null || shape == null || queue == null) Debug.LogWarning("[Far] no woods' textures (IslandArtBuilder.EnsureFarWoods)");
             var grounds = new Material[3];
             for (int kind = 0; kind < 3; kind++)
             {
                 grounds[kind] = Own(new Material(look));
                 grounds[kind].SetTexture("_FarWoods", woods);
                 grounds[kind].SetTexture("_FarWoodsShape", shape);
+                grounds[kind].SetTexture("_FarWoodsQueue", queue);
                 // the terrain's layers of this rock and its sand (IslandMap.SandByDepth: basalt's beaches are golden too)
                 grounds[kind].SetVector("_FarLayers", new Vector4(kind == 0 ? 3 : kind == 1 ? 6 : 7, kind == 0 ? 0 : 11, 0f, 0f));
             }
@@ -350,10 +364,10 @@ namespace SailingGame.World
                     var p = new Vector3[floats.Length / 6];
                     var n = new Vector3[p.Length];
                     var c = new Color32[p.Length];
-                    var wet = new Vector2[p.Length];
+                    var wet = new Vector3[p.Length];
                     for (int i = 0; i < p.Length; i++)
                     {
-                        wet[i] = new Vector2(moist[i * 2], moist[i * 2 + 1]);
+                        wet[i] = new Vector3(moist[i * 3], moist[i * 3 + 1], moist[i * 3 + 2]);
                         p[i] = new Vector3(floats[i * 6], floats[i * 6 + 1], floats[i * 6 + 2]);
                         n[i] = new Vector3(floats[i * 6 + 3], floats[i * 6 + 4], floats[i * 6 + 5]);
                         c[i] = new Color32(cover[i * 4], cover[i * 4 + 1], cover[i * 4 + 2], cover[i * 4 + 3]);
@@ -361,7 +375,7 @@ namespace SailingGame.World
                     mesh.vertices = p;
                     mesh.normals = n;
                     mesh.colors32 = c;
-                    mesh.uv = wet;
+                    mesh.SetUVs(0, wet);
                     mesh.triangles = indices;
                     mesh.UploadMeshData(true);
                     models.Add(Renderer(mesh.name, mesh, grounds[Mathf.Min(isle.kind, (byte)2)], new Vector3(isle.x - middle.x, 0f, isle.z - middle.y)).gameObject);

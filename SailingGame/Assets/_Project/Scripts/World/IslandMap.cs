@@ -1791,11 +1791,10 @@ namespace SailingGame.World
             if (flora == null || SailingGame.Core.Looks.Off) return null;
             var o = new byte[SpotRes * SpotRes];
             float texel = map.size / SpotRes;
-            int shareMax = Core.GameSettings.ForestDensity * 85;   // as IslandFlora.Gather: only the trees that are drawn
             for (int q = 0; q < flora.items.Length; q++)
             {
                 var it = flora.items[q];
-                if (it.proto >= IslandFlora.BushBase || it.share > shareMax) continue;
+                if (it.proto >= IslandFlora.BushBase || it.share > IslandFlora.TreesDrawn) continue;
                 float r = IslandFlora.CrownRadius(it.proto) * it.scale * IslandFlora.SizeOf(q, it.proto) / texel;
                 float cx = (it.x - map.origin) / texel - 0.5f, cz = (it.z - map.origin) / texel - 0.5f;
                 int x0 = Mathf.Max(0, Mathf.CeilToInt(cx - r - 0.5f)), x1 = Mathf.Min(SpotRes - 1, Mathf.FloorToInt(cx + r + 0.5f));
@@ -2120,7 +2119,7 @@ namespace SailingGame.World
                     // opens there is grass, hardly any forest litter
                     float mo = moist != null ? moist[Mathf.Clamp((int)((wz - map.origin) / map.cellSize), 0, map.resolution - 1) * map.resolution
                                                      + Mathf.Clamp((int)((wx - map.origin) / map.cellSize), 0, map.resolution - 1)] : 0.5f;
-                    float open = 1f - Mathf.Clamp01(IslandFlora.ForestCover(fs, wx, wz) * MapMoisture.Cover(mo) / 0.85f);
+                    float open = 1f - Mathf.Clamp01(IslandFlora.ForestCover(fs, wx, wz, mo) / 0.85f);
                     if (open <= 0.01f) continue;
                     // #295 (the user: «undergrowth instead of the light grass»): a glade in a wet wood keeps the dark
                     // forest floor under its undergrowth — only 15 % turns to grass (was 60 %, the rest light litter: the
@@ -2392,7 +2391,7 @@ namespace SailingGame.World
             Lap("flora");
             Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), terrain set in {t.ElapsedMilliseconds} ms" +
                       (b.flora != null ? $"; flora {b.flora.items.Length}: palms {b.flora.palms}, trees {b.flora.trees}, bushes {b.flora.bushes} (the wood's fringe {b.flora.fringe}), rocks {b.flora.rocks}, palm grounds {b.flora.palmGrounds}, corals {b.flora.corals} ({b.flora.reefObstacles.Count} obstacles), spires {b.flora.spires}, needles cut {b.needles}; " +
-                                         $"kinds coconut/broadleaf/fan/pandanus/umbrella/cloud/casuarina {string.Join("/", b.flora.kinds)}, same-kind neighbours {b.flora.pure:P0}" : "") +
+                                         $"kinds coconut/broadleaf/fan/pandanus/umbrella/cloud/casuarina {string.Join("/", b.flora.kinds)}" : "") +
                       $"; stages: {b.stages}");
             if (!string.IsNullOrEmpty(b.subTimes)) Debug.Log($"[Map] passes, ms: {b.subTimes}");
             Debug.Log($"[Map] main thread, ms: {lap}");
@@ -2521,8 +2520,9 @@ namespace SailingGame.World
             customInstance.SetVectorArray("_LayerFar", farSmooth);
             customInstance.SetTexture(ControlArrId, controlTex);
             customInstance.SetVector(ControlUvId, new Vector4(1f / Map.size, 1f / Map.size, 0f, 0f));
-            // the forest density "none" (GameSettings.ForestDensity): no far canopy painted on the land either
-            customInstance.SetVector("_Canopy", customTerrainMaterial.GetVector("_Canopy") * (Core.GameSettings.ForestDensity == 0 ? 0f : 1f));
+            // the woods' picture for the forest density "none" (IslandTerrain.shader); switched by IslandFlora with the density
+            foreach (string part in new[] { "", "Shape", "Queue" })
+                if (Resources.Load<Texture2DArray>("FarWoods" + (part == "" ? "Color" : part)) is { } picture) Shader.SetGlobalTexture("_FarWoods" + part, picture);
             customInstance.SetVectorArray(LayerStId, st);
             customInstance.SetVectorArray(LayerTintId, tint);
             customInstance.SetFloat(BlendDepthId, heightBlendDepth);

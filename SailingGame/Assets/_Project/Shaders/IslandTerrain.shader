@@ -49,6 +49,7 @@ Shader "SailingGame/IslandTerrain"
         float4 _Canopy;                            // x: how much the forest far away turns into crowns (0…1)
         float4 _FloraShade;                        // #333, global: where the trees' shadows give way to shade (FloraFoliage.shader)
         float _GroundTone;                         // #333, global: the green ground's hue toward the crowns' (it went mint from afar)
+        float4 _GladeTint;                         // #333, global: the open green ground ×, near and painted afar (IslandFlora.GladeRgb)
         float _GrassDull;                          // #333, global: the open slopes' bright grass toward olive
         float _ForestSoil;                         // #333, global: IslandFlora.PushTone
         float4 _Eco;                               // M19.29: x dry/wet tint of green ground, y far canopy by moisture
@@ -226,6 +227,9 @@ Shader "SailingGame/IslandTerrain"
             }
 
             #include "IslandPBR.hlsl"
+            #define WOODS_SAMPLER sampler_AlbedoArr
+            #include "WoodsFromAbove.hlsl"
+            float _WoodsPicture;       // global: 1 — no trees by the player's settings, their picture instead (IslandMap)
 
             // Value noise −1…1 (no texture): bilinear over hashed lattice corners, smooth-stepped
             float Hash21(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x) * 2.0 - 1.0; }
@@ -572,13 +576,32 @@ Shader "SailingGame/IslandTerrain"
                 gAltXZ = xz;
                 gAltY = i.positionOS.y;
                 gSide = side;
-                gForeign = 0.0;
-                [branch] if (_Foreign.x > 0.0 && (RockForeignSlice(i0) != 0xFFFFu || RockForeignSlice(i1) != 0xFFFFu || RockForeignSlice(i2) != 0xFFFFu))
-                    gForeign = RockForeignShare(float3(xz.x, TrueHeightOS(xz, i.positionOS.y), xz.y)) * _Foreign.x * (0.45 + 0.55 * side);
+                // the baked AO texture: r AO, g rock kind, b the crowns' cover, a moisture (IslandMap.AmbientOcclusion)
+                half4 aoS = SAMPLE_TEXTURE2D(_AOTex, sampler_AOTex, xz * _ControlUV.xy);
+                // The forest density "none" (the user: "a texture where there is no wood, not a bare island"): the crowns' picture
+                // where the trees would stand, by the map of their crowns. The ground they hide is not worked out: it is the
+                // dearest thing in the frame. The shrubs of the glades are drawn as ever
                 float3 V = normalize(GetCameraPositionWS() - i.positionWS);
+                float2 woodDx = ddx(i.positionWS.xz), woodDy = ddy(i.positionWS.xz);
+                Woods woods = (Woods)0;
+                half woodFacing = (half)saturate(dot(Ng, V));
+                [branch] if (_WoodsPicture > 0.5 && aoS.b > 0.01h)
+                {
+                    float all = 1e-4;
+                    [unroll] for (int a = 0; a < TERRAIN_MAX_LAYERS; a++) all += w[a];
+                    half green = (half)saturate((w[1] + w[2] + w[15]) / all * 1.5), sandy = (half)saturate((w[0] + w[10] + w[11]) / all);
+                    half stand = saturate(aoS.b * 1.1h);
+                    woods = WoodsAt(i.positionWS.xz, woodDx, woodDy, half3(stand * green, 0.0h, stand * sandy), woodFacing);
+                    woods.covered = saturate(woods.covered * 1.15h);
+                }
+                bool bare = woods.covered < 0.97h;
+                if (!bare) nWS = (half3)Ng;   // the pixels beside it take its slope too
+                gForeign = 0.0;
+                [branch] if (bare && _Foreign.x > 0.0 && (RockForeignSlice(i0) != 0xFFFFu || RockForeignSlice(i1) != 0xFFFFu || RockForeignSlice(i2) != 0xFFFFu))
+                    gForeign = RockForeignShare(float3(xz.x, TrueHeightOS(xz, i.positionOS.y), xz.y)) * _Foreign.x * (0.45 + 0.55 * side);
                 gPom = 1.0 - smoothstep(_Parallax.y * 0.5, _Parallax.y, viewDist);
                 float2 dxT = ddx(xz), dyT = ddy(xz), dxX = ddx(zy), dyX = ddy(zy), dxZ = ddx(xy), dyZ = ddy(xy);
-                [branch] if (wTop > 0.02)
+                [branch] if (bare && wTop > 0.02)
                 {
                     half3 a; half sm; half3 nt;
                     gParDir = V.xz / max(dot(V, N), 0.25);
@@ -587,7 +610,7 @@ Shader "SailingGame/IslandTerrain"
                     float3 B = cross(T, N);
                     albedo += a * wTop; smooth += sm * wTop; nWS += (T * nt.x + B * nt.y + N * nt.z) * wTop;
                 }
-                [branch] if (wX > 0.02)   // a wall facing ±x: u along z, v up
+                [branch] if (bare && wX > 0.02)   // a wall facing ±x: u along z, v up
                 {
                     half3 a; half sm; half3 nt;
                     gParDir = V.zy / max(abs(V.x), 0.25);
@@ -595,7 +618,7 @@ Shader "SailingGame/IslandTerrain"
                     float3 T = normalize(float3(0, 0, 1) - N * N.z), B = normalize(float3(0, 1, 0) - N * N.y);
                     albedo += a * wX; smooth += sm * wX; nWS += (T * nt.x + B * nt.y + N * nt.z) * wX;
                 }
-                [branch] if (wZ > 0.02)   // a wall facing ±z: u along x, v up
+                [branch] if (bare && wZ > 0.02)   // a wall facing ±z: u along x, v up
                 {
                     half3 a; half sm; half3 nt;
                     gParDir = V.xy / max(abs(V.z), 0.25);
@@ -605,12 +628,11 @@ Shader "SailingGame/IslandTerrain"
                 }
                 float wAll = max(wTop * (wTop > 0.02) + wX * (wX > 0.02) + wZ * (wZ > 0.02), 1e-4);
                 albedo /= wAll; smooth /= wAll;
-                // the baked AO texture: r AO, g rock kind, b the crowns' cover, a moisture (IslandMap.AmbientOcclusion)
-                half4 aoS = SAMPLE_TEXTURE2D(_AOTex, sampler_AOTex, xz * _ControlUV.xy);
                 // #295: under closed crowns the floor stays dark — the drifts of dry leaves and the dry tint below only
                 // in the open (they lit the ground between the trees like a lawn)
                 // (× 1.8: the crowns' discs cover ≈ half of a wood at its density — a wood is shade all through, gaps too)
                 half crownShade = saturate(aoS.b);   // #295: × 1.8 dropped — at 3 × the trees the crowns cover the ground themselves; the user: «too dark under the trees»
+                [branch] if (_WoodsPicture > 0.5) crownShade *= (half)saturate((w[1] + w[2] + w[15]) * 1.5);   // no palms, no shade of theirs on the sand
                 half openSky = 1.0h - 0.8h * crownShade;
                 // M19.17 (the user: the forest floor "very saturated and too patterned from above"): drifts of dry leaves and
                 // bare earth over it, ≈ 6–15 m patches of a brown version of the same texture (its grain stays), so the
@@ -671,7 +693,7 @@ Shader "SailingGame/IslandTerrain"
                 // mass of crowns instead of trees on a lawn.
                 float forestW = saturate((w[2] + w[15]) / max(wSum, 1e-4) * 1.25);
                 // M19.29: dry woods are open — no closed canopy over them from afar, and what there is is olive
-                float canopy = smoothstep(250.0, 900.0, viewDist) * forestW * (1.0 - side) * _Canopy.x * (1.0 - 0.7 * ecoDry * _Eco.y);
+                float canopy = smoothstep(250.0, 900.0, viewDist) * forestW * (1.0 - side) * _Canopy.x * (1.0 - 0.2 * ecoDry * _Eco.y);   // #333: 0.7 → 0.2, the dry woods are thicker now
                 [branch] if (canopy > 0.001)
                 {
                     float2 cp = xz + 13.7;
@@ -688,6 +710,8 @@ Shader "SailingGame/IslandTerrain"
                     float gzn = ValueNoise((cp + float2(0, e)) / 9.0) - ValueNoise((cp - float2(0, e)) / 9.0);
                     nWS = normalize(nWS) + half3(-gxn, 0, -gzn) * (half)(2.2 * canopy);
                 }
+                // #333 (the user: "the glades are still mint"; the far islands' picture is the pattern): less blue and red
+                sd.albedo *= lerp(half3(1, 1, 1), (half3)_GladeTint.rgb, (half)saturate((w[1] + w[2] + w[15]) / max(wSum, 1e-4)));
                 // Baked AO (IslandMap.AmbientOcclusion; PLAN_TerrainAAA 7.4, MECHANICS.md M19.11): valleys and the feet of
                 // walls darker, also in the colour, so they read under an overcast sky too
                 half ao = aoS.r;
@@ -713,7 +737,7 @@ Shader "SailingGame/IslandTerrain"
                     // #333 (the user: spots for shadows to ≈ 500 m): where the trees' real shadows end the spots begin. Shifted
                     // from the sun by the crown's lower and upper half, so a low sun draws them out
                     half spotFade = (half)(_TreeSpot.x * smoothstep(0.0, 1.0, saturate((viewDist - _FloraShade.x) * _FloraShade.y))
-                                         * (1.0 - smoothstep(_TreeSpot.y * 0.7, _TreeSpot.y, viewDist)));
+                                         * (1.0 - smoothstep(_TreeSpot.y * 0.7, _TreeSpot.y, viewDist)) * (_WoodsPicture > 0.5 ? 0.0 : 1.0));
                     float2 sdx = ddx(xz) * _ControlUV.xy, sdy = ddy(xz) * _ControlUV.xy;
                     [branch] if (spotFade > 0.01h)
                     {
@@ -744,7 +768,15 @@ Shader "SailingGame/IslandTerrain"
                 d.bakedGI = SampleSH(d.normalWS);
                 d.shadowMask = half4(1, 1, 1, 1);
 
-                half4 color = TerrainFragmentPBR(d, sd);
+                half4 color = 0.0h;
+                [branch] if (bare) color = TerrainFragmentPBR(d, sd);
+                [branch] if (woods.covered > 0.0h)
+                {
+                    half cloud = CloudShadow(i.positionWS);
+                    half3 wood = WoodsLit(woods, V, woodFacing, _MainLightColor.rgb * CloudGapTint(cloud) * cloud, SampleSH((half3)(V * 0.2 + float3(0, 0.87, 0))),
+                                          max(length(abs(woodDx) + abs(woodDy)), 0.01), 1.0h);
+                    color.rgb = lerp(color.rgb, wood, woods.covered);
+                }
                 color.rgb = LandFog(LandVapour(color.rgb, d.positionWS), d.viewDirectionWS, d.fogCoord);   // M19.18: greyer, thinner haze on the land (WeatherFog.hlsl)
                 return half4(color.rgb, 1.0);
             }

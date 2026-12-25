@@ -87,36 +87,6 @@ namespace SailingGame.UI
             new Binding("clouds.show", "Показувати хмари", "toggle", 0f, 1f,
                 () => WeatherClouds.Instance != null ? (WeatherClouds.Instance.show ? 1f : 0f) : (float?)null,
                 v => WeatherClouds.Instance.show = v > 0.5f),
-            new Binding("forest.density", "Густота лісу (0 нема … 3 густий)", "choice", 0f, 3f,   // TEMP #333
-                () => Core.GameSettings.ForestDensity, v => Core.GameSettings.ForestDensity = Mathf.RoundToInt(v), 1, 2, 3),
-            new Binding("leaf.grey", "Приглушеність листя", "slider", 0f, 0.8f, () => World.IslandFlora.LeafGrey, v => World.IslandFlora.LeafGrey = v),   // TEMP #333
-            new Binding("leaf.red", "Листя: червоний ×", "slider", 0.3f, 2f, () => World.IslandFlora.LeafRgb.x, v => { var c = World.IslandFlora.LeafRgb; c.x = v; World.IslandFlora.LeafRgb = c; }),
-            new Binding("leaf.green", "Листя: зелений ×", "slider", 0.3f, 2f, () => World.IslandFlora.LeafRgb.y, v => { var c = World.IslandFlora.LeafRgb; c.y = v; World.IslandFlora.LeafRgb = c; }),
-            new Binding("leaf.blue", "Листя: синій ×", "slider", 0.3f, 2f, () => World.IslandFlora.LeafRgb.z, v => { var c = World.IslandFlora.LeafRgb; c.z = v; World.IslandFlora.LeafRgb = c; }),
-            new Binding("leaf.sky", "Світло неба на лісі ×", "slider", 0.5f, 3f, () => World.IslandFlora.LeafSky, v => World.IslandFlora.LeafSky = v),   // TEMP #333
-            new Binding("palm.red", "Пальми: червоний ×", "slider", 0.3f, 3f, () => World.IslandFlora.PalmRgb.x, v => { var c = World.IslandFlora.PalmRgb; c.x = v; World.IslandFlora.PalmRgb = c; }),
-            new Binding("palm.green", "Пальми: зелений ×", "slider", 0.3f, 3f, () => World.IslandFlora.PalmRgb.y, v => { var c = World.IslandFlora.PalmRgb; c.y = v; World.IslandFlora.PalmRgb = c; }),
-            new Binding("palm.blue", "Пальми: синій ×", "slider", 0.3f, 3f, () => World.IslandFlora.PalmRgb.z, v => { var c = World.IslandFlora.PalmRgb; c.z = v; World.IslandFlora.PalmRgb = c; }),
-            new Binding("tree.size", "Розмір дерев ×", "slider", 0.7f, 2.5f, () => World.IslandFlora.TreeSize, v => World.IslandFlora.TreeSize = v),
-            new Binding("tree.giants", "Велетні, частка дерев", "slider", 0f, 0.3f, () => World.IslandFlora.Giants, v => World.IslandFlora.Giants = v),
-            new Binding("lod.full", "Повна деталь дерев до, м", "slider", 40f, 300f, () => World.IslandFlora.FullTo, v => World.IslandFlora.FullTo = v),
-            new Binding("lod.mesh", "Об'ємні дерева до, м", "slider", 100f, 600f, () => World.IslandFlora.MeshTo, v => World.IslandFlora.MeshTo = v),
-            new Binding("crown.low", "Низ крони темніший", "slider", 0f, 0.9f, () => World.IslandFlora.CrownLow, v => World.IslandFlora.CrownLow = v),
-            new Binding("crown.top", "Маківки світліші", "slider", 0f, 1f, () => World.IslandFlora.CrownTop, v => World.IslandFlora.CrownTop = v),
-            new Binding("crown.depth", "Глибина крони (темні проміжки)", "slider", 0f, 3f, () => World.IslandFlora.CrownDepth, v => World.IslandFlora.CrownDepth = v),
-            new Binding("inner.from", "Без стовбурів і кущів у глибині від, м", "slider", 50f, 2000f, () => World.IslandFlora.InnerFrom, v => World.IslandFlora.InnerFrom = v),
-            new Binding("hills.cull", "Не малювати дерева за горами: 1 так, 0 ні", "slider", 0f, 1f, () => World.IslandFlora.HillCull ? 1f : 0f, v => World.IslandFlora.HillCull = v > 0.5f),
-            new Binding("shade.quads", "Тіні: 1 плоскі, 0 з моделей", "slider", 0f, 1f, () => World.IslandFlora.QuadShadows ? 1f : 0f, v => World.IslandFlora.QuadShadows = v > 0.5f),
-            new Binding("leaf.vary", "Різнобій кольорів одного виду", "slider", 0f, 1f, () => World.IslandFlora.LeafVary, v => World.IslandFlora.LeafVary = v),
-            new Binding("ground.tone", "Земля під колір лісу", "slider", 0f, 1f, () => World.IslandFlora.GroundTone, v => World.IslandFlora.GroundTone = v),
-            new Binding("grass.dull", "Трава схилів приглушена", "slider", 0f, 1f, () => World.IslandFlora.GrassDull, v => World.IslandFlora.GrassDull = v),
-            new Binding("spot.dark", "Плями під деревами: темність", "slider", 0f, 1f, () => World.IslandFlora.SpotDark, v => World.IslandFlora.SpotDark = v),
-            new Binding("spot.end", "Плями під деревами до, м", "slider", 200f, 1500f, () => World.IslandFlora.SpotEnd, v => World.IslandFlora.SpotEnd = v),
-            new Binding("shade.end", "Тіні дерев до, м", "slider", 60f, 1000f, () => World.IslandFlora.ShadowEnd, v => World.IslandFlora.ShadowEnd = v),
-            new Binding("shade.blend", "Перехід тінь → крона, м", "slider", 20f, 500f, () => World.IslandFlora.ShadowBlend, v => World.IslandFlora.ShadowBlend = v),
-            new Binding("shade.crown", "Темність крони замість тіні", "slider", 0f, 1f, () => World.IslandFlora.CrownDark, v => World.IslandFlora.CrownDark = v),
-            new Binding("shade.ground", "Тінь лісу на землі", "slider", 0f, 1f, () => World.IslandFlora.GroundDark, v => World.IslandFlora.GroundDark = v),
-            new Binding("forest.soil", "Бурий ґрунт під деревами", "slider", 0f, 1f, () => World.IslandFlora.ForestSoil, v => World.IslandFlora.ForestSoil = v),
             new Binding("wind.speed", "Швидкість вітру, м/с", "slider", 0f, 25f, ReadWindSpeed, ApplyWindSpeed)
         }.ToArray();
 

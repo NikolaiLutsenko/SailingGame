@@ -82,6 +82,7 @@ namespace SailingGame.World
             if (int.TryParse(Arg("-voyageSeed", ""), out int voyage))
             {
                 yield return VoyageBench(voyage);
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyagePlay") >= 0) yield break;   // to be played, not measured
                 Application.Quit();
                 yield break;
             }
@@ -344,7 +345,7 @@ namespace SailingGame.World
         /// (no save slot is read or written) at the world's biggest island, cut by the terrain's edge, or at the first port;
         /// the frame and the far islands' cost along the cut island, toward the sun, and toward the most islands far off.
         /// </summary>
-        static IEnumerator Shots(string[] lines, Vector3 ship, float land, string dir)
+        static IEnumerator Shots(string[] lines, Vector3 ship, float land, Vector3 middle, string dir)
         {
             Directory.CreateDirectory(dir);
             var inv = System.Globalization.CultureInfo.InvariantCulture;
@@ -358,7 +359,17 @@ namespace SailingGame.World
                 float[] N(string s) => System.Array.ConvertAll(s.Trim().Split(' '), v => float.Parse(v, inv));
                 // "+" before the place: from the ship, the bearing from that of the island's middle
                 bool there = f[1].Trim().StartsWith("+");
-                float[] at = N(f[1].Replace("+", "")), turn = N(f[2]);
+                // "@ metres height": so far off the island's edge (middle.y: its radius) on the ship's side
+                float[] turn = N(f[2]);
+                float[] at;
+                if (f[1].Trim().StartsWith("@"))
+                {
+                    float[] off0 = N(f[1].Replace("@", "").Trim());
+                    var away = new Vector2(ship.x - middle.x, ship.z - middle.z).normalized * (off0[0] < 0f ? -off0[0] * middle.y : middle.y + off0[0]);   // or, below zero, a share of its radius
+                    at = new[] { middle.x + away.x, off0[1], middle.z + away.y };
+                    turn[1] += land;
+                }
+                else at = N(f[1].Replace("+", ""));
                 if (there) { at[0] += ship.x; at[2] += ship.z; turn[1] += land; }
                 var sel = weather.Selection;
                 sel.time = Find(weather.database.times, f[4].Trim()) ?? sel.time;
@@ -397,6 +408,17 @@ namespace SailingGame.World
                 // the horizon is baked for the new sun and place meanwhile, and the exposure settles
                 yield return Stay(Vector3.zero, 2.5f, 0);
                 Write(f[0].Trim());
+                // -voyageFarOver (#333): once more with the far islands' models on the terrain's place
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyageFarOver") >= 0)
+                {
+                    var land2 = FindFirstObjectByType<Terrain>();
+                    land2.drawHeightmap = false;
+                    IslandFlora.SweepHidden = FarIslands.SweepOver = true;
+                    yield return Stay(Vector3.zero, 0.5f, 3);
+                    Write(f[0].Trim() + "_far");
+                    land2.drawHeightmap = true;
+                    IslandFlora.SweepHidden = FarIslands.SweepOver = false;
+                }
                 Debug.Log("[Capture] " + f[0].Trim());
             }
         }
@@ -414,9 +436,13 @@ namespace SailingGame.World
             if (float.TryParse(Arg("-voyageHour", "17.2"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float hour)) career.time = (int.TryParse(Arg("-voyageDay", "1"), out int day) ? day - 1 : 0) + hour / 24.0;
             var st = IslandMap.Instance.settings;
             int island = own ? career.Place.island : SailingGame.MapGen.WorldTerrain.Nearest(world, (float)career.x, (float)career.z, 1e6f);
-            if (!own && Arg("-voyageAt", "big") == "big")
+            for (int i = 0; i < world.islands.Count; i++)
+                Debug.Log($"[Isle] {i} {world.islands[i].type} radius {world.islands[i].radius:F0} peak {world.islands[i].peak:F0}");
+            bool one = int.TryParse(Arg("-voyageAt", "big"), out int wanted);   // or an island by its number
+            if (!own && (one || Arg("-voyageAt", "big") == "big"))
             {
-                for (int i = 0; i < world.islands.Count; i++) if (world.islands[i].radius > world.islands[island].radius) island = i;
+                if (one) island = wanted;
+                else for (int i = 0; i < world.islands.Count; i++) if (world.islands[i].radius > world.islands[island].radius) island = i;
                 var p = world.islands[island];
                 career.x = p.x - p.radius * 0.8f;
                 career.z = p.z - p.radius * 0.8f;
@@ -431,7 +457,9 @@ namespace SailingGame.World
             var ship = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>()?.target;
             var sweep = FindFirstObjectByType<SailingGame.Core.PerfSweep>();
             if (failed || ship == null || sweep == null) { Debug.LogWarning("[Capture] no voyage"); yield break; }
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyagePlay") >= 0) yield break;
             GameTime.Hold(this);
+            Debug.Log("[Capture] runs without the focus");
             // -voyageFog Light|Heavy: the sea's fog and the land's vapour
             if (FogEffect.Instance != null && System.Enum.TryParse(Arg("-voyageFog", ""), out FogLevel thick)) FogEffect.Instance.level = thick;
             Vector3 at = ship.position;
@@ -467,7 +495,7 @@ namespace SailingGame.World
             string list = Arg("-voyageShots", "");
             if (list != "")
             {
-                yield return Shots(File.ReadAllLines(list), ship.position, land, Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "voyage", Arg("-captureTag", "shots"))));
+                yield return Shots(File.ReadAllLines(list), ship.position, land, new Vector3(big.x - mx, big.radius, big.z - mz), Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "voyage", Arg("-captureTag", "shots"))));
                 yield break;
             }
             yield return sweep.ViewBench(views, shots);
@@ -526,7 +554,7 @@ namespace SailingGame.World
                 weather.TuneClouds(weather.Snapshot.clouds);
                 if (FogEffect.Instance != null) FogEffect.Instance.level = FogLevel.None;
                 for (float until = Time.realtimeSinceStartup + 3f; Time.realtimeSinceStartup < until;) yield return null;
-                Debug.Log($"[Capture] hour {setHour}, sun {weather.Snapshot.sunElevation:F0}° up, preset {GameSettings.CurrentGraphicsPreset}, forest {GameSettings.ForestDensity}");
+                Debug.Log($"[Capture] hour {setHour}, sun {weather.Snapshot.sunElevation:F0}° up, preset {GameSettings.CurrentGraphicsPreset}, trees {GameSettings.Trees}");
             }
             // -captureRain Weak|Heavy|Storm (2026-12-11): rain for the views (it needs clouds: -captureClouds Overcast),
             // the ships soaked at once (M14.7, M17.9)

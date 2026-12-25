@@ -178,6 +178,7 @@ CLAUDE.local.md
 # The far islands' woods, packed from Art/Islands/Textures/FarWoods_*.png (IslandArtBuilder.EnsureFarWoods, before every build)
 /SailingGame/Assets/_Project/Shaders/Resources/FarWoodsColor.asset*
 /SailingGame/Assets/_Project/Shaders/Resources/FarWoodsShape.asset*
+/SailingGame/Assets/_Project/Shaders/Resources/FarWoodsQueue.asset*
 # Post-processing profile of the game scene (GraphicsTestSceneBuilder)
 /SailingGame/Assets/_Project/Settings/GraphicsTestPost.asset*
 # Test scene on generated materials, dropped from git

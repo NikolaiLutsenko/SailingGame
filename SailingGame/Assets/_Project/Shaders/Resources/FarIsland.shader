@@ -1,5 +1,5 @@
 // A model of an island (or a part of it) past the terrain's edge (World/FarIslands, MECHANICS.md M22.10): coarse ground, its
-// cover in the vertices; the woods are the game's plants photographed from above (World/FarWoods), the rock, grass and sand
+// cover in the vertices; the woods are the game's plants photographed from above (World/FarWoods) and lit as their impostors, the rock, grass and sand
 // the terrain's own layers. What the terrain shows (_FarHole) and what is under the sea is cut away.
 // In the depth texture: the sun's shafts and the rain end at it, else they lay on it whole as on the bare sky.
 Shader "Hidden/SailingGame/FarIsland"
@@ -14,16 +14,19 @@ Shader "Hidden/SailingGame/FarIsland"
         #include "../WeatherFog.hlsl"
         #include "../FarIslands.hlsl"
 
-        TEXTURE2D_ARRAY(_FarWoods); SAMPLER(sampler_FarWoods);        // thick woods, trees far apart, palms: colour × cover, cover
-        TEXTURE2D_ARRAY(_FarWoodsShape);                              // normal x, z and height, × cover, cover
+        SAMPLER(sampler_FarWoods);
+        #define WOODS_SAMPLER sampler_FarWoods
+        #include "../WoodsFromAbove.hlsl"
+        float4 _GladeTint;   // as IslandTerrain
+        float _FarWoodsShare;                                         // of the thick tile's trees where the woods stand as usual
+        float _GroundTone, _GrassDull;
         TEXTURE2D_ARRAY(_IslandAlbedoArr); SAMPLER(sampler_IslandAlbedoArr);
         float4 _IslandLayerST[16], _IslandLayerTint[16], _IslandLayerAlt[16], _IslandAltTint[16];
-        float4 _FoliageParams;   // IslandFlora (x: the sun through the leaves)
         float4 _FarLayers;   // the terrain's layers of the island's rock and sand
 
-        struct A { float3 pos : POSITION; float3 n : NORMAL; half4 cover : COLOR; float2 wet : TEXCOORD0; };
+        struct A { float3 pos : POSITION; float3 n : NORMAL; half4 cover : COLOR; float3 wet : TEXCOORD0; };
         // centroid: with MSAA a small triangle's values were taken outside of it — sand over 1, bright blinking squares (2026-12-23)
-        struct V2F { float4 pos : SV_POSITION; centroid float3 at : TEXCOORD0; centroid float3 n : TEXCOORD1; centroid half4 cover : TEXCOORD2; centroid half wet : TEXCOORD3; centroid float under : TEXCOORD4; };
+        struct V2F { float4 pos : SV_POSITION; centroid float3 at : TEXCOORD0; centroid float3 n : TEXCOORD1; centroid half4 cover : TEXCOORD2; centroid half2 wet : TEXCOORD3; centroid float under : TEXCOORD4; };
 
         V2F Vert(A v)
         {
@@ -41,7 +44,7 @@ Shader "Hidden/SailingGame/FarIsland"
             o.under = clamp(v.wet.y - drop, 0.0, 0.002 * length(off));
             o.n = v.n;
             o.cover = v.cover;
-            o.wet = (half)v.wet.x;
+            o.wet = (half2)v.wet.xz;
             o.pos = TransformWorldToHClip(_FarFlip > 0.5 ? float3(o.at.x, -o.at.y, o.at.z) : o.at);
             o.pos.z = FarDepth(o.pos.z, o.pos.w);
             return o;
@@ -55,6 +58,14 @@ Shader "Hidden/SailingGame/FarIsland"
         }
 
         float Lumps(float2 p) { return FarPatch(p); }
+
+        // How thick the woods stand, 1 the usual: IslandFlora.ForestCover × the moisture (FarWoods.Thick), by the plants' noise
+        half WoodsThick(half n, half wet)
+        {
+            half open = smoothstep(0.0h, 0.12h, n + 0.3h - 0.44h * (1.0h - smoothstep(0.12h, 0.5h, wet)));
+            return open * (1.0h + 0.45h * smoothstep(0.1h, 0.3h, n)) * lerp(1.0h, 1.25h, smoothstep(0.5h, 0.85h, wet))
+                 * (1.0h + 0.35h * saturate((wet - 0.5h) * 1.3h)) * (1.0h - 0.35h * saturate((0.5h - wet) * 1.5h));
+        }
 
         // A layer of the terrain, the tile 1 / scale times larger as the terrain draws it far away
         half3 Layer(uint l, float2 xz, float scale)
@@ -81,68 +92,66 @@ Shader "Hidden/SailingGame/FarIsland"
 
                 // what grows where: grass between the rock and the woods, palms at the back of the beach
                 half sand = smoothstep(0.4h, 0.6h, i.cover.g + ragged * 0.5h);
-                half rock = smoothstep(0.35h, 0.75h, i.cover.r + ragged * 0.9h) * (1.0h - sand);
-                half open = saturate(i.cover.b + 2.0h * i.cover.r * (1.0h - i.cover.r) + 1.2h * i.cover.g + ragged * 0.6h);
-                half sparse = smoothstep(0.3h, 0.6h, open), green = (1.0h - rock) * (1.0h - sand);
-                half3 grow = half3(green * (1.0h - sparse), green * sparse + rock * 0.35h * (1.0h - i.cover.r), sand * smoothstep(1.0h, 0.8h, i.cover.g + ragged * 0.3h));
+                // #333: as large a part of the ground as the share says, in spots: by a threshold thin faces in the gullies were lost
+                half spots = smoothstep(0.2h, 0.8h, ragged + 0.5h);
+                half rock = smoothstep(-0.08h, 0.08h, i.cover.r * 1.16h - 1.08h + spots) * (1.0h - sand);
+                half meadow = smoothstep(0.35h, 0.65h, i.cover.b + ragged * 0.6h), green = (1.0h - rock) * (1.0h - sand);
+                // #333: between the groves of a wood stand shrubs and lone trees, as on a meadow (IslandFlora.Scatter), not bare grass
+                half ash = (half)saturate((-1.5 - i.wet.y) / 6.0);   // FarLand.Model: a volcano's black sand
+                half thick = WoodsThick(i.wet.y + 0.12h * (half)(n1 - 0.5), i.wet.x);
+                half glade = 1.0h - saturate(thick / 0.85h);
+                half3 grow = half3(saturate((half)_FarWoodsShare * thick) * (1.0h - meadow) * green, max(meadow, glade) * green, sand * smoothstep(1.0h, 0.8h, i.cover.g + ragged * 0.3h));
+                grow.yz *= step(0.001h, (half)_FarWoodsShare);
 
                 // the ground
                 half3 ground = 0.0h;
                 [branch] if (sand > 0.01h) ground += Layer((uint)_FarLayers.y, xz, 1.0) * sand;
-                [branch] if (rock > 0.01h) ground += lerp(Layer((uint)_FarLayers.x, xz, 0.2317), Layer((uint)_FarLayers.x, xz, 0.05), 0.5) * rock * (half)(0.8 + 0.4 * n2);
+                [branch] if (ash * rock > 0.01h) ground += Layer(10u, xz, 0.2317) * (rock * ash);
+                [branch] if (rock * (1.0h - ash) > 0.01h) ground += (1.0h - ash) * lerp(Layer((uint)_FarLayers.x, xz, 0.2317), Layer((uint)_FarLayers.x, xz, 0.05), 0.5) * rock * (half)(0.8 + 0.4 * n2);
                 [branch] if (green > 0.01h)
                 {
                     half3 grass = lerp(Layer(1u, xz, 0.2317), GrassToo(xz), 0.5h * smoothstep(0.45h, 0.65h, (half)(n3 * 0.6 + n2 * 0.4)));
                     // straw where it is dry, dark where it is wet: as the terrain (M19.29)
-                    half wet = i.wet + 0.16h * (half)(n1 - 0.5);
+                    half wet = i.wet.x + 0.16h * (half)(n1 - 0.5);
                     half3 tone = lerp(half3(1, 1, 1), half3(1.42h, 1.12h, 0.6h), saturate((0.5h - wet) * 2.4h)) * lerp(half3(1, 1, 1), half3(0.74h, 0.9h, 0.78h), saturate((wet - 0.5h) * 2.4h));
-                    // under the woods the crowns' own colour, as the terrain paints it past 900 m; grass on the meadows only
-                    half3 crown = half3(0.063h, 0.112h, 0.038h) * (half)(0.75 + 0.45 * Lumps(xz / 9.0));
-                    half meadow = smoothstep(0.75h, 0.95h, i.cover.b + ragged * 0.3h);
-                    ground += lerp(lerp(Layer(2u, xz, 0.2317), crown, 0.85h), grass, meadow) * tone * green * (half)(0.85 + 0.3 * n2);
+                    half dry = saturate((0.5h - wet) * 2.4h);
+                    grass *= tone;
+                    grass = lerp(grass, dot(grass, half3(0.2126h, 0.7152h, 0.0722h)) * half3(0.68h, 1.14h, 0.42h), (half)_GroundTone);
+                    grass = lerp(grass, dot(grass, half3(0.2126h, 0.7152h, 0.0722h)) * half3(0.78h, 0.9h, 0.36h), (half)_GrassDull);
+                    // under the woods the crowns' own colour, as the terrain paints it past 900 m (IslandTerrain: canopy); grass in
+                    // the glades and on the meadows
+                    half3 crown = lerp(half3(0.072h, 0.105h, 0.058h), half3(0.045h, 0.070h, 0.025h), (half)_GroundTone) * (half)(0.75 + 0.45 * Lumps(xz / 9.0));
+                    crown *= lerp(half3(1, 1, 1), half3(1.5h, 1.22h, 0.8h), dry);
+                    // a glade: grass in the dry, mostly the wood's own floor in the wet (IslandMap.Glades)
+                    half grassy = glade * lerp(0.9h, 0.15h, (half)saturate(i.wet.x * 2.0));
+                    ground += lerp(grass, crown, 0.85h * (1.0h - meadow) * (1.0h - grassy) * (1.0h - 0.2h * dry)) * (half3)_GladeTint.rgb * green * (half)(0.85 + 0.3 * n2);
                 }
 
-                // the plants on it
-                float2 p = xz / 256.0;
-                half4 plants = 0.0h, shape = 0.0h;
-                half beyond = 0.0h;
-                float flat = max(length(_MainLightPosition.xz), 1e-3), rise = _MainLightPosition.y / flat;
-                float2 sunward = _MainLightPosition.xz / flat * (5.0 / 256.0);
-                [unroll] for (int s = 0; s < 3; s++)
-                    [branch] if (grow[s] > 0.01h)
-                    {
-                        plants += SAMPLE_TEXTURE2D_ARRAY(_FarWoods, sampler_FarWoods, p, s) * grow[s];
-                        shape += SAMPLE_TEXTURE2D_ARRAY(_FarWoodsShape, sampler_FarWoods, p, s) * grow[s];
-                        beyond += SAMPLE_TEXTURE2D_ARRAY(_FarWoodsShape, sampler_FarWoods, p + sunward, s).b * grow[s];
-                    }
-                half3 albedo = ground * (1.0h - plants.a) + plants.rgb;
                 float3 n = normalize(i.n);
-                n = normalize(n / max(n.y, 0.2) * float3(1.15, 1.0, 1.15) + float3(shape.r - 0.5 * shape.a, 0.0, shape.g - 0.5 * shape.a) * 2.4);
-                // the crown 5 m towards the sun over this one: its shade; finer than a pixel — the mean of it
-                half shut = (half)saturate(((beyond - shape.b) * 25.0 - 5.0 * rise) / 5.0);
-                shut = lerp(shut, (half)saturate(0.55 - 0.3 * rise) * plants.a, (half)saturate(px / 8.0 - 0.4));
-                // the hollows between the crowns see less of the sky
-                half hollow = lerp(1.0h, 0.45h + 0.55h * saturate(shape.b * 25.0h / 7.0h), grow.x);
-                // a crown stands up out of its slope: its side takes a low sun where the ground under it is turned away
-                float2 bend = (shape.rg - 0.5 * shape.a) * 2.0 / max(shape.a, 0.05h);
-                half crownSun = (half)saturate(dot(normalize(float3(bend.x, 0.6, bend.y)), _MainLightPosition.xyz));
-                half faced = lerp((half)saturate(dot(n, _MainLightPosition.xyz)), crownSun, 0.5h * plants.a);
-                half reached = FarSunShade(i.at + float3(0, 6, 0)), through = (1.0h - shut) * reached;
-                half sun = faced * (1.0h - 0.85h * shut) * reached;
+                float3 L = _MainLightPosition.xyz, V = to / way;
+                float slope = dot(n, L);
+                half facing = (half)saturate(dot(n, V));
+                Woods woods = WoodsAt(xz, ddx(xz), ddy(xz), grow, facing);   // the plants on it
+                n = normalize(n / max(n.y, 0.2) * float3(1.15, 1.0, 1.15));
+                // a hill's own shade only well past the terrain's edge: the trees on the terrain have none beyond their shadows' reach,
+                // and the woods turned from a low sun went dark at the edge
+                float2 rim = abs(xz - _FarHole.xy);
+                float outside = max(rim.x, rim.y) - _FarHole.z;
+                half hill = (half)smoothstep(0.0, 5000.0, outside);
+                half reached = lerp(1.0h, FarSunShade(i.at + float3(0, 6, 0)), hill);
                 half cloud = CloudShadow(i.at);
-                half3 c = albedo * 0.96h * (_MainLightColor.rgb * CloudGapTint(cloud) * (cloud * sun) + FarSH((half3)n) * hollow) * i.cover.a;
-                // the sun through the leaves, as FloraImpostor.shader
-                half toSun = (half)saturate(dot(-to / way, _MainLightPosition.xyz));
-                toSun *= toSun;
-                c += plants.rgb * _MainLightColor.rgb * half3(1.0h, 1.05h, 0.55h) * ((half)_FoliageParams.x * 0.55h * toSun * toSun * through * cloud);
+                half3 sunC = _MainLightColor.rgb * CloudGapTint(cloud) * (cloud * reached);
+                // the ground between the crowns sees less of the sky and the sun
+                half3 c = ground * 0.96h * (sunC * ((half)saturate(dot(n, L)) * (1.0h - 0.35h * woods.shut)) + FarSH((half3)n) * (1.0h - 0.3h * grow.x));
+                half3 wood = WoodsLit(woods, V, facing, sunC, FarSH((half3)(V * 0.2 + float3(0, 0.87, 0))), px, lerp(1.0h, (half)smoothstep(-0.2, 0.2, slope), hill));
+                c = lerp(c, wood, woods.covered) * i.cover.a;
                 // the murk over the woods (the user, 2026-12-23: not a fog — dark, damp, unevenly warmed air): in the hollows and low
                 // down, thicker on the wet side and with a low sun, in slow drifting patches; none at the terrain's edge, whole 1.5 km past it
-                float2 rim = abs(xz - _FarHole.xy);
-                half past = (half)saturate((max(rim.x, rim.y) - _FarHole.z) / 1500.0);
+                half past = (half)saturate(outside / 1500.0);
                 float2 drift = xz + _Time.y * float2(1.5, 0.9);
                 half patches = (half)(Lumps(drift / 420.0) * 0.65 + Lumps(drift / 140.0 + 5.7) * 0.35);
                 half mist = smoothstep(0.2h, 0.85h, patches) * (0.3h + 0.7h * saturate((1.0h - i.cover.a) * 3.0h)) * (half)exp(-max(i.at.y, 0.0) / 160.0);
-                mist *= (half)_FarMurk.x * past * (0.5h + i.wet) * (1.0h - 0.6h * sand) * lerp(1.0h, 0.6h, (half)saturate(_MainLightPosition.y * 1.5)) * (1.5h - (half)abs(to.y) / (half)way);
+                mist *= (half)_FarMurk.x * past * (0.5h + i.wet.x) * (1.0h - 0.6h * sand) * lerp(1.0h, 0.6h, (half)saturate(_MainLightPosition.y * 1.5)) * (1.5h - (half)abs(to.y) / (half)way);
                 c = LandVapour(lerp(c, FarMurk(), saturate(mist)), i.at);
                 return half4(FarHaze(c, to / way, way), 1.0h);
             }
@@ -173,14 +182,14 @@ Shader "Hidden/SailingGame/FarIsland"
             V2F VertFlipped(A v)
             {
                 V2F o = Vert(v);
-                o.wet = (half)saturate(dot(normalize(o.n), _MainLightPosition.xyz)) * FarSunShade(o.at + float3(0, 6, 0));   // sunlit
+                o.wet.x = (half)saturate(dot(normalize(o.n), _MainLightPosition.xyz)) * FarSunShade(o.at + float3(0, 6, 0));   // sunlit
                 return o;
             }
             half4 Frag(V2F i) : SV_Target
             {
                 Cut(i.at, i.under);
                 i.cover = saturate(i.cover);
-                i.wet = saturate(i.wet);
+                i.wet.x = saturate(i.wet.x);
                 float way = distance(i.at, _WorldSpaceCameraPos);
                 // the same place upright in the frame, with its woods and rocks: smooth, it stood out beside the near land's
                 // mirror (the user, 2026-12-23). Farther than a few km the shape is enough
@@ -203,7 +212,7 @@ Shader "Hidden/SailingGame/FarIsland"
                 [branch] if (known < 0.99h)
                 {
                     half spots = (half)(0.7 + 0.35 * Lumps(i.at.xz / 14.0 + i.at.y / 9.0) + 0.25 * Lumps(i.at.xz / 60.0));
-                    c = LandVapour(FarLit(i.cover.rgb, i.wet, CloudShadow(i.at)) * lerp(spots, 1.0h, i.cover.g), i.at);
+                    c = LandVapour(FarLit(i.cover.rgb, i.wet.x, CloudShadow(i.at)) * lerp(spots, 1.0h, i.cover.g), i.at);
                 }
                 return lerp(half4(c, 1.0h) * FarClear(way), half4(seen, 1.0h), known);   // the haze: the mirrored sky's own
             }
