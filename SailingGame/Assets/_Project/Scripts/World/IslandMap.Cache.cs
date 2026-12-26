@@ -22,7 +22,7 @@ namespace SailingGame.World
         public static string CacheDir;
 
         /// <summary>Raise when the file's layout or what goes into it changes: old files are then never read.</summary>
-        const int CacheFormat = 2;   // #341: the sea chart samples the updated TerrainDetail heights.
+        const int CacheFormat = 3;   // #341: the sea chart samples the updated TerrainDetail heights.
         static readonly byte[] CacheMagic = Encoding.ASCII.GetBytes("SGMAPC\r\n");
         const int CacheEnd = 0x454E4421;
 

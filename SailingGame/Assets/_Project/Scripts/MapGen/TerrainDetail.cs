@@ -198,18 +198,13 @@ namespace SailingGame.MapGen
             {
                 case RockRelief.Basalt:
                 {
-                    // Signed simplex gives separate outcrops instead of ridges along the noise's zero contours.
-                    float CoastalShape() => Crest(Noise2D.Ridged(seed + 1, wx / 30f, wz / 30f, 4)) - 0.4f;
-                    float shape;
-                    if (h <= 16f)
-                        shape = CoastalShape();
-                    else
-                    {
-                        float noise = Noise2D.Fbm(seed + 1, x / 30f, z / 30f, 2);
-                        shape = Crest(Smooth(-0.58f, 0.72f, noise)) - 0.45f;
-                        if (h < 26f) shape = MapMath.Lerp(CoastalShape(), shape, Smooth(16f, 26f, h));
-                    }
-                    d = 6f * crestAmp * shape + blocks + RockLedge(x, z, wx, wz, h, r, 0.9f, 21);
+                    // Keep the existing detail near the shoreline. Inland, the local ledges
+                    // shape the basalt without a separate field of outcrops on grassy slopes.
+                    float coast = 1f - Smooth(16f, 26f, h);
+                    float coastalRelief = coast > 0f
+                        ? 6f * crestAmp * coast * (Crest(Noise2D.Ridged(seed + 1, wx / 30f, wz / 30f, 4)) - 0.4f)
+                        : 0f;
+                    d = coastalRelief + blocks + RockLedge(x, z, wx, wz, h, r, 0.9f, 21);
                     break;
                 }
                 case RockRelief.Sandstone:
