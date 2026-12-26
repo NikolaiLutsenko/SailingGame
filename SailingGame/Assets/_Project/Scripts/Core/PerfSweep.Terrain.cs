@@ -265,6 +265,30 @@ namespace SailingGame.Core
             return way;
         }
 
+        /// <summary>#351, -flatLand (with -sweepIsland): the land in one colour, no textures, baking or shadows of its own, so the
+        /// ground seen where a plant is left out costs next to nothing. It still hides what is behind it.</summary>
+        static bool FlatLandAsked => Array.IndexOf(Environment.GetCommandLineArgs(), "-flatLand") >= 0;
+
+        Action MakeLandFlat()
+        {
+            var land = Terrain.activeTerrain;
+            if (!FlatLandAsked || land == null) return null;
+            bool bake = GroundBake.On;
+            var cast = land.shadowCastingMode;
+            GroundBake.On = false;
+            land.shadowCastingMode = ShadowCastingMode.Off;
+            Shader.SetGlobalVector(LitCutId, new Vector4(0f, 0f, -1f));
+            FlatLand.On = true;
+            monitor.Note($"=== flat land: one colour, no baking, casts no shadow (before: {cast}) ===");
+            return () =>
+            {
+                GroundBake.On = bake;
+                land.shadowCastingMode = cast;
+                Shader.SetGlobalVector(LitCutId, Vector4.zero);
+                FlatLand.On = false;
+            };
+        }
+
         static List<Step> Whole(Terrain land, float sea)
         {
             // which part is cut from a pass: x × (height − sea) + z under zero is not drawn
@@ -370,7 +394,7 @@ namespace SailingGame.Core
             [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
             static void Init()
             {
-                if (pass != null || Array.IndexOf(Environment.GetCommandLineArgs(), "-terrainBench") < 0) return;
+                if (pass != null || Array.IndexOf(Environment.GetCommandLineArgs(), "-terrainBench") < 0 && !FlatLandAsked) return;
                 pass = new Pass();
                 RenderPipelineManager.beginCameraRendering += (_, cam) =>
                 {

@@ -252,6 +252,8 @@ namespace SailingGame.World
         /// <summary>#333: a tree out of a Poly Haven model (CC0; Tools/Blender/Trees/bake_tree.py): its real trunk, its twigs as
         /// cards where they grew. lod 0 many small cards, 1 and 2 few big ones. stretch: another shape of the same tree
         /// (x &lt; 0 — mirrored). Null: not in Resources.</summary>
+        /// <remarks>#351, lod 1: the wood's triangles share their corners, ≈ a third of the vertices less; the crown whole
+        /// (half as many twigs, each grown, was refused by the user: the crowns changed visibly at 100 and 200 m).</remarks>
         public static Mesh Scanned(string name, int lod, Vector3 stretch)
         {
             var file = Resources.Load<TextAsset>("Trees/" + name);
@@ -277,6 +279,12 @@ namespace SailingGame.World
                     }
                     for (int i = 0; i < verts; i++) { var c = b.col[i]; c.g = Mathf.Clamp01(b.v[i].y / top); b.col[i] = c; }
                     bool flip = stretch.x < 0f;
+                    if (lod > 0)
+                    {
+                        var all = new int[wood + leaves];
+                        for (int i = 0; i < all.Length; i++) all[i] = r.ReadInt32();
+                        return ShareWood(b, all, wood, flip).Build($"{name} LOD{lod}", packed: true);
+                    }
                     for (int s = 0; s < 2; s++)
                         for (int i = 0, n = s == 0 ? wood : leaves; i < n; i += 3)
                         {
@@ -286,6 +294,31 @@ namespace SailingGame.World
                 }
             }
             return b.Build($"{name} LOD{lod}", packed: true);
+        }
+
+        static Builder ShareWood(Builder from, int[] tris, int wood, bool flip)
+        {
+            var b = new Builder();
+            var at = new Dictionary<Vector3Int, int>();
+            var to = new int[from.v.Count];
+            void Put(int s, int x, int y, int z) { if (x == y || y == z || z == x) return; if (flip) b.Tri(s, x, z, y); else b.Tri(s, x, y, z); }
+            for (int i = 0; i < wood; i++)
+            {
+                int k = tris[i];
+                var key = Vector3Int.RoundToInt(from.v[k] * 1000f);
+                if (!at.TryGetValue(key, out int v)) at[key] = v = b.Vert(from.v[k], from.n[k], from.uv[k], from.col[k]);
+                else b.n[v] += from.n[k];
+                to[k] = v;
+            }
+            for (int v = 0; v < b.n.Count; v++) b.n[v] = b.n[v].normalized;
+            for (int i = 0; i < wood; i += 3) Put(0, to[tris[i]], to[tris[i + 1]], to[tris[i + 2]]);
+            for (int i = wood; i < tris.Length; i++)
+            {
+                int k = tris[i];
+                if (to[k] == 0) to[k] = 1 + b.Vert(from.v[k], from.n[k], from.uv[k], from.col[k]);
+            }
+            for (int i = wood; i < tris.Length; i += 3) Put(1, to[tris[i]] - 1, to[tris[i + 1]] - 1, to[tris[i + 2]] - 1);
+            return b;
         }
 
         /// <summary>#333: a bush of a scanned tree's crown (its coarse level, no wood): every <paramref name="every"/>-th twig,

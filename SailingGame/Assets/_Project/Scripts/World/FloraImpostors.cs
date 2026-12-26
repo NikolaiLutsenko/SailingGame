@@ -30,7 +30,7 @@ namespace SailingGame.World
         readonly Material capture, draw;
         readonly MaterialPropertyBlock mpb = new MaterialPropertyBlock();
         readonly Vector4[] bounds = new Vector4[MaxSlices];
-        GraphicsBuffer buffer;
+        GraphicsBuffer buffer, rects;   // rects: the part of each baked view that is not empty (FloraBounds.compute)
         Vector4[] cpu = new Vector4[8192], sorted = new Vector4[8192];
         ushort[] band = new ushort[4096];
         int[] bandCount = new int[Bands + 1];
@@ -107,6 +107,15 @@ namespace SailingGame.World
                 { enableRandomWrite = true, msaaSamples = 1 });
                 blocks[m].Create();
             }
+            // #351: the whole view until measured (and where it cannot be)
+            var measure = Resources.Load<ComputeShader>("FloraBounds");
+            bool measured = measure != null && SystemInfo.supportsComputeShaders && measure.HasKernel("CSMain");
+            int measureKernel = measured ? measure.FindKernel("CSMain") : 0;
+            var none = new uint[MaxSlices * Grid * Grid * 5];
+            for (int k = 0; k < none.Length; k += 5) { none[k] = none[k + 2] = measured ? (uint)Frame : 0u; none[k + 1] = none[k + 3] = measured ? 0u : (uint)Frame - 1; }
+            rects = new GraphicsBuffer(GraphicsBuffer.Target.Structured, none.Length, 4);
+            rects.SetData(none);
+            if (!measured) Debug.LogWarning("[Flora] FloraBounds missing (Resources): the impostors' quads are not trimmed");
             var cmd = new CommandBuffer { name = "Bake flora impostors" };
             var props = new MaterialPropertyBlock();
             for (int s = 0; s < slices; s++)
@@ -165,6 +174,16 @@ namespace SailingGame.World
                             }
                         }
                 }
+                if (measured)
+                {
+                    cmd.SetRenderTarget(tD);   // tA is read now
+                    cmd.SetComputeTextureParam(measure, measureKernel, "_Src", tA);
+                    cmd.SetComputeBufferParam(measure, measureKernel, "_Rects", rects);
+                    cmd.SetComputeIntParam(measure, "_First", s * Grid * Grid * 5);
+                    cmd.SetComputeIntParam(measure, "_Grid", Grid);
+                    cmd.SetComputeIntParam(measure, "_Frame", Frame);
+                    cmd.DispatchCompute(measure, measureKernel, size / 8, size / 8, 1);
+                }
                 for (int t = 0; t < 2; t++)
                 {
                     var from = t == 0 ? tA : tN;
@@ -193,6 +212,7 @@ namespace SailingGame.World
 
             mpb.SetTexture("_ImpAlbedo", albedo);
             mpb.SetTexture("_ImpNormal", normal);
+            mpb.SetBuffer("_ImpRect", rects);
             mpb.SetVectorArray("_ImpBounds", bounds);
             mpb.SetVectorArray("_ImpTint", tints);
             mpb.SetVector("_ImpParams", new Vector4(Grid, Frame, Cutout, DeepestMip));
@@ -258,6 +278,22 @@ namespace SailingGame.World
             buffer.SetData(sorted, 0, 0, count * 2);
         }
 
+        /// <summary>PerfSweep: how full the quads are, on average over the plants' views (reads the GPU back).</summary>
+        public string Describe()
+        {
+            if (rects == null) return "no impostors";
+            var r = new uint[rects.count];
+            rects.GetData(r);
+            double box = 0, full = 0;
+            int n = 0;
+            for (int k = 0; k < r.Length; k += 5)
+                if (r[k + 4] > 0) { box += (r[k + 1] - r[k] + 1.0) * (r[k + 3] - r[k + 2] + 1.0); full += r[k + 4]; n++; }
+            double all = System.Math.Max(1, n) * (double)Frame * Frame;
+            return System.FormattableString.Invariant($"{count} impostors, {castCount} casting; of a view the plant's box is {box / all:P0}, the plant itself {full / all:P0}");
+        }
+
+        public void SweepPass(string pass, bool on) { if (draw != null) draw.SetShaderPassEnabled(pass, on); }
+
         public void Draw(int layer)
         {
             if (!Ok || count == 0 || albedo == null) return;
@@ -293,6 +329,7 @@ namespace SailingGame.World
             {
                 castMpb = new MaterialPropertyBlock();
                 castMpb.SetTexture("_ImpAlbedo", albedo);
+                castMpb.SetBuffer("_ImpRect", rects);
                 castMpb.SetVectorArray("_ImpBounds", bounds);
                 castMpb.SetVector("_ImpParams", new Vector4(Grid, Frame, Cutout, DeepestMip));
             }
@@ -321,6 +358,7 @@ namespace SailingGame.World
         {
             buffer?.Release(); buffer = null;
             castBuffer?.Release(); castBuffer = null;
+            rects?.Release(); rects = null;
             if (albedo != null) Object.DestroyImmediate(albedo);
             if (normal != null) Object.DestroyImmediate(normal);
             albedo = normal = null;

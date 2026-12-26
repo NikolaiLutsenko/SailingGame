@@ -1,0 +1,20 @@
+// #351: how much of each baked view of a plant is not empty (World/FloraImpostors): per view the least and the greatest texel
+// that holds any of it, x and y, so the impostor's quad is drawn no wider than the crown (FloraImpostor.shader).
+#pragma kernel CSMain
+
+Texture2D<float4> _Src;
+RWStructuredBuffer<uint> _Rects;   // five a view: x least, x greatest, y least, y greatest, texels covered
+uint _First, _Grid, _Frame;
+
+[numthreads(8, 8, 1)]
+void CSMain(uint3 id : SV_DispatchThreadID)
+{
+    if (_Src.Load(int3(id.xy, 0)).a <= 0.0) return;
+    uint2 view = id.xy / _Frame, at = id.xy % _Frame;
+    uint k = _First + (view.y * _Grid + view.x) * 5u;
+    InterlockedMin(_Rects[k], at.x);
+    InterlockedMax(_Rects[k + 1u], at.x);
+    InterlockedMin(_Rects[k + 2u], at.y);
+    InterlockedMax(_Rects[k + 3u], at.y);
+    InterlockedAdd(_Rects[k + 4u], 1u);
+}

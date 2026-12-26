@@ -332,6 +332,7 @@ namespace SailingGame.Core
             // #295 (the user: «make the bench shorter»): the camera stands still and the game is paused, the frame steady
             // to ±0.05 ms — 1.5 s a window is enough (was 2.5 s, and 0.5 s settling)
             settle = 0.3f; measure = 1.5f;
+            var landBack = MakeLandFlat();
             bool first = true;
             foreach (var (tag, pose) in views)
             {
@@ -347,11 +348,14 @@ namespace SailingGame.Core
                     yield return null; yield return null; yield return null;
                 }
                 viewTag = tag + " ";
+                var flora = FindFirstObjectByType<SailingGame.World.IslandFlora>();
+                if (flora != null) monitor.Note($"[flora] {tag}: {flora.Describe()}");
                 monitor.Note($"=== island bench view {tag}: camera at {pose.position.x:F0},{pose.position.y:F0},{pose.position.z:F0} ===");
                 Begin();
                 while (Running) yield return null;
             }
             viewTag = "";
+            landBack?.Invoke();
             settle = wasSettle; measure = wasMeasure;
             cam.Director = null;
         }
@@ -1164,6 +1168,48 @@ namespace SailingGame.Core
 
         // ------------------------------------------------------------------ the parts
 
+        /// <summary>#351: what the woods' time goes to — by level of detail, by pass, and vertices against pixels: at half the
+        /// resolution the pixels are a quarter, so floraHalfResNone against floraHalfRes is mostly the plants' vertices.</summary>
+        static void AddFloraParts(List<Step> list)
+        {
+            var flora = FindFirstObjectByType<SailingGame.World.IslandFlora>();
+            if (flora == null) return;
+            void Parts(string step, SailingGame.World.IslandFlora.Part parts) => list.Add(new Step
+            {
+                name = step,
+                off = () => SailingGame.World.IslandFlora.SweepParts = parts,
+                on = () => SailingGame.World.IslandFlora.SweepParts = SailingGame.World.IslandFlora.Part.None,
+            });
+            const SailingGame.World.IslandFlora.Part trees = SailingGame.World.IslandFlora.Part.NearTrees | SailingGame.World.IslandFlora.Part.MidTrees;
+            list.Add(new Step { name = "floraShadowsPlants", off = () => SailingGame.World.IslandFlora.SweepNoPlantShadows = true, on = () => SailingGame.World.IslandFlora.SweepNoPlantShadows = false });
+            list.Add(new Step { name = "floraShadowsStones", off = () => SailingGame.World.IslandFlora.SweepNoStoneShadows = true, on = () => SailingGame.World.IslandFlora.SweepNoStoneShadows = false });
+            Parts("floraNear", SailingGame.World.IslandFlora.Part.NearTrees);
+            Parts("floraMid", SailingGame.World.IslandFlora.Part.MidTrees);
+            Parts("floraTrees", trees);
+            Parts("floraBushes", SailingGame.World.IslandFlora.Part.Bushes);
+            Parts("floraStones", SailingGame.World.IslandFlora.Part.Stones);
+            Parts("floraGrass", SailingGame.World.IslandFlora.Part.Grass);
+            foreach (string pass in new[] { "TerrainPrepass", "DepthNormals" })
+                foreach (bool far in new[] { false, true })
+                    list.Add(new Step
+                    {
+                        name = (far ? "floraFar" : "floraMesh") + pass,
+                        off = () => flora.SweepPass(pass, far, false),
+                        on = () => flora.SweepPass(pass, far, true),
+                    });
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is not UniversalRenderPipelineAsset urp) return;
+            float scale = urp.renderScale;
+            void Half(string step, bool none, SailingGame.World.IslandFlora.Part parts) => list.Add(new Step
+            {
+                name = step,
+                off = () => { urp.renderScale = scale * 0.5f; SailingGame.World.IslandFlora.SweepHidden = none; SailingGame.World.IslandFlora.SweepParts = parts; },
+                on = () => { urp.renderScale = scale; SailingGame.World.IslandFlora.SweepHidden = false; SailingGame.World.IslandFlora.SweepParts = SailingGame.World.IslandFlora.Part.None; },
+            });
+            Half("floraHalfRes", false, SailingGame.World.IslandFlora.Part.None);
+            Half("floraHalfResNone", true, SailingGame.World.IslandFlora.Part.None);
+            Half("floraHalfResNoTrees", false, trees);
+        }
+
         List<Step> BuildSteps()
         {
             var list = new List<Step>();
@@ -1396,6 +1442,8 @@ namespace SailingGame.Core
             list.Add(new Step { name = "flora", off = () => SailingGame.World.IslandFlora.SweepHidden = true, on = () => SailingGame.World.IslandFlora.SweepHidden = false });
             list.Add(new Step { name = "floraImpostors", off = () => SailingGame.World.IslandFlora.SweepImpostorsHidden = true, on = () => SailingGame.World.IslandFlora.SweepImpostorsHidden = false });
             list.Add(new Step { name = "floraShadows", off = () => SailingGame.World.IslandFlora.SweepNoShadows = true, on = () => SailingGame.World.IslandFlora.SweepNoShadows = false });
+
+            AddFloraParts(list);
 
             // The ships themselves: every other renderer under a hull (hull, decks, rigging, props)
             var hulls = new List<Renderer>();

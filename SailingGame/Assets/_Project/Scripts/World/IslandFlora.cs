@@ -1674,7 +1674,7 @@ namespace SailingGame.World
                 Gather(cam, cp);
             }
             Draw();
-            if (nearGrass && !SweepHidden && !SweepBareLand) Grass(cp);
+            if (nearGrass && !SweepHidden && !SweepBareLand && (SweepParts & Part.Grass) == 0) Grass(cp);
         }
 
         // ------------------------------------------------------------------ grass near the camera (M19.24, 9.5)
@@ -2191,23 +2191,57 @@ namespace SailingGame.World
         public static bool SweepHidden, SweepImpostorsHidden, SweepNoShadows;
         /// <summary>#336, the land's bench: no plants, no picture of them; with SweepRocks the stones and cliffs alone.</summary>
         public static bool SweepBareLand, SweepRocks;
+        /// <summary>#351, PerfSweep: the shadows of the plants or of the stones alone left out.</summary>
+        public static bool SweepNoPlantShadows, SweepNoStoneShadows;
+        /// <summary>PerfSweep: what is drawn now, for perf.log.</summary>
+        public string Describe()
+        {
+            if (protos == null) return "not built";
+            var sb = new System.Text.StringBuilder(imp != null ? imp.Describe() : "no impostors");
+            for (int kind = 0; kind < 3; kind++)
+                for (int l = 0; l < 3; l++)
+                {
+                    int n = 0; long verts = 0;
+                    for (int p = kind == 0 ? 0 : kind == 1 ? BushBase : RockBase, e = kind == 0 ? BushBase : kind == 1 ? RockBase : ProtoCount; p < e; p++)
+                    {
+                        int c = counts[p * 3 + l] + bareCounts[p * 3 + l];
+                        n += c; verts += (long)c * protos[p].lods[l].vertexCount;
+                    }
+                    if (n > 0) sb.Append($"; {(kind == 0 ? "trees" : kind == 1 ? "bushes" : "stones")} level {l}: {n}, {verts / 1000}k vertices");
+                }
+            return sb.ToString();
+        }
+
+        /// <summary>#351, PerfSweep: parts of the flora left out one by one.</summary>
+        [System.Flags] public enum Part { None = 0, NearTrees = 1, MidTrees = 2, Bushes = 4, Stones = 8, Grass = 16 }
+        public static Part SweepParts;
+        static Part PartOf(int proto, int lod) => proto >= RockBase ? Part.Stones : proto >= BushBase ? Part.Bushes : lod == 0 ? Part.NearTrees : Part.MidTrees;
+
+        /// <summary>#351, PerfSweep: a pass (its LightMode) of the plants' meshes or of the impostors on or off.</summary>
+        public void SweepPass(string pass, bool ofImpostors, bool on)
+        {
+            if (ofImpostors) { imp?.SweepPass(pass, on); return; }
+            if (protos == null) return;
+            for (int p = 0; p < RockBase; p++)
+                foreach (var m in protos[p].mats) if (m != null) m.SetShaderPassEnabled(pass, on);
+        }
 
         void Draw()
         {
             if (SweepHidden) return;
             if (!SweepImpostorsHidden && !SweepBareLand) imp?.Draw(gameObject.layer);
-            if (shadowLods > 0 && !SweepNoShadows && !SweepBareLand) imp?.DrawShadows(gameObject.layer);
+            if (shadowLods > 0 && !SweepNoShadows && !SweepNoPlantShadows && !SweepBareLand) imp?.DrawShadows(gameObject.layer);
             for (int p = SweepBareLand ? RockBase : 0; p < ProtoCount; p++)
                 for (int l = 0; l < 3; l++)
                 {
                     int n = counts[p * 3 + l], bare = bareCounts[p * 3 + l];
-                    if (n == 0 && bare == 0) continue;
+                    if (n == 0 && bare == 0 || (SweepParts & PartOf(p, l)) != 0) continue;
                     var mesh = protos[p].lods[l];
                     for (int s = 0; s < mesh.subMeshCount; s++)
                     {
                         var r = rp[(p * 2 + s) * 3 + l];
                         if (r.material == null) continue;
-                        if (SweepNoShadows || imp != null && impSlice[p] >= 0 || p < RockBase && l == 1 && ShadowEnd < MidFrom - MidHalf) r.shadowCastingMode = ShadowCastingMode.Off;
+                        if (SweepNoShadows || SweepNoStoneShadows && p >= RockBase || imp != null && impSlice[p] >= 0 || p < RockBase && l == 1 && ShadowEnd < MidFrom - MidHalf) r.shadowCastingMode = ShadowCastingMode.Off;
                         for (int start = 0; start < n; start += 1023)
                             Graphics.RenderMeshInstanced(r, mesh, s, buffers[p * 3 + l], Mathf.Min(1023, n - start), start);
                         if (s == 0 && mesh.subMeshCount > 1) continue;   // the trunk

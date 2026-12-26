@@ -15,6 +15,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
 
+        StructuredBuffer<uint> _ImpRect;            // #351 (FloraBounds.compute): per slice and view five: x least, greatest, y least, greatest, count
         StructuredBuffer<float4> _ImpInst;          // per plant two: (base position, scale), (yaw rad, slice, 0, 0)
         float4 _ImpBounds[40];                      // per slice: the mesh's bounding sphere, centre xyz and radius
         float4 _ImpTint[40];   // FloraImpostors.Tint, MaxSlices
@@ -89,6 +90,28 @@ Shader "Hidden/SailingGame/FloraImpostor"
             u = cross(f, r);
         }
 
+        // #351: the quad no wider than the plant. The views' boxes in the quad's own plane (r, u: its axes in the plant's space,
+        // units of the radius; dl: the view ray): a point c of the quad falls in view k at M c, so a box of the view is at most
+        // |M⁻¹| × the box here. The quad's points keep their places in the views, only the empty rim is not drawn
+        void Widen(inout float2 lo, inout float2 hi, float2 view, uint slice, float3 r, float3 u, float3 dl, float pad)
+        {
+            uint k = (slice * 64u + (uint)view.y * (uint)_ImpParams.x + (uint)view.x) * 5u;
+            float4 box = float4(_ImpRect[k], _ImpRect[k + 2u], _ImpRect[k + 1u] + 1u, _ImpRect[k + 3u] + 1u) / _ImpParams.y * 2.0 - 1.0;
+            if (box.z <= box.x || box.w <= box.y) return;   // nothing in the view
+            box = clamp(box + float4(-pad, -pad, pad, pad), -1.0, 1.0);
+            float3 dk = HemiOctDecode(view / (_ImpParams.x - 1.0)), rk, uk;
+            Basis(dk, rk, uk);
+            float along = 1.0 / max(dot(dl, dk), 0.1);
+            float3 a = r - dl * (dot(r, dk) * along), b = u - dl * (dot(u, dk) * along);
+            float2x2 M = float2x2(dot(a, rk), dot(b, rk), dot(a, uk), dot(b, uk));
+            float det = M._m00 * M._m11 - M._m01 * M._m10;
+            if (abs(det) < 0.2) { lo = -1.0; hi = 1.0; return; }
+            float2x2 inv = float2x2(M._m11, -M._m01, -M._m10, M._m00) / det;
+            float2 mid = mul(inv, (box.xy + box.zw) * 0.5), half2_ = mul(abs(inv), (box.zw - box.xy) * 0.5);
+            lo = min(lo, mid - half2_);
+            hi = max(hi, mid + half2_);
+        }
+
         struct Varyings
         {
             float4 positionCS : SV_POSITION;
@@ -137,6 +160,19 @@ Shader "Hidden/SailingGame/FloraImpostor"
                 fA = w.x >= w.y && w.x >= w.z ? fA : (w.y >= w.z ? fB : fC);
                 w = float3(1, 0, 0);
             }
+
+            float3 ro = UnrotY(r, cy, sy), uo = UnrotY(u, cy, sy);
+            // a texel of the mip the pixel shader reads, all round: the mips spread the crown's edge
+            float px = R * abs(UNITY_MATRIX_P._m11) * _ScreenParams.y / max(distance(C, _WorldSpaceCameraPos), 0.1);
+            float mip = sun ? _ImpParams.w : clamp(ceil(log2(_ImpParams.y / max(px, 1.0))), 0.0, _ImpParams.w);
+            float pad = 2.0 * (exp2(mip) + 1.0) / _ImpParams.y;
+            float2 lo = 1.0, hi = -1.0;
+            if (w.x > 1e-3) Widen(lo, hi, fA, slice, ro, uo, dl, pad);
+            if (w.y > 1e-3) Widen(lo, hi, fB, slice, ro, uo, dl, pad);
+            if (w.z > 1e-3) Widen(lo, hi, fC, slice, ro, uo, dl, pad);
+            lo = max(lo, -1.0); hi = min(hi, 1.0);
+            if (any(hi <= lo)) { o.positionCS = float4(2, 2, 2, 1); return o; }
+            c = lerp(lo, hi, c * 0.5 + 0.5);
 
             float3 P = C + (r * c.x + u * c.y) * R;
             float3 Q = UnrotY(P - C, cy, sy) / s;   // the vertex, plant space, from the centre
@@ -301,7 +337,11 @@ Shader "Hidden/SailingGame/FloraImpostor"
                 // share of a dielectric (0.96) under the sun and the sky; beyond the shadow distance, no shadow
                 // #295: the shadow map at the plant (the quad's point; impostors cast none themselves, so no acne), faded
                 // out toward the shadow distance as URP fades it on the meshes
-                Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
+                // #351: past the plants' own shadows (157 m) the map holds only the ships' and the stones' - the hills' shade is
+                // LandShade: no soft read of it on every pixel of the far wood
+                Light sun;
+                [branch] if (_LandShadeInfo.x > 0.5) { sun = GetMainLight(); sun.shadowAttenuation = 1.0h; }
+                else sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
                 sun.shadowAttenuation = min(sun.shadowAttenuation, LandShade(i.positionWS));
                 half height = (half)saturate(i.crown.z + i.crown.w * sqrt(saturate(1.0 - dot(i.crown.xy, i.crown.xy))));
                 half3 diffuse = albedo * (0.96h * FloraTops(height, FloraShadowGone(i.positionWS)));
@@ -340,10 +380,25 @@ Shader "Hidden/SailingGame/FloraImpostor"
             #pragma vertex vertSun
             #pragma fragment fragSun
             float3 _LightDirection;
-            Varyings vertSun(uint vid : SV_VertexID, uint iid : SV_InstanceID) { return Impostor(vid, iid, true, _LightDirection); }
-            half4 fragSun(Varyings i) : SV_Target
+            // #351: one view of the plant, so one point and one read a texel
+            struct SunVaryings { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; nointerpolation float3 view : TEXCOORD1; nointerpolation half2 fade : TEXCOORD2; };
+            SunVaryings vertSun(uint vid : SV_VertexID, uint iid : SV_InstanceID)
             {
-                clip(ImpostorAlpha(i) - _ImpParams.z);
+                Varyings v = Impostor(vid, iid, true, _LightDirection);
+                SunVaryings o;
+                o.positionCS = v.positionCS;
+                o.uv = v.uv01.xy;
+                o.view = float3(v.frame01.xy, v.frame2w.z);
+                o.fade = v.fade;
+                return o;
+            }
+            half4 fragSun(SunVaryings i) : SV_Target
+            {
+                FloraDither(i.fade, i.positionCS.xy);
+                float2 dx = ddx(i.uv), dy = ddy(i.uv);
+                float lod = clamp(0.5 * log2(max(dot(dx, dx), dot(dy, dy)) * _ImpParams.y * _ImpParams.y), 0.0, _ImpParams.w);
+                half a = SAMPLE_TEXTURE2D_ARRAY_LOD(_ImpAlbedo, sampler_ImpAlbedo, (i.view.xy + saturate(i.uv)) / _ImpParams.x, i.view.z, lod).a;
+                clip(any(i.uv != saturate(i.uv)) ? -1.0 : a - _ImpParams.z);
                 return 0;
             }
             ENDHLSL
@@ -382,11 +437,10 @@ Shader "Hidden/SailingGame/FloraImpostor"
             #pragma fragment fragDN
             half4 fragDN(Varyings i) : SV_Target
             {
-                half3 albedo; half alpha, shade; float3 nOS;
-                ImpostorSample(i, albedo, alpha, nOS, shade);
-                clip(alpha - _ImpParams.z);
-                float yaw = i.frame2w.w;
-                return half4(normalize(RotY(nOS, cos(yaw), sin(yaw))), 0.0h);
+                // #351: the depth is what the haze, the smoke and the sea read; the normals only the SSAO, and it ends at 100 m,
+                // before the first impostor (140 m)
+                clip(ImpostorAlpha(i) - _ImpParams.z);
+                return half4(0.0h, 1.0h, 0.0h, 0.0h);
             }
             ENDHLSL
         }
