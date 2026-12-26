@@ -123,6 +123,9 @@ namespace SailingGame.EditorTools
             {
                 "Scripts/Editor/GraphicsTestSceneBuilder.World.cs", "Scripts/Editor/IslandArtBuilder.cs",
                 "Scripts/World/IslandMap.cs", "Shaders/Ocean.shader", "Shaders/IslandTerrain.shader",
+                "Art/Ports/StoneAndTimberQuayL.glb",
+                "Art/Ports/StoneQuaySegment.glb", "Art/Ports/TimberPierSegment.glb",
+                "Art/Ports/HarborFittings.glb",
             })
                 hash.Append(FileStamp(project + file, true));
             AppendDirectory(ref hash, project + "Art/Islands/Textures");
@@ -164,6 +167,11 @@ namespace SailingGame.EditorTools
             const string TerrainMaterialPath = "Assets/_Project/Materials/IslandTerrain.mat";
             var islandsGo = new GameObject("Islands");
             var islandMap = islandsGo.AddComponent<SailingGame.World.IslandMap>();
+            islandMap.quayPreviewModel = AssetDatabase.LoadAssetAtPath<GameObject>(
+                "Assets/_Project/Art/Ports/StoneAndTimberQuayL.glb");
+            islandMap.stoneQuaySegment = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Ports/StoneQuaySegment.glb");
+            islandMap.timberPierSegment = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Ports/TimberPierSegment.glb");
+            islandMap.harborFittings = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Ports/HarborFittings.glb");
             var terrainShader = Shader.Find("Universal Render Pipeline/Terrain/Lit");
             if (terrainShader != null)
             {

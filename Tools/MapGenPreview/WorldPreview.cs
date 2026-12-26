@@ -72,6 +72,59 @@ namespace MapGenPreview
 
         static float Dist(PortSite p) => MathF.Sqrt((p.x - p.anchorX) * (p.x - p.anchorX) + (p.z - p.anchorZ) * (p.z - p.anchorZ));
 
+        public static int Harbors(int first, int count)
+        {
+            var settings = new WorldSettings();
+            var terrain = settings.terrain;
+            int missing = 0;
+            for (int seed = first; seed < first + count; seed++)
+            {
+                var world = WorldGenerator.Generate(seed, settings);
+                int large = 0, compact = 0, landings = 0;
+                // Reuse islands and squares shared by neighboring chart ports.
+                var islands = new Dictionary<int, MapData>();
+                var squares = new Dictionary<WorldPlace, MapData>();
+                var details = new Dictionary<WorldPlace, TerrainDetail>();
+                foreach (var port in world.ports)
+                {
+                    var place = WorldTerrain.PlaceFor(world, port.island, port.site.anchorX, port.site.anchorZ, terrain);
+                    float x = WorldTerrain.X(place, terrain), z = WorldTerrain.Z(place, terrain);
+                    if (!squares.TryGetValue(place, out var map))
+                    {
+                        map = WorldTerrain.Compose(world, place, terrain, i =>
+                        {
+                            if (!islands.TryGetValue(i, out var island)) islands.Add(i, island = WorldTerrain.MakeIsland(world, i, terrain));
+                            return island;
+                        });
+                        squares.Add(place, map);
+                        details.Add(place, new TerrainDetail(map, new byte[map.height.Length]));
+                    }
+                    var detail = details[place];
+                    const int resolution = 4097;
+                    float step = map.size / (resolution - 1);
+                    float Grid(int i, int j) => detail.Height(map.origin + i * step, map.origin + j * step);
+                    bool Safe(HarborDistrict plan) => plan.CanGrade(x, z, map.origin, step, resolution, Grid);
+                    var district = HarborPlanner.WantsLarge(world, port) ? HarborPlanner.Fit(map, x, z, port, true, detail.Height, Safe) : null;
+                    if (district != null) large++;
+                    else
+                    {
+                        district = HarborPlanner.Fit(map, x, z, port, false, detail.Height, Safe);
+                        if (district != null) compact++;
+                        else
+                        {
+                            district = HarborPlanner.Fit(map, x, z, port, false, detail.Height, Safe, landingOnly: true);
+                            if (district != null) landings++;
+                        }
+                    }
+                    Console.WriteLine($"seed {seed} port {port.id}: {port.name}, island {port.island}, {(district == null ? "no fit" : district.navigation[0].width > 200f ? "large" : district.piers[0].timber ? "landing" : "compact")}");
+                }
+                int failed = world.ports.Count - large - compact - landings;
+                missing += failed;
+                Console.WriteLine($"seed {seed}: {large} large + {compact} compact + {landings} landings, {failed} without a fit, {world.ports.Count} chart ports");
+            }
+            return missing == 0 ? 0 : 1;
+        }
+
         /// <summary>Everything about the world in one number.</summary>
         static ulong Print(WorldData w)
         {

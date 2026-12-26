@@ -1,0 +1,114 @@
+{
+  "seed": 1,
+  "island": 51,
+  "x": 3970,
+  "z": -46080,
+  "yaw": -50.579,
+  "viewAcross": -65,
+  "viewForward": 267,
+  "viewHeight": 172,
+  "shipClass": "DutchShip",
+  "shipForward": 9,
+  "district": {
+    "piers": [
+      {
+        "x": 3970,
+        "z": -46080,
+        "yaw": -50.579,
+        "timber": false,
+        "smallStone": true,
+        "stores": 1,
+        "fill": 58
+      },
+      {
+        "x": 3910,
+        "z": -46160,
+        "yaw": -37.666,
+        "timber": true,
+        "fill": 0,
+        "wing": 1
+      },
+      {
+        "x": 3865,
+        "z": -46182,
+        "yaw": -33.712,
+        "timber": true,
+        "decorative": true,
+        "landing": 1
+      },
+      {
+        "x": 4017,
+        "z": -46062,
+        "yaw": -49.209,
+        "timber": true,
+        "decorative": true,
+        "landing": 3
+      }
+    ],
+    "navigation": [
+      {
+        "x": 3470,
+        "z": -45590,
+        "yaw": 4,
+        "width": 245,
+        "length": 210
+      },
+      {
+        "x": 3375.0,
+        "z": -45600.0,
+        "yaw": -96.009,
+        "width": 126,
+        "length": 261.05
+      },
+      {
+        "x": 3105.0,
+        "z": -45660.0,
+        "yaw": -105.945,
+        "width": 126,
+        "length": 434.005
+      },
+      {
+        "x": 2695.0,
+        "z": -45757.5,
+        "yaw": -101.427,
+        "width": 126,
+        "length": 549.505
+      },
+      {
+        "x": 2255.0,
+        "z": -45822.5,
+        "yaw": -94.879,
+        "width": 126,
+        "length": 481.491
+      },
+      {
+        "x": 3711.116,
+        "z": -45827.697,
+        "yaw": -45.409,
+        "width": 36,
+        "length": 707.162
+      },
+      {
+        "x": 3645.698,
+        "z": -45817.61,
+        "yaw": -37.666,
+        "width": 24,
+        "length": 595.069
+      },
+      {
+        "x": 3836.34,
+        "z": -46084.216,
+        "yaw": -37.666,
+        "width": 14,
+        "length": 62
+      },
+      {
+        "x": 3855.338,
+        "z": -46069.551,
+        "yaw": -37.666,
+        "width": 14,
+        "length": 62
+      }
+    ]
+  }
+}

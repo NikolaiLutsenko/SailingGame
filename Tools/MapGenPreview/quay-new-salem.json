@@ -1,0 +1,13 @@
+{
+  "seed": 1,
+  "island": 20,
+  "x": -42664.704,
+  "z": -60992.943,
+  "yaw": -104.036,
+  "dredge": true,
+  "exitOffset": 650.0,
+  "plotAcross": -60.0,
+  "plotAlong": -148.0,
+  "townAcross": -42.0,
+  "townAlong": -172.0
+}

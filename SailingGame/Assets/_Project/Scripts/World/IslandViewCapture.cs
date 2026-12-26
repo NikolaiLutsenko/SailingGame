@@ -437,6 +437,15 @@ namespace SailingGame.World
             if (float.TryParse(Arg("-voyageHour", "17.2"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float hour)) career.time = (int.TryParse(Arg("-voyageDay", "1"), out int day) ? day - 1 : 0) + hour / 24.0;
             var st = IslandMap.Instance.settings;
             int island = own ? career.Place.island : SailingGame.MapGen.WorldTerrain.Nearest(world, (float)career.x, (float)career.z, 1e6f);
+            string quayFile = Arg("-voyageQuay", "");
+            QuayPreview.Site quaySite = quayFile == "" ? null : JsonUtility.FromJson<QuayPreview.Site>(File.ReadAllText(quayFile));
+            if (quaySite != null && (own || quaySite.seed != seed || quaySite.island < 0 || quaySite.island >= world.islands.Count))
+            {
+                Debug.LogError("[Quay] site must belong to the preview world");
+                yield break;
+            }
+            var automaticPort = !own && quaySite == null && int.TryParse(Arg("-voyagePort", ""), out int portId)
+                ? world.ports.Find(p => p.id == portId) : null;
             for (int i = 0; i < world.islands.Count; i++)
                 Debug.Log($"[Isle] {i} {world.islands[i].type} radius {world.islands[i].radius:F0} peak {world.islands[i].peak:F0}");
             bool one = int.TryParse(Arg("-voyageAt", "big"), out int wanted);   // or an island by its number
@@ -448,9 +457,28 @@ namespace SailingGame.World
                 career.x = p.x - p.radius * 0.8f;
                 career.z = p.z - p.radius * 0.8f;
             }
+            if (quaySite != null)
+            {
+                island = quaySite.island;
+                Vector3 off = Quaternion.Euler(0f, quaySite.yaw, 0f) * new Vector3(0f, 0f, 230f);
+                career.x = quaySite.x + off.x;
+                career.z = quaySite.z + off.z;
+                career.ActiveShip.shipClass = string.IsNullOrEmpty(quaySite.shipClass) ? "SantisimaTrinidad2" : quaySite.shipClass;
+            }
+            else if (automaticPort != null)
+            {
+                island = automaticPort.island;
+                career.x = automaticPort.site.anchorX;
+                career.z = automaticPort.site.anchorZ;
+                career.ActiveShip.shipClass = "DutchShip";
+            }
             if (!own) career.Place = SailingGame.MapGen.WorldTerrain.PlaceFor(world, island, (float)career.x, (float)career.z, st);
             var big = world.islands[island];
-            IslandMap.Instance.StartPlace(world, career.Place);
+            float mx = SailingGame.MapGen.WorldTerrain.X(career.Place, st), mz = SailingGame.MapGen.WorldTerrain.Z(career.Place, st);
+            SailingGame.MapGen.HarborChannel? channel = quaySite != null && quaySite.dredge
+                ? new SailingGame.MapGen.HarborChannel(quaySite.x - mx, quaySite.z - mz, quaySite.yaw, quaySite.exitOffset)
+                : (SailingGame.MapGen.HarborChannel?)null;
+            IslandMap.Instance.StartPlace(world, career.Place, channel, quaySite?.district);
             bool failed = false;
             if (!UI.BattleSession.StartVoyage(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex, career, () => failed = true)) yield break;
             while (!UI.CareerVoyage.Active && !failed) yield return null;
@@ -465,7 +493,88 @@ namespace SailingGame.World
             if (FogEffect.Instance != null && System.Enum.TryParse(Arg("-voyageFog", ""), out FogLevel thick)) FogEffect.Instance.level = thick;
             Vector3 at = ship.position;
             at.y = 22f;
-            float mx = SailingGame.MapGen.WorldTerrain.X(career.Place, st), mz = SailingGame.MapGen.WorldTerrain.Z(career.Place, st);
+            if (quaySite != null)
+            {
+                var islandMap = IslandMap.Instance;
+                var terrain = FindFirstObjectByType<Terrain>();
+                var quay = quaySite.district == null
+                    ? QuayPreview.Place(islandMap.quayPreviewModel, terrain, new Vector3(quaySite.x - mx, 0f, quaySite.z - mz), quaySite)
+                    : QuayPreview.PlaceDistrict(islandMap, terrain, quaySite.district, mx, mz);
+                if (quay != null)
+                {
+                    if (quaySite.district != null) islandMap.SetHarborSurf(new[] { quaySite.district }, mx, mz);
+                    var hull = ship.GetComponent<SailingGame.Ship.ShipHull>();
+                    if (hull != null)
+                    {
+                        Quaternion rotation = Quaternion.LookRotation(quay.right * hull.bowSign);
+                        var hullCenter = new Vector3(hull.centerX, hull.waterlineY, (hull.zMin + hull.zMax) * 0.5f);
+                        float berthOffset = quaySite.shipForward > 0f ? quaySite.shipForward : 15f;
+                        Vector3 berth = quay.TransformPoint(new Vector3(0f, 0f, berthOffset));
+                        ship.SetPositionAndRotation(berth - rotation * hullCenter, rotation);
+                        Debug.Log(System.FormattableString.Invariant($"[Quay] {hull.shipClass} at center berth, length {hull.Length:F2} m, draft {hull.Draft:F2} m"));
+                    }
+                    var harborShots = quaySite.district == null ? new[]
+                    {
+                        QuayShot("approach", quay, new Vector3(40, 26, 380), new Vector3(0, 12, 16), 54),
+                        QuayShot("quayside", quay, new Vector3(146, 40, 125), new Vector3(-24, 12, 2), 56),
+                        QuayShot("harbor", quay, new Vector3(235, 260, 330), new Vector3(-4, 0, -42), 55)
+                    } : new[]
+                    {
+                        QuayShot("harbor", quay, new Vector3(quaySite.viewAcross, quaySite.viewHeight, quaySite.viewForward), new Vector3(-60, 5, 55), 58),
+                        QuayShot("quayside", quay, new Vector3(110, 40, 132), new Vector3(-20, 12, 2), 56),
+                        QuayShot("approach", quay, new Vector3(-280, 480, 580), new Vector3(0, 4, 35), 58),
+                        QuayShot("bay", quay, new Vector3(-1550, 1750, 1950), new Vector3(-600, 0, 850), 60)
+                    };
+                    if (quaySite.district != null)
+                    {
+                        var detailShots = new List<string>(harborShots);
+                        int landing = 0;
+                        bool photographedBoats = false, photographedWreck = false;
+                        foreach (var pier in quaySite.district.piers)
+                        {
+                            if (!pier.decorative) continue;
+                            var frame = quay.parent.Find($"Decorative landing {++landing}");
+                            if (frame == null) continue;
+                            if (pier.landing == 3 && !photographedWreck)
+                            {
+                                detailShots.Add(QuayShot("wreck", frame, new Vector3(13, 7, 24), new Vector3(0, .7f, 6), 55));
+                                photographedWreck = true;
+                            }
+                            else if (pier.landing != 3 && !photographedBoats)
+                            {
+                                detailShots.Add(QuayShot("boats", frame, new Vector3(21, 11, 42), new Vector3(0, 1, 21), 56));
+                                photographedBoats = true;
+                            }
+                        }
+                        harborShots = detailShots.ToArray();
+                    }
+                    string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "voyage", Arg("-captureTag", "quay")));
+                    yield return Shots(harborShots, ship.position, 0f, Vector3.zero, dir);
+                }
+                GameTime.Release(this);
+                yield break;
+            }
+            else if (automaticPort != null)
+            {
+                var quay = IslandMap.Instance.HarborQuay(automaticPort.id);
+                if (quay != null)
+                {
+                    var viewsAtPort = new[]
+                    {
+                        QuayShot("harbor", quay, new Vector3(-155, 210, 360), new Vector3(0, 0, 45), 58),
+                        QuayShot("quayside", quay, new Vector3(106, 40, 120), new Vector3(0, 0, 0), 56)
+                    };
+                    string dir = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "voyage", Arg("-captureTag", "harbor")));
+                    yield return Shots(viewsAtPort, ship.position, 0f, Vector3.zero, dir);
+                }
+                else
+                {
+                    Debug.LogWarning($"[Harbor] port {automaticPort.id} has no generated quay");
+                    Application.Quit();
+                }
+                GameTime.Release(this);
+                yield break;
+            }
             // toward the most islands of the horizon only
             float bestYaw = 0f, most = -1f;
             for (int yaw = 0; yaw < 360; yaw += 10)
@@ -501,6 +610,13 @@ namespace SailingGame.World
             }
             yield return sweep.ViewBench(views, shots);
             GameTime.Release(this);
+        }
+
+        static string QuayShot(string name, Transform quay, Vector3 camera, Vector3 aim, float fov)
+        {
+            Vector3 at = quay.TransformPoint(camera);
+            Vector3 turn = Quaternion.LookRotation(quay.TransformPoint(aim) - at).eulerAngles;
+            return System.FormattableString.Invariant($"{name}; {at.x} {at.y} {at.z}; {turn.x} {turn.y}; {fov}; Day; Light; Few");
         }
 
         void Update()

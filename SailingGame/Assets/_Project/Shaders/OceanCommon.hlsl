@@ -84,6 +84,16 @@ float4 OceanZones(float2 xz)
 }
 float OceanIslandExposure(float2 xz) { return OceanZones(xz).x; }
 
+TEXTURE2D(_HarborSurfMask); SAMPLER(sampler_HarborSurfMask);
+float4 _HarborSurfParams;
+float OceanHarborSurf(float2 xz)
+{
+    [branch] if (_HarborSurfParams.w < 1.0) return 1.0;
+    float2 uv = ((xz - _HarborSurfParams.xy) * _HarborSurfParams.z + 0.5) / _HarborSurfParams.w;
+    [branch] if (any(uv < 0.0) || any(uv > 1.0)) return 1.0;
+    return 1.0 - SAMPLE_TEXTURE2D_LOD(_HarborSurfMask, sampler_HarborSurfMask, uv, 0).r;
+}
+
 // Share of the open sea's wave height over this ground (same formula as IslandMap.WaveScale on the CPU)
 float OceanIslandWaveScale(float ground)
 {

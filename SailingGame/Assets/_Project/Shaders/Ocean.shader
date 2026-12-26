@@ -559,14 +559,15 @@ Shader "SailingGame/Ocean"
                     foam = max(foam, saturate(wakeFoam * (0.2 + 1.6 * n) - 0.2) * 0.9);
                     float trailNoise = OceanFoamNoise(i.baseXZ * 0.35 + 7.3);
                     foam = max(foam, saturate(trailFoam * (0.3 + 1.6 * trailNoise * n) - 0.12) * 0.85);
-                    foam = max(foam, contact * contact * saturate(n * 1.5 + 0.1) * contactGate);
+                    float harborSurf = OceanHarborSurf(i.baseXZ);
+                    foam = max(foam, contact * contact * saturate(n * 1.5 + 0.1) * contactGate * harborSurf);
                     float wander = 0.65 + 0.8 * saturate(OceanFoamNoise(i.baseXZ * 0.0067 + 3.1));
                     float surfW = surfBase * wander;
                     float shore = saturate(1.0 - isle.y / surfW);
                     float phase = (isle.y + _OceanTime * _SurfSpeed) / max(_SurfSpacing, 0.5) * 6.2831853 + n * 2.5;
                     float surfLine = pow(saturate(sin(phase) * 0.5 + 0.5), 5.0);
                     float surf = shore * (shore * 0.55 + surfLine * 0.9 * lerp(0.4, 1.0, exposure)) * lerp(0.55, 1.0, exposure);
-                    foam = max(foam, saturate(max(surf, shoalFoam) * (0.3 + 1.4 * n) - 0.1) * _SurfStrength * shoreFade);
+                    foam = max(foam, saturate(max(surf, shoalFoam) * (0.3 + 1.4 * n) - 0.1) * _SurfStrength * shoreFade * harborSurf);
                     // #164 (M8.12): waves breaking over the shelf — the same noise (no new reads), on the crests: the higher
                     // the water stands, the more breaks; patchy, drifting with the sea
                     // The swell's crests make the bands (the waves' lines are seen), the wind waves' crests and the noise
@@ -576,7 +577,7 @@ Shader "SailingGame/Ocean"
                     float windUp = saturate(i.windH * 1.5);
                     float cover = shoalBand * _OceanShoalFoam;
                     float breaking = saturate((longUp * 0.75 + windUp * 0.35 + n * 0.4 - (1.05 - 0.3 * cover)) * 5.0);
-                    foam = max(foam, breaking * saturate(shoalBand * 3.0) * 0.9);
+                    foam = max(foam, breaking * saturate(shoalBand * 3.0) * 0.9 * harborSurf);
                 }
                 half3 foamLit = _FoamColor.rgb * (ambient + lightColor * (NdotL * 0.7 + 0.3) * lerp(0.5, 1.0, shadow));
                 color = lerp(color, foamLit, foam);

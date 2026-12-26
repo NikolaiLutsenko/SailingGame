@@ -25,7 +25,7 @@ namespace SailingGame.World
         static string placesDir;
 
         /// <summary>The next battle takes this square of the world: read from the disk or made, in the background.</summary>
-        public void StartPlace(WorldData world, WorldPlace place)
+        public void StartPlace(WorldData world, WorldPlace place, HarborChannel? channel = null, HarborDistrict district = null)
         {
             if (!Application.isPlaying) return;
             nextOpen = nextIce = false;
@@ -36,12 +36,13 @@ namespace SailingGame.World
             string key = MapKey(st, hr, ar, blur, fs), dir = PlacesDir;
             var p = pendingProgress = new BuildProgress();
             int s = pendingSeed = WorldTerrain.SeedOf(world);
-            string file = pendingGameFile = key != null ? PlaceFile(dir, key, world, place, st) : null;
+            var ports = !channel.HasValue && district == null ? NearbyPorts(world, place, st) : null;
+            string file = pendingGameFile = key != null && !channel.HasValue && district == null ? PlaceFile(dir, key, world, place, st, ports) : null;
             pending = file != null ? RunAhead(() => BuildGameCached(file, s, Make, p)) : RunAhead(Make);
             takeNext = true;
             placeNext = place;
             FarIslands.Prepare(world, place, st, pending, i => IslandOf(world, i, st, key, dir));
-            Built Make() => BuildPlace(world, place, st, hr, ar, blur, fs, p, key, dir);
+            Built Make() => BuildPlace(world, place, st, hr, ar, blur, fs, p, key, dir, channel, district, ports);
         }
 
         /// <summary>The square being made (or made) as the next map; null: the next map is a battle's.</summary>
@@ -73,8 +74,38 @@ namespace SailingGame.World
             Apply(b);
             Offset = Vector3.zero;
             PlaceTerrain();
+            if (b.harbors != null && b.harbors.Length > 0)
+            {
+                float mx = b.map.noiseX, mz = b.map.noiseZ;
+                var visible = new List<HarborDistrict>();
+                foreach (var district in b.harbors)
+                {
+                    var quay = QuayPreview.PlaceDistrict(this, terrain, district, mx, mz);
+                    if (quay == null) continue;
+                    harborModels.Add(district.portId, quay);
+                    visible.Add(district);
+                }
+                if (visible.Count > 0) SetHarborSurf(visible, mx, mz);
+            }
             Changed?.Invoke(this);
             return Map != null;
+        }
+
+        readonly Dictionary<int, Transform> harborModels = new Dictionary<int, Transform>();
+
+        internal Transform HarborQuay(int id) => harborModels.TryGetValue(id, out var quay) ? quay : null;
+
+        void ClearHarbors()
+        {
+            foreach (var quay in harborModels.Values)
+                if (quay != null)
+                {
+                    var group = quay.parent.gameObject;
+                    group.SetActive(false);
+                    Destroy(group);
+                }
+            harborModels.Clear();
+            ClearHarborSurf();
         }
 
         /// <summary>The square shown goes: its terrain, plants and textures are let go, the open sea stays (#326).</summary>
@@ -150,15 +181,59 @@ namespace SailingGame.World
         }
 
         static Built BuildPlace(WorldData world, WorldPlace place, MapGenSettings st, int hr, int ar, int blur, IslandFlora.Settings? fs,
-                                BuildProgress p, string key, string dir)
+                                BuildProgress p, string key, string dir, HarborChannel? channel = null, HarborDistrict district = null,
+                                List<Port> ports = null)
         {
             float done = 0f, all = WorldTerrain.IslandsIn(world, place, st).Count;
-            return Build(WorldTerrain.SeedOf(world), st, hr, ar, blur, fs, p, () => WorldTerrain.Compose(world, place, st, i =>
+            float mx = WorldTerrain.X(place, st), mz = WorldTerrain.Z(place, st);
+            var districts = new List<HarborDistrict>();
+            Action<MapData, float[,], float, float> grade = null;
+            if (district != null)
+                grade = (map, heights, min, span) => district.GradeTerrain(map, heights, min, span, mx, mz);
+            else if (ports != null && ports.Count > 0)
+                grade = (map, heights, min, span) =>
+                {
+                    int res = heights.GetLength(0);
+                    float step = map.size / (res - 1);
+                    float Grid(int i, int j) => min + heights[j, i] * span;
+                    float Ground(float x, float z)
+                    {
+                        float u = (x - map.origin) / step, v = (z - map.origin) / step;
+                        int i = Mathf.FloorToInt(u), j = Mathf.FloorToInt(v);
+                        return Mathf.Lerp(Mathf.Lerp(Grid(i, j), Grid(i + 1, j), u - i),
+                                          Mathf.Lerp(Grid(i, j + 1), Grid(i + 1, j + 1), u - i), v - j);
+                    }
+                    bool Safe(HarborDistrict plan) => plan.CanGrade(mx, mz, map.origin, step, res, Grid);
+                    foreach (var port in ports)
+                    {
+                        var plan = HarborPlanner.WantsLarge(world, port) ? HarborPlanner.Fit(map, mx, mz, port, true, Ground, Safe) : null;
+                        plan ??= HarborPlanner.Fit(map, mx, mz, port, false, Ground, Safe);
+                        plan ??= HarborPlanner.Fit(map, mx, mz, port, false, Ground, Safe, landingOnly: true);
+                        if (plan == null) { Debug.Log($"[Harbor] {port.id} {port.name}: no suitable site in this place"); continue; }
+                        plan.GradeTerrain(map, heights, min, span, mx, mz);
+                        districts.Add(plan);
+                        Debug.Log(FormattableString.Invariant($"[Harbor] {port.id} {port.name}: {plan.piers.Length} structures, minimum {plan.MinimumDepth(mx, mz, map.origin, step, res, Grid):F2} m"));
+                    }
+                };
+            var built = Build(WorldTerrain.SeedOf(world), st, hr, ar, blur, fs, p, () =>
             {
-                var island = IslandOf(world, i, st, key, dir);
-                p.value = 0.4f * ++done / all;   // asked for one by one
-                return island;
-            }));
+                var map = WorldTerrain.Compose(world, place, st, i =>
+                {
+                    var island = IslandOf(world, i, st, key, dir);
+                    p.value = 0.4f * ++done / all;   // asked for one by one
+                    return island;
+                });
+                if (channel.HasValue)
+                {
+                    if (channel.Value.TryDredge(map, out float end, out double volume))
+                        Debug.Log(FormattableString.Invariant($"[Quay] graded channel to naturally deep water at {end:F0} m, cut {volume:F0} m³"));
+                    else
+                        Debug.LogError("[Quay] the approach does not reach naturally deep water");
+                }
+                return map;
+            }, grade);
+            if (districts.Count > 0) built.harbors = districts.ToArray();
+            return built;
         }
 
         /// <summary>Worker thread: one island from its file, or made and written.</summary>
@@ -186,8 +261,20 @@ namespace SailingGame.World
             return map;
         }
 
-        static string PlaceFile(string dir, string key, WorldData world, WorldPlace place, MapGenSettings st) =>
-            Path.Combine(dir, $"place_{HashOf(key, world, WorldTerrain.IslandsIn(world, place, st), $"{place.island},{place.nodeX},{place.nodeZ}"):x16}.map");
+        static List<Port> NearbyPorts(WorldData world, WorldPlace place, MapGenSettings st)
+        {
+            float mx = WorldTerrain.X(place, st), mz = WorldTerrain.Z(place, st);
+            float limit = st.mapSize * st.worldScale * .5f - 420f;
+            return world.ports.FindAll(p => Mathf.Abs(p.site.x - mx) < limit && Mathf.Abs(p.site.z - mz) < limit);
+        }
+
+        static string PlaceFile(string dir, string key, WorldData world, WorldPlace place, MapGenSettings st, List<Port> ports)
+        {
+            var where = new StringBuilder($"{place.island},{place.nodeX},{place.nodeZ}");
+            foreach (var p in ports)
+                where.Append(FormattableString.Invariant($"|{p.id}:{p.island}:{p.site.x:R},{p.site.z:R}:{HarborPlanner.WantsLarge(world, p)}"));
+            return Path.Combine(dir, $"place_{HashOf(key, world, WorldTerrain.IslandsIn(world, place, st), where.ToString()):x16}.map");
+        }
 
         /// <summary>The islands go in by what they are made of, not by the world's seed: a saved world may come from an older
         /// generator than a new one of the same seed.</summary>
@@ -269,7 +356,7 @@ namespace SailingGame.World
                 var t = Stopwatch.StartNew();
                 var made = Make();
                 report.Append($"{isl.type} of {isl.radius * 2f / 1000f:F1} km, {made.map.islands.Count} islands in the square: made in {t.ElapsedMilliseconds} ms");
-                string file = PlaceFile(dir, "selftest", world, place, st);
+                string file = PlaceFile(dir, "selftest", world, place, st, NearbyPorts(world, place, st));
                 t.Restart();
                 string wrote = WriteGameCache(file, s, made);
                 report.Append($", {wrote}");

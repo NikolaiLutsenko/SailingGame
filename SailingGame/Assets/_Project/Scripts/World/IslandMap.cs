@@ -42,6 +42,8 @@ namespace SailingGame.World
         [Tooltip("Surface layers made from the ComfyUI textures (scene builder, MECHANICS.md M19.6), in this order: sand, " +
                  "grass, forest canopy, karst limestone, mud, reef, basalt, sandstone. Empty = plain procedural colours")]
         public TerrainLayer[] layerAssets = new TerrainLayer[0];
+        public GameObject quayPreviewModel;
+        public GameObject stoneQuaySegment, timberPierSegment, harborFittings;
         [Tooltip("Our one-pass terrain shader's material (SailingGame/IslandTerrain, made by IslandArtBuilder; PLAN_TerrainAAA.md " +
                  "step 1). Empty or without its texture arrays = URP Terrain/Lit (terrainMaterial). -terrainLegacy forces the old one")]
         public Material customTerrainMaterial;
@@ -122,6 +124,7 @@ namespace SailingGame.World
         class Built
         {
             public MapData map;
+            public HarborDistrict[] harbors;
             public float[,] heights;
             /// <summary>M6.13: the bots' sea chart — the shallowest ground (m) in each navRes² cell of navCell m, from the full heightmap.</summary>
             public float[] nav;
@@ -175,7 +178,7 @@ namespace SailingGame.World
         int iceMirrorRes;
         Texture2D aoTex, spotTex;
         Texture2D nrmTex;   // M19.18: the land's normals (Built.nrm)
-        Texture2D exposureTex;
+        Texture2D exposureTex, harborSurfTex;
         static readonly int WaterTexId = Shader.PropertyToID("_IslandMapTex");
         static readonly int WaterParamsId = Shader.PropertyToID("_IslandMapParams");
         static readonly int WaterParams2Id = Shader.PropertyToID("_IslandMapParams2");
@@ -260,6 +263,7 @@ namespace SailingGame.World
             Destroy(spotTex);
             Destroy(nrmTex);
             Destroy(exposureTex);
+            ClearHarborSurf();
             Destroy(hudMinimapTex);
             Destroy(controlTex);
             Destroy(customInstance);
@@ -1249,7 +1253,8 @@ namespace SailingGame.World
         public static bool NoFlora;
 
         static Built Build(int seed, MapGenSettings s, int hr, int ar, int seabedBlur, IslandFlora.Settings? flora, BuildProgress p = null,
-                           System.Func<MapData> make = null)   // null: a battle map of the seed
+                           System.Func<MapData> make = null,
+                           System.Action<MapData, float[,], float, float> grade = null)   // make null: a battle map of the seed
         {
             var t = Stopwatch.StartNew();
             p ??= new BuildProgress();
@@ -1291,6 +1296,7 @@ namespace SailingGame.World
                 for (int x = 0; x < hr; x++)
                     heights[z, x] = System.Math.Max(0f, System.Math.Min(1f, (detail.Height(map.origin + x * size / (hr - 1), wz) - minH) / span));
             });
+            grade?.Invoke(map, heights, minH, span);
             // v18 (GitHub #76, MECHANICS.md M19.30): needles of the rock detail — a sample more than one step (≈ 2.5 m,
             // 45° on every side) over all eight neighbours is cut to that. Only above +10 m: the shore and what a hull
             // touches stay the same as the arena's grid (NavChartOnly, CheckFine)
@@ -2291,6 +2297,7 @@ namespace SailingGame.World
         void Apply(Built b)
         {
             if (b == null) return;
+            ClearHarbors();
             if (SailingGame.AI.ArenaRunner.On) activeBuild = b;
             if (b.map.ice != null) { ApplyIce(b); return; }
             var t = Stopwatch.StartNew();
@@ -2625,6 +2632,7 @@ namespace SailingGame.World
 
         void DestroyTerrain()
         {
+            ClearHarbors();
             if (terrain != null) DestroyImmediate(terrain.gameObject);
             if (data != null) DestroyImmediate(data);
             if (waterTex != null) DestroyImmediate(waterTex);
@@ -2645,6 +2653,28 @@ namespace SailingGame.World
             Shader.SetGlobalVector(WaterParams2Id, Vector4.zero);
             Shader.SetGlobalVector(MirrorInfoId, Vector4.zero);
             Shader.SetGlobalVector("_SeabedCut", Vector4.zero);
+        }
+
+        internal void SetHarborSurf(IEnumerable<HarborDistrict> districts, float mx, float mz)
+        {
+            ClearHarborSurf();
+            var mask = HarborDistrict.BakeSurfMask(districts, mx, mz, out float x, out float z, out int res, out float step);
+            harborSurfTex = new Texture2D(res, res, TextureFormat.R8, false, true)
+            {
+                name = "Harbor Surf", hideFlags = HideFlags.DontSave,
+                wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
+            };
+            harborSurfTex.SetPixelData(mask, 0);
+            harborSurfTex.Apply(false, true);
+            Shader.SetGlobalTexture("_HarborSurfMask", harborSurfTex);
+            Shader.SetGlobalVector("_HarborSurfParams", new Vector4(x + Offset.x, z + Offset.z, 1f / step, res));
+        }
+
+        void ClearHarborSurf()
+        {
+            if (harborSurfTex != null) Destroy(harborSurfTex);
+            harborSurfTex = null;
+            Shader.SetGlobalVector("_HarborSurfParams", Vector4.zero);
         }
 
         bool UsableAssets()
