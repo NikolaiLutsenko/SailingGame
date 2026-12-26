@@ -52,6 +52,7 @@ namespace SailingGame.World
             if (cs == null || ds == null || !cs.isSupported || !ds.isSupported) return;
             capture = new Material(cs) { hideFlags = HideFlags.DontSave };
             draw = new Material(ds) { hideFlags = HideFlags.DontSave };
+            Core.LandDepth.Take(draw);
             Ok = true;
         }
 

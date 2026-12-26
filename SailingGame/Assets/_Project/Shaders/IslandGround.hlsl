@@ -413,6 +413,24 @@ uint GroundNeed(float3 positionOS, float2 pixel, float turn)
     return GroundKey((int)GroundWant(face), face, p);
 }
 
+// #351: the wood's own shade on the ground, by the map of its density. It falls away from the sun as far as the crowns are
+// high: a low sun lays it over the beach. In the wood as dark as before (GroundDark, chosen by eye);
+// outside darker, a number of its own, and from 90-130 m on: a tree stops casting by its own distance (157 m), and the beach
+// before it is nearer. 1 lit
+half WoodSun(float2 xz, half own, float viewDist)
+{
+    [branch] if (_WoodsPicture > 0.5) return 1.0h - smoothstep(0.1h, 0.75h, own) * (half)_FloraShade.w;
+    float2 off = _MainLightPosition.xz / max(_MainLightPosition.y, 0.12);
+    float wide = max(viewDist * 0.002, 5.0 * length(off)) * _ControlUV.x;   // the three reads run into one another
+    float2 gx = float2(wide, 0.0), gy = float2(0.0, wide);
+    half cover = (SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, (xz + off * 8.0) * _ControlUV.xy, gx, gy).b
+                + SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, (xz + off * 18.0) * _ControlUV.xy, gx, gy).b
+                + SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, (xz + off * 28.0) * _ControlUV.xy, gx, gy).b) / 3.0h;
+    half beyond = (half)smoothstep(90.0, 130.0, viewDist) * (1.0h - smoothstep(0.1h, 0.75h, own)), shade = smoothstep(0.1h, 0.75h, cover);
+    gWoodCast = 1.0h - shade * beyond * 0.8h;
+    return 1.0h - shade * (half)_FloraShade.w * (1.0h - beyond);
+}
+
 // bake: the surface alone as it looks from bakeDist m, into bakedA and bakedB (GroundBaked), no light. gPx, gPy: set first
 half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out half4 bakedB)
 {
@@ -731,7 +749,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
         sd.albedo *= 1.0h - cover * (half)_CanopyShade.y;
         // (the user: one shadow for the whole wood, by the map of its density, not tree by tree): at every distance,
         // under the far canopy's colour too; a tree's own shadow nearer lies in it
-        gSunShade = 1.0h - smoothstep(0.1h, 0.75h, crownShade) * (half)_FloraShade.w;
+        gSunShade = bake ? 1.0h : WoodSun(xz, crownShade, viewDist);
         // #333 (the user: spots for shadows to ≈ 500 m): where the trees' real shadows end the spots begin. Shifted
         // from the sun by the crown's lower and upper half, so a low sun draws them out
         half spotFade = (half)(_TreeSpot.x * smoothstep(0.0, 1.0, saturate((viewDist - _FloraShade.x) * _FloraShade.y))
@@ -856,8 +874,8 @@ half4 GroundBaked(Varyings i)
     sd.smoothness = a.a;
     sd.occlusion = b.r;
     sd.alpha = 1.0h;
-    gSunShade = 1.0h - smoothstep(0.1h, 0.75h, saturate(aoS.b) * green) * (half)_FloraShade.w;
     float viewDist = distance(i.positionWS, GetCameraPositionWS());
+    gSunShade = WoodSun(xz, saturate(aoS.b) * green, viewDist);
     float3 bumps = 0.0;
     half canopy = b.b * (half)smoothstep(250.0, 900.0, viewDist) * (1.0h - easy);
     [branch] if (canopy > 0.01h) GroundCanopy(xz, aoS, canopy, sd, bumps);

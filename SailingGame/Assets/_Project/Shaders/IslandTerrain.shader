@@ -218,7 +218,7 @@ Shader "SailingGame/IslandTerrain"
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BLENDING
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_BOX_PROJECTION
             #pragma multi_compile_fragment _ _REFLECTION_PROBE_ATLAS
-            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            // no _SCREEN_SPACE_OCCLUSION: it is for the ships (#351, Core/LandDepth)
             #pragma multi_compile_fragment _ _LIGHT_COOKIES
             #pragma multi_compile _ _LIGHT_LAYERS
             #pragma multi_compile _ _CLUSTER_LIGHT_LOOP

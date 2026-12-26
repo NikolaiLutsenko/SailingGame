@@ -7,6 +7,7 @@
 // M19.24 (PLAN_TerrainAAA 9.6): extra shade on the sun (1 = none) — the terrain sets it under the forest's crowns
 // beyond the real shadows' reach; the cliffs leave it at 1
 static half gSunShade = 1.0h;
+static half gWoodCast = 1.0h;   // #351: the wood's shade cast outside it (IslandGround, WoodSun): the darker of it and the real shadow, not both
 
 // URP's UniversalFragmentPBR (17.3) without debug display and clear coat, plus the clouds' shadow on the sun
 // (as ShipSurface / Ocean: the darker of the two shadows wins)
@@ -19,7 +20,7 @@ half4 TerrainFragmentPBR(InputData d, SurfaceData s)
     uint meshRenderingLayers = GetMeshRenderingLayer();
     Light mainLight = SunLight(d, aoFactor);
     half cloudShade = CloudShadow(d.positionWS);
-    mainLight.shadowAttenuation = min(mainLight.shadowAttenuation, cloudShade) * gSunShade;
+    mainLight.shadowAttenuation = min(min(mainLight.shadowAttenuation, cloudShade), gWoodCast) * gSunShade;
     mainLight.color *= CloudGapTint(cloudShade);
     MixRealtimeAndBakedGI(mainLight, d.normalWS, d.bakedGI);
     LightingData ld = CreateLightingData(d, s);

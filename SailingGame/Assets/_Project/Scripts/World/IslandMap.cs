@@ -2447,7 +2447,10 @@ namespace SailingGame.World
         Material CustomMaterial(Built b)
         {
             if (customInstance == null)
+            {
                 customInstance = new Material(customTerrainMaterial) { name = "Islands Terrain (runtime)", hideFlags = HideFlags.DontSave, enableInstancing = true };
+                Core.LandDepth.Take(customInstance);
+            }
             int ar = b.alpha != null ? b.alpha.GetLength(0) : b.control != null ? ControlRes(b.control) : alphamapResolution;   // the map's own (the menu's is smaller; a cached one has no alpha)
             if (controlTex == null || controlTex.width != ar)
             {

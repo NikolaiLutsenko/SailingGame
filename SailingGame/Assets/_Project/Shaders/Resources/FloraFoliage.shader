@@ -60,9 +60,10 @@ Shader "SailingGame/Foliage"
     // #333 (the user: "the change between the zones must not be sharp"): two levels of a plant dissolve into one another by
     // the distance of its foot — x, 1/width comes in, z, 1/width goes out (IslandFlora); all 0: no fade
     float4 _FloraFade;
+    float3 _FloraReach;   // #351 (IslandFlora.Reach): how many times farther a big plant changes at most, x to the lighter mesh, y to the picture; z m between the two
     half2 FloraFade(float3 foot, float size)
     {
-        float d = distance(foot, _WorldSpaceCameraPos) / clamp(size, 1.0, 2.0);   // a bigger tree changes further off (IslandFlora.Gather: the same)
+        float2 d = distance(foot, _WorldSpaceCameraPos) / clamp(size, 1.0, lerp(_FloraReach.yy, _FloraReach.xx, step(_FloraFade.xz, _FloraReach.zz)));   // a bigger tree changes further off (IslandFlora.Gather: the same)
         // every plant changes at its own distance within the band and quickly: the pixel pattern shows on a few at a time,
         // not on the whole wood. A smooth hash: the mesh's and the impostor's foot differ by a rounding
         float h = frac(dot(foot.xz, float2(0.1370, 0.0713))) * (1.0 - 0.15);
@@ -100,7 +101,7 @@ Shader "SailingGame/Foliage"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
-            #pragma multi_compile_fragment _ _SCREEN_SPACE_OCCLUSION
+            // no _SCREEN_SPACE_OCCLUSION: it is for the ships (#351, Core/LandDepth)
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "../WeatherFog.hlsl"

@@ -1181,6 +1181,7 @@ namespace SailingGame.Core
                 on = () => SailingGame.World.IslandFlora.SweepParts = SailingGame.World.IslandFlora.Part.None,
             });
             const SailingGame.World.IslandFlora.Part trees = SailingGame.World.IslandFlora.Part.NearTrees | SailingGame.World.IslandFlora.Part.MidTrees;
+            list.Add(new Step { name = "floraLandInSsao", off = () => LandDepth.On = false, on = () => LandDepth.On = true });
             list.Add(new Step { name = "floraShadowsPlants", off = () => SailingGame.World.IslandFlora.SweepNoPlantShadows = true, on = () => SailingGame.World.IslandFlora.SweepNoPlantShadows = false });
             list.Add(new Step { name = "floraShadowsStones", off = () => SailingGame.World.IslandFlora.SweepNoStoneShadows = true, on = () => SailingGame.World.IslandFlora.SweepNoStoneShadows = false });
             Parts("floraNear", SailingGame.World.IslandFlora.Part.NearTrees);
