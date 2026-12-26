@@ -181,24 +181,15 @@ namespace SailingGame.MapGen
             // or dropped a little, with soft cracks between — no square steps
             // M19.17 (the user: rocks of "different heights, different angles, sharp and gentle, with a different amount of
             // sharpness and stones on them"; heightmap 4097, 2.7 m a sample): every stretch of rock gets its own character
-            // from three slow noises, so no two walls are cut the same way:
+            // from slow noises, so no two walls are cut the same way:
             //   sharp  (≈ 350 m): smooth weathered faces … jagged crests and deep gullies;
-            //   tiers  (≈ 300 m): small steps (14 m) … big tiers (28 m);
             //   rubble (≈ 200 m): clean faces … faces broken into small plates (6 m) and chips
             float sharp = Smooth(-0.45f, 0.45f, Noise2D.Simplex(seed + 31, x / 350f, z / 350f));
-            float tiers = Smooth(-0.4f, 0.4f, Noise2D.Simplex(seed + 32, x / 300f, z / 300f));
             float rubble = Smooth(-0.4f, 0.5f, Noise2D.Simplex(seed + 33, x / 200f, z / 200f));
             // fractured plates (Voronoi polygons, never squares), the fine ones only where the stretch is broken
             float blocks = Plates(wx / 14f, wz / 14f, 1) * 1.8f
                          + rubble * (Plates(wx / 6f + 31f, wz / 6f, 2) * 1.1f + Plates(wx / 3.5f - 17f, wz / 3.5f, 4) * 0.35f);
-            // M19.16: walls break into ledges along the contours (beds and joints, as on the references), not into squares:
-            // flat benches, where the shader grows green, and steeper risers of bare rock. Only on walls and steep rock
             float wallShare = Smooth(0.75f, 1f, r);
-            // tiers in stretches, not on every wall: a slow noise (≈ 250 m) between 0.25 and 1
-            float ledgeK = Smooth(0.5f, 0.9f, r) * (0.25f + 0.75f * Smooth(-0.35f, 0.35f, Noise2D.Simplex(seed + 23, x / 250f, z / 250f)));
-            // M19.17: the beds dip — up to ≈ ±10° in a direction of their own per stretch — instead of following the contours
-            float dip = 55f * Noise2D.Simplex(seed + 34, x / 420f, z / 420f);
-            float Tiered(float hh) => (1f - tiers) * Ledges(hh, 14f) + tiers * Ledges(hh, 28f);
             // sharp stretches: ridged noise raised to a power (thin crests, wide gullies) and stronger
             float Crest(float p) => (float)Math.Pow(p, 1f + 1.6f * sharp);
             float crestAmp = 0.55f + 1.1f * sharp;
@@ -206,10 +197,21 @@ namespace SailingGame.MapGen
             switch (g)
             {
                 case RockRelief.Basalt:
-                    // knife ridges and gullies ≈ 50 m apart, jointed plates on them, lava-flow tiers
-                    d = 6f * crestAmp * (Crest(Noise2D.Ridged(seed + 1, wx / 30f, wz / 30f, 4)) - 0.4f) + blocks
-                      + ledgeK * 0.9f * Tiered(h + dip + 8f * Noise2D.Fbm(seed + 21, wx / 70f, wz / 70f, 2));
+                {
+                    // Signed simplex gives separate outcrops instead of ridges along the noise's zero contours.
+                    float CoastalShape() => Crest(Noise2D.Ridged(seed + 1, wx / 30f, wz / 30f, 4)) - 0.4f;
+                    float shape;
+                    if (h <= 16f)
+                        shape = CoastalShape();
+                    else
+                    {
+                        float noise = Noise2D.Fbm(seed + 1, x / 30f, z / 30f, 2);
+                        shape = Crest(Smooth(-0.58f, 0.72f, noise)) - 0.45f;
+                        if (h < 26f) shape = MapMath.Lerp(CoastalShape(), shape, Smooth(16f, 26f, h));
+                    }
+                    d = 6f * crestAmp * shape + blocks + RockLedge(x, z, wx, wz, h, r, 0.9f, 21);
                     break;
+                }
                 case RockRelief.Sandstone:
                 {
                     // strata: the slope as steps (≈ 3 units a bed) with blocky ledges
@@ -226,7 +228,7 @@ namespace SailingGame.MapGen
                     // karst: pinnacles and fluted crests ≈ 25 m apart, sharp dissolution pits between
                     float p = Noise2D.Ridged(seed + 3, wx / 18f, wz / 18f, 4);
                     d = 6.5f * crestAmp * (Crest(p * p) - 0.25f) + blocks * 0.8f
-                      + ledgeK * 0.8f * Tiered(h + dip + 9f * Noise2D.Fbm(seed + 22, wx / 70f, wz / 70f, 2));
+                      + RockLedge(x, z, wx, wz, h, r, 0.8f, 22);
                     break;
                 }
             }
@@ -239,7 +241,47 @@ namespace SailingGame.MapGen
             return d + wallRelief * wallShare;
         }
 
-        /// <summary>Benches and risers along the contours: the height offset that turns a slope into ledges `step` m high
+        float RockLedge(float x, float z, float wx, float wz, float height, float rockiness, float strength, ulong salt)
+        {
+            float rocky = Smooth(0.5f, 0.9f, rockiness);
+            if (rocky <= 0f) return 0f;
+
+            // Keep the existing detail by the water and blend into local ledges farther up the slope.
+            float inland = Smooth(12f, 24f, height);
+            float coastal = 0f;
+            if (inland < 1f)
+            {
+                float tiers = Smooth(-0.4f, 0.4f, Noise2D.Simplex(seed + 32, x / 300f, z / 300f));
+                float ledgeK = 0.25f + 0.75f * Smooth(-0.35f, 0.35f, Noise2D.Simplex(seed + 23, x / 250f, z / 250f));
+                float dip = 55f * Noise2D.Simplex(seed + 34, x / 420f, z / 420f);
+                float hh = height + dip + (salt == 21 ? 8f : 9f) * Noise2D.Fbm(seed + salt, wx / 70f, wz / 70f, 2);
+                coastal = rocky * ledgeK * strength * ((1f - tiers) * Ledges(hh, 14f) + tiers * Ledges(hh, 28f));
+                if (inland == 0f) return coastal;
+            }
+
+            // The interval only locates a candidate. Its centre and width vary, and its height offset
+            // and slope return to zero before either edge of the interval.
+            const float interval = 52f;
+            float warped = height + 34f * Noise2D.Simplex(seed + 34, x / 170f, z / 170f);
+            int band = (int)Math.Floor(warped / interval);
+            ulong hash = MapHash.Hash(seed + salt, (ulong)(uint)band);
+            float center = 12f + 28f * ((hash & 0xFFFF) / 65535f);
+            float width = 5f + 6f * (((hash >> 16) & 0xFFFF) / 65535f);
+            float delta = warped - band * interval - center;
+            float ledge = 0f;
+            if (Math.Abs(delta) < width)
+            {
+                float shiftX = ((hash >> 32) & 0xFFFF) / 2048f;
+                float shiftZ = ((hash >> 48) & 0xFFFF) / 2048f;
+                float patch = Smooth(0.03f, 0.46f, Noise2D.Simplex(seed + 23, wx / 95f + shiftX, wz / 95f + shiftZ));
+                float depth = 4f + 5f * (((hash >> 32) & 0xFFFF) / 65535f);
+                ledge = patch * depth * (Smooth(-0.22f * width, 0.22f * width, delta) - Smooth(-width, width, delta));
+            }
+
+            return MapMath.Lerp(coastal, strength * rocky * ledge, inland);
+        }
+
+        /// <summary>Coastal benches and risers: the height offset that turns a slope into ledges `step` m high
         /// (flat for 55 % of each step, a steep riser over the rest), centred so the slope keeps its mean height.</summary>
         static float Ledges(float hh, float step)
         {
