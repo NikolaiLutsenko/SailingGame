@@ -87,6 +87,18 @@ namespace SailingGame.UI
             new Binding("clouds.show", "Показувати хмари", "toggle", 0f, 1f,
                 () => WeatherClouds.Instance != null ? (WeatherClouds.Instance.show ? 1f : 0f) : (float?)null,
                 v => WeatherClouds.Instance.show = v > 0.5f),
+            new Binding("ground.baked", "Земля: запечена", "toggle", 0f, 1f, () => World.GroundBake.On ? 1f : 0f, v => World.GroundBake.On = v > 0.5f),
+            new Binding("ground.pace", "Запікання за кадр, квадратів", "slider", 2f, 48f, () => World.GroundBake.PerFrame, v => World.GroundBake.PerFrame = Mathf.RoundToInt(v)),
+            new Binding("ground.live", "Показати каскади кольорами (червоне — стіні бракує квадрата)", "toggle", 0f, 1f, () => World.GroundBake.ShowLive ? 1f : 0f, v => World.GroundBake.ShowLive = v > 0.5f),
+            new Binding("ground.seabed", "Дно під водою: спрощене", "toggle", 0f, 1f, () => World.GroundBake.SeabedEasy > 0 ? 1f : 0f, v => World.GroundBake.SeabedEasy = v > 0.5f ? 7 : 0),
+            new Binding("ground.shade", "Тіні гір: пласкі", "toggle", 0f, 1f, () => World.LandShade.On ? 1f : 0f, v => World.LandShade.On = v > 0.5f),
+            new Binding("ground.shadeDepth", "Тінь гори: сила (0,9 — було)", "slider", 0.8f, 1f, () => World.LandShade.Depth, v => World.LandShade.Depth = v),
+            new Binding("ground.skyHidden", "Тінь гори: сонячний бік неба закрито", "slider", 0f, 1f, () => World.LandShade.SkyHidden, v => World.LandShade.SkyHidden = v),
+            new Binding("ground.skySide", "Тінь гори: яка частина неба закрита", "slider", 0.2f, 0.6f, () => World.LandShade.SkySide, v => World.LandShade.SkySide = v),
+            new Binding("ground.mesh", "Похибка сітки островів, % висоти екрана", "slider", 0.2f, 2f,
+                () => World.IslandMap.MeshErrorTry > 0f ? World.IslandMap.MeshErrorTry : Core.GameSettings.IslandDetail * 0.1f,
+                v => { World.IslandMap.MeshErrorTry = v; World.IslandMap.Instance?.ApplyPixelError(); }),
+            new Binding("ground.distance", "Відстань біля курсора", "toggle", 0f, 1f, () => World.GroundBake.ShowDistance ? 1f : 0f, v => World.GroundBake.ShowDistance = v > 0.5f),
             new Binding("wind.speed", "Швидкість вітру, м/с", "slider", 0f, 25f, ReadWindSpeed, ApplyWindSpeed)
         }.ToArray();
 

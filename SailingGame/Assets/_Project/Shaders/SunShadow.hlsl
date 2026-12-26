@@ -1,5 +1,6 @@
 #ifndef SAILING_SUN_SHADOW
 #define SAILING_SUN_SHADOW
+#include "WeatherFog.hlsl"
 // The sun's shadow read only where there can be one (after URP's Lighting.hlsl)
 
 // The sun's soft shadow at a point within its reach: plain reads of the map spread over a disk, instead of URP's 16 with
@@ -48,11 +49,14 @@ half SunShadowSoft(float4 shadowCoord, float3 positionWS)
 
 // GetMainLight(InputData, …) of URP with that. Past the shadows' reach URP answers "lit" only after all the soft shadow's
 // taps (M8.5): none are taken there
+static half gLandShade = 1.0h;   // the hill's shade SunLight has read
 Light SunLight(InputData d, AmbientOcclusionFactor ao)
 {
     Light light = GetMainLight();
     [branch] if (!(BEYOND_SHADOW_FAR(d.shadowCoord)))
         light.shadowAttenuation = lerp(SunShadowSoft(d.shadowCoord, d.positionWS), 1.0h, GetMainLightShadowFade(d.positionWS));
+    gLandShade = LandShade(d.positionWS);
+    light.shadowAttenuation = min(light.shadowAttenuation, gLandShade);
 #if defined(_SCREEN_SPACE_OCCLUSION) && !defined(_SURFACE_TYPE_TRANSPARENT)
     light.color *= ao.directAmbientOcclusion;
 #endif
@@ -83,6 +87,7 @@ Light SunLightLeaves(InputData d, AmbientOcclusionFactor ao)
         light.shadowAttenuation = lerp(lit, 1.0h, GetMainLightShadowFade(d.positionWS));
     }
 #endif
+    light.shadowAttenuation = min(light.shadowAttenuation, LandShade(d.positionWS));
 #if defined(_SCREEN_SPACE_OCCLUSION) && !defined(_SURFACE_TYPE_TRANSPARENT)
     light.color *= ao.directAmbientOcclusion;
 #endif

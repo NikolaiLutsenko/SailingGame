@@ -17,7 +17,7 @@ namespace SailingGame.Core
     /// difference between a step and the full scene next to it is what that part costs. Added by PerfMonitor.
     /// Keep the camera still while it runs (~4.5 min; the time left is on the screen); any key in the menu does not stop it, Ctrl+F3 again does.
     /// </summary>
-    public class PerfSweep : MonoBehaviour
+    public partial class PerfSweep : MonoBehaviour
     {
         [Tooltip("Seconds after a switch before measuring (the frame settles)")]
         public float settle = 1f;

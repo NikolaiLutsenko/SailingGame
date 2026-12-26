@@ -271,6 +271,13 @@ namespace SailingGame.World
                 // #250: -sweepFleetView - the sweep with the fleets in the view (PerfSweep.FleetBench)
                 else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-sweepFleetView") >= 0)
                     yield return sweep.FleetBench();
+                // #336: -terrainBench - the land alone, in flight from 2 km off to over it and part by part (PerfSweep.Terrain.cs)
+                else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-terrainBench") >= 0)
+                {
+                    var land = FindFirstObjectByType<Terrain>();
+                    if (land != null && FindIsland(land, out Vector3 centre, out _, out Vector3 shore, out _))
+                        yield return sweep.TerrainBench(land, shore, centre, Arg("-captureTag", "terrain"));
+                }
                 // #137: -sweepIsland 100,700,a400 - the sweep from fixed views of the largest island, a frame of each saved
                 // (PerfSweep.ViewBench). A number: from a deck (8 m up) so many metres off the shore; aN: from the air,
                 // N m off the shore and 0.6 N up

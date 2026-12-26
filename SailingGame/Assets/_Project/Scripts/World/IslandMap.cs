@@ -55,8 +55,6 @@ namespace SailingGame.World
         public int heightmapResolution = 4097;   // M19.17: was 2049 (5.5 m a sample) — 2.7 m, so the rock's ledges and plates fit
         [Tooltip("Surface layer weights: texels across the whole map")]
         public int alphamapResolution = 1024;
-        [Tooltip("Terrain LOD error in pixels: more = cheaper, coarser far away")]
-        public float pixelError = 4f;
         [Tooltip("Sea-floor layers blend this many texels each way under water (soft sand → mud, no hard edge seen through the water)")]
         public int seabedBlur = 3;
 
@@ -78,11 +76,23 @@ namespace SailingGame.World
         public static event System.Action<IslandMap> Changed;
 
         Terrain terrain;
+        /// <summary>The islands' terrain; null with none (GroundBake).</summary>
+        internal Terrain Land => terrain;
 
-        /// <summary>The terrain's LOD error: pixelError × the player's islands detail (M11.7, #86).</summary>
+        /// <summary>#336, for the check panel: the mesh's error instead of the player's setting, % of the screen's height; 0: none.</summary>
+        internal static float MeshErrorTry;
+        int meshErrorHeight;
+
+        void Update()
+        {
+            if (Screen.height != meshErrorHeight) ApplyPixelError();   // the error is a share of the screen
+        }
+
+        /// <summary>The terrain's LOD error by the player's islands detail (M11.7, #86).</summary>
         public void ApplyPixelError()
         {
-            if (terrain != null) terrain.heightmapPixelError = pixelError * Core.GameSettings.IslandDetail;
+            meshErrorHeight = Screen.height;
+            if (terrain != null) terrain.heightmapPixelError = Screen.height * (MeshErrorTry > 0f ? MeshErrorTry * 0.01f : Core.GameSettings.IslandDetail * 0.001f);
         }
         TerrainData data;
         TerrainLayer[] layers;

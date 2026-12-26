@@ -1,0 +1,30 @@
+// #336: how high the hills' shade stands over every point of the map (World/LandShade): the greatest, over all the ground
+// toward the sun, of its height less the ray's fall on the way. Each pass doubles the way looked over, so 11 do the whole map.
+#pragma kernel First
+#pragma kernel Double
+
+Texture2D<float> _Heights;
+Texture2D<float> _From;
+RWTexture2D<unorm float> _To;
+SamplerState sampler_LinearClamp;
+float4 _Way;     // xy: the step toward the sun, texels; z: the ray's rise over it, of the land's whole height; w: texels a side
+float4 _Land;    // x: the height map's value to 0 … 1; y: its texels a side
+
+float At(Texture2D<float> t, float2 texel, float2 id, float k)
+{
+    float2 at = id + 0.5 + texel;
+    if (any(at < 0.0) || any(at > _Way.w)) return 0.0;   // past the map: no hills
+    return t.SampleLevel(sampler_LinearClamp, at * k / _Way.w + (k < 1.0 ? 0.5 / _Land.y : 0.0), 0);
+}
+
+[numthreads(8, 8, 1)]
+void First(uint3 id : SV_DispatchThreadID)
+{
+    _To[id.xy] = saturate(At(_Heights, _Way.xy, id.xy, 1.0 - 1.0 / _Land.y) * _Land.x - _Way.z);
+}
+
+[numthreads(8, 8, 1)]
+void Double(uint3 id : SV_DispatchThreadID)
+{
+    _To[id.xy] = saturate(max(_From.Load(int3(id.xy, 0)), At(_From, _Way.xy, id.xy, 1.0) - _Way.z));
+}

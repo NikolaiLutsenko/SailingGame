@@ -46,6 +46,9 @@ Shader "SailingGame/Splinter"
             #pragma multi_compile_fragment _ _SHADOWS_SOFT _SHADOWS_SOFT_LOW _SHADOWS_SOFT_MEDIUM _SHADOWS_SOFT_HIGH
             #pragma multi_compile_fog
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #define LAND_SHADE_SAMPLER sampler_LinearClamp
+            #include "WeatherFog.hlsl"
+            #include "LandSky.hlsl"
 
             struct Attributes
             {
@@ -79,7 +82,9 @@ Shader "SailingGame/Splinter"
                 NearFadeClip(i.positionCS, i.positionWS);
                 float3 n = normalize(i.normalWS);
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS));
-                half3 light = sun.color * (saturate(dot(n, sun.direction)) * sun.shadowAttenuation) + SampleSH(n);
+                half landShade = LandShade(i.positionWS);
+                sun.shadowAttenuation = min(sun.shadowAttenuation, landShade);
+                half3 light = sun.color * (saturate(dot(n, sun.direction)) * sun.shadowAttenuation) + LandSkyLight(SampleSH(n), n, landShade);
                 half3 col = i.color.rgb * light;
                 col = MixFog(col, i.fog);
                 // Never a NaN or a blinding value into the bloom

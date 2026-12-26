@@ -1655,6 +1655,7 @@ namespace SailingGame.World
             using var perf = PerfTimer.Measure("Flora");
             if (protos == null) Build();
             Shader.SetGlobalFloat(WoodsPictureId, Core.GameSettings.Trees ? 0f : 1f);   // IslandTerrain.shader: the woods' picture for the trees
+            if (SweepBareLand && !SweepRocks) return;   // not gathered either: its hitches (#342) are not the land's
             if (FarWoods.Asked && !farBaked)
             {
                 farBaked = true;
@@ -1673,7 +1674,7 @@ namespace SailingGame.World
                 Gather(cam, cp);
             }
             Draw();
-            if (nearGrass && !SweepHidden) Grass(cp);
+            if (nearGrass && !SweepHidden && !SweepBareLand) Grass(cp);
         }
 
         // ------------------------------------------------------------------ grass near the camera (M19.24, 9.5)
@@ -2188,13 +2189,15 @@ namespace SailingGame.World
 
         /// <summary>PerfSweep: the flora (meshes, impostors) or its shadows left out, to measure what they cost.</summary>
         public static bool SweepHidden, SweepImpostorsHidden, SweepNoShadows;
+        /// <summary>#336, the land's bench: no plants, no picture of them; with SweepRocks the stones and cliffs alone.</summary>
+        public static bool SweepBareLand, SweepRocks;
 
         void Draw()
         {
             if (SweepHidden) return;
-            if (!SweepImpostorsHidden) imp?.Draw(gameObject.layer);
-            if (shadowLods > 0 && !SweepNoShadows) imp?.DrawShadows(gameObject.layer);
-            for (int p = 0; p < ProtoCount; p++)
+            if (!SweepImpostorsHidden && !SweepBareLand) imp?.Draw(gameObject.layer);
+            if (shadowLods > 0 && !SweepNoShadows && !SweepBareLand) imp?.DrawShadows(gameObject.layer);
+            for (int p = SweepBareLand ? RockBase : 0; p < ProtoCount; p++)
                 for (int l = 0; l < 3; l++)
                 {
                     int n = counts[p * 3 + l], bare = bareCounts[p * 3 + l];

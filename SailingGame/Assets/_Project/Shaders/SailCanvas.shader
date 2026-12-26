@@ -322,6 +322,7 @@ Shader "SailingGame/SailCanvas"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
             #include "WeatherFog.hlsl"
+            #include "LandSky.hlsl"
             #include "NightGlow.hlsl"
 
             float _SailNoGlobalShadow;   // #265: 1 = the sails take no sun shadow from the global map (the lowest shadow setting)
@@ -743,6 +744,7 @@ Shader "SailingGame/SailCanvas"
                     }
                     #endif
                 }
+                half landShade = LandShade(posWS);
                 half cloudShade = CloudShadow(posWS);
                 light.color *= CloudGapTint(cloudShade);
                 // Everything below is continuous in the angle to the sun: a bellied sail turns from facing the sun to
@@ -756,7 +758,7 @@ Shader "SailingGame/SailCanvas"
                 half3 castFloor = shadowFloor * (firstLayer * secondLayer);
                 half3 castLight = lerp(castFloor, half3(1, 1, 1), shadow);
                 half3 cloudLight = lerp(shadowFloor, half3(1, 1, 1), cloudShade);
-                half3 atten = min(castLight, cloudLight) * light.distanceAttenuation;
+                half3 atten = min(castLight, cloudLight) * (light.distanceAttenuation * landShade);   // no floor behind a hill: no sun leaks through it as through a sail
                 // Thin cloth: the lit side reflects, the far side receives what gets through
                 float thickness = 1.0 + 1.2 * doubled;
                 half trans = _Translucency * exp(-(thickness - 1.0) * 1.1);
@@ -784,10 +786,10 @@ Shader "SailingGame/SailCanvas"
                 // Sky light on this side, and a little through the cloth from the other
                 // (the side away from the sun sees less sky: the sail's own body and the rig block part of it)
                 half shade = lerp(_ShadeSide, 1.0, sunlitSide);
-                half3 ambient = (SampleSH(N) * albedo * shade + SampleSH(-N) * albedo * _TransColor.rgb * (trans * 0.3)) * _SkyLight;
+                half3 ambient = (LandSkyLight(SampleSH(N), N, landShade) * albedo * shade + LandSkyLight(SampleSH(-N), -N, landShade) * albedo * _TransColor.rgb * (trans * 0.3)) * _SkyLight;
                 // Sky fill can wash out cast shadows on either side of the canvas.
                 half sunlight = saturate(max(light.color.r, max(light.color.g, light.color.b)) * light.distanceAttenuation);
-                half maskedSky = (1.0 - shadow) * cloudShade * sunlight;
+                half maskedSky = (1.0 - shadow) * cloudShade * landShade * sunlight;
                 half skyAbsorption = lerp(0.30, 0.10, sunlitSide);
                 color += ambient * (1.0 - skyAbsorption * shadowDepth * maskedSky);
                 color *= 1.0h - SailBackDim * backW;

@@ -41,6 +41,9 @@ Shader "SailingGame/ScorchMark"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #define LAND_SHADE_SAMPLER sampler_LinearClamp
+            #include "WeatherFog.hlsl"
+            #include "LandSky.hlsl"
             #include "FireCommon.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
@@ -176,7 +179,9 @@ Shader "SailingGame/ScorchMark"
                 // Light on the surface's own normal (deck, bulwark, side)
                 float3 surfaceN = normalize(cross(ddy(positionWS), ddx(positionWS)));
                 Light sun = GetMainLight(TransformWorldToShadowCoord(positionWS));
-                half3 light = sun.color * (saturate(dot(surfaceN, sun.direction)) * sun.shadowAttenuation) + SampleSH(surfaceN);
+                half landShade = LandShade(positionWS);
+                sun.shadowAttenuation = min(sun.shadowAttenuation, landShade);
+                half3 light = sun.color * (saturate(dot(surfaceN, sun.direction)) * sun.shadowAttenuation) + LandSkyLight(SampleSH(surfaceN), surfaceN, landShade);
                 half3 lit = col * light;
                 // Embers glowing in the cracks of the charcoal while the fire is alight, breathing
                 float flicker = 0.6 + 0.4 * Noise3(float3(p.xy * 3.0, _Time.y * 1.7) + seed * 3.0);

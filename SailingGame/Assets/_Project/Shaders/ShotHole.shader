@@ -42,6 +42,9 @@ Shader "SailingGame/ShotHole"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #define LAND_SHADE_SAMPLER sampler_LinearClamp
+            #include "WeatherFog.hlsl"
+            #include "LandSky.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _HoleColor;
@@ -154,7 +157,9 @@ Shader "SailingGame/ShotHole"
 
                 // Light: sun with shadows plus sky, on the hull side's normal
                 Light sun = GetMainLight(TransformWorldToShadowCoord(positionWS));
-                half3 light = sun.color * (saturate(dot(holeN, sun.direction)) * sun.shadowAttenuation) + SampleSH(holeN);
+                half landShade = LandShade(positionWS);
+                sun.shadowAttenuation = min(sun.shadowAttenuation, landShade);
+                half3 light = sun.color * (saturate(dot(holeN, sun.direction)) * sun.shadowAttenuation) + LandSkyLight(SampleSH(holeN), holeN, landShade);
                 half3 lit = col * light;
                 float fog = ComputeFogFactor(TransformWorldToHClip(positionWS).z);
                 lit = MixFog(lit, fog);

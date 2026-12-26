@@ -146,6 +146,7 @@ Shader "SailingGame/ShipSurface"
             };
 
             #include "SunShadow.hlsl"
+            #include "LandSky.hlsl"
 
             // How open to the air this pixel is (the baked AO), 1 = open: lanterns, flashes and fires cast no shadows, so their
             // light went through the deck into the holds and cabins under it. MECHANICS.md -> M17.15
@@ -181,10 +182,10 @@ Shader "SailingGame/ShipSurface"
                 half keep = lerp(1.0h, _ShadowSkyKeep, s.metallic) * (1.0h - toSun);
                 half sunOcc = lerp(1.0h, mainLight.shadowAttenuation, 1.0h - keep);
                 half NoV = saturate(dot(d.normalWS, d.viewDirectionWS));
-                half3 indirectDiffuse = d.bakedGI * aoFactor.indirectAmbientOcclusion;
+                half3 indirectDiffuse = LandSkyLight(d.bakedGI, d.normalWS, gLandShade) * aoFactor.indirectAmbientOcclusion;
                 half3 indirectSpecular = GlossyEnvironmentReflection(R, d.positionWS, brdf.perceptualRoughness, 1.0h,
                                                                      d.normalizedScreenSpaceUV)
-                                       * aoFactor.indirectAmbientOcclusion * sunOcc;
+                                       * aoFactor.indirectAmbientOcclusion * sunOcc * LandSkyMirror(R, gLandShade);
                 ld.giColor = EnvironmentBRDF(brdf, indirectDiffuse, indirectSpecular, Pow4(1.0h - NoV));
 
                 BRDFData noClearCoat = (BRDFData)0;

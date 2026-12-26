@@ -46,6 +46,8 @@ Shader "SailingGame/ShipFire"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "FireCommon.hlsl"
+            #define LAND_SHADE_SAMPLER sampler_LinearClamp
+            #include "WeatherFog.hlsl"
 
             TEXTURE2D(_MainTex);
             SAMPLER(sampler_MainTex);
@@ -84,6 +86,7 @@ Shader "SailingGame/ShipFire"
                 float4 uv         : TEXCOORD0;
                 float blend       : TEXCOORD1;
                 float fogCoord    : TEXCOORD2;
+                half landShade    : TEXCOORD3;
             };
 
             Varyings vert(Attributes v)
@@ -117,6 +120,7 @@ Shader "SailingGame/ShipFire"
                 o.uv = v.uv;
                 o.blend = v.data.x;
                 o.fogCoord = ComputeFogFactor(o.positionCS.z);
+                o.landShade = LandShade(p);
                 return o;
             }
 
@@ -142,6 +146,7 @@ Shader "SailingGame/ShipFire"
 
                 // Smoke: dark, lit by the sun and the sky, and from below by the flame (where it is hot)
                 Light sun = GetMainLight();
+                sun.color *= i.landShade;
                 half3 sky = SampleSH(half3(0, 1, 0));
                 half3 smokeCol = _SmokeColor.rgb * (sun.color * 0.6 + sky);
                 smokeCol += BlackbodyColor(1400.0) * _FireLight * saturate(heat * 3.0) * _SmokeColor.rgb;

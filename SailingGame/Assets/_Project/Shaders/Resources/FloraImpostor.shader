@@ -302,6 +302,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
                 // #295: the shadow map at the plant (the quad's point; impostors cast none themselves, so no acne), faded
                 // out toward the shadow distance as URP fades it on the meshes
                 Light sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
+                sun.shadowAttenuation = min(sun.shadowAttenuation, LandShade(i.positionWS));
                 half height = (half)saturate(i.crown.z + i.crown.w * sqrt(saturate(1.0 - dot(i.crown.xy, i.crown.xy))));
                 half3 diffuse = albedo * (0.96h * FloraTops(height, FloraShadowGone(i.positionWS)));
                 // (no sun.distanceAttenuation: it comes from the per-object unity_LightData, which a procedural draw never gets —

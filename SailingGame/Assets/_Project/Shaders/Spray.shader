@@ -39,6 +39,7 @@ Shader "SailingGame/Spray"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #define LAND_SHADE_SAMPLER sampler_LinearClamp
             #include "WeatherFog.hlsl"
 
             CBUFFER_START(UnityPerMaterial)
@@ -120,6 +121,7 @@ Shader "SailingGame/Spray"
             #else
                 o.shadow = rt;
             #endif
+                o.shadow = min(o.shadow, LandShade(o.positionWS));
                 return o;
             }
 

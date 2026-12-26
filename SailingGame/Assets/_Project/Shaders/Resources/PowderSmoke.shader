@@ -5,6 +5,8 @@ Shader "Hidden/SailingGame/PowderSmoke"
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+    #define LAND_SHADE_SAMPLER sampler_LinearClamp
+    #include "../WeatherFog.hlsl"
 
     #define MAX_REGIONS 24
     float4 _PowderRect[MAX_REGIONS];
@@ -153,6 +155,7 @@ Shader "Hidden/SailingGame/PowderSmoke"
         // The same density both hides what is behind the smoke and puts its interior in shadow.
         Light sun = GetMainLight();
         float3 mean = moment / max(weight, 0.001);
+        sun.color *= LandShade(centre.xyz + right * (mean.x * extent.x) + float3(0, mean.y * extent.y, 0) + along * (mean.z * extent.z));   // in a hill's shade
         float here = DensityAt(mean, region);
         float3 toSun = float3(dot(sun.direction, right), sun.direction.y, dot(sun.direction, along)) / extent;
         float shadowDistance = clamp(0.15 * min(extent.x, min(extent.y, extent.z)), 0.38, 2.1);

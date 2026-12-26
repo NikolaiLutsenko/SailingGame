@@ -48,6 +48,7 @@ Shader "SailingGame/GunSmoke"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "FireCommon.hlsl"
+            #define LAND_SHADE_SAMPLER sampler_LinearClamp
             #include "WeatherFog.hlsl"
             #include "NightGlow.hlsl"
             #include "OceanCommon.hlsl"
@@ -121,6 +122,7 @@ Shader "SailingGame/GunSmoke"
                 float3 glowDir    : TEXCOORD5;   // where most of it comes from, × its brightness
                 float4 tileRollAndThin : TEXCOORD6;
                 nointerpolation float4 centerWS : TEXCOORD7;
+                half landShade    : TEXCOORD8;   // 0 in a hill's shade
             };
 
             #if defined(UNITY_PARTICLE_INSTANCING_ENABLED)
@@ -186,6 +188,7 @@ Shader "SailingGame/GunSmoke"
                 }
                 o.glow = (half3)min(glow, 12.0);
                 o.glowDir = dir;
+                o.landShade = LandShade(o.positionWS);
                 return o;
             }
 
@@ -311,6 +314,7 @@ Shader "SailingGame/GunSmoke"
                 alpha *= smoothstep(0.002, 0.014, alpha);
                 float3 toCam = GetWorldSpaceNormalizeViewDir(i.positionWS);
                 Light sun = GetMainLight();
+                sun.color *= i.landShade;
                 half3 tint = lerp(_DustTint.rgb, _Tint.rgb, i.color.g);
                 [branch] if ((_GunSmokeOptimization & GUN_SMOKE_LOW_DETAIL) != 0 && _SingleJet > 0.5h)
                 {

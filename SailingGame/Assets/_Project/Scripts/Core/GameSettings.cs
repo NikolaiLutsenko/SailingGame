@@ -26,11 +26,13 @@ namespace SailingGame.Core
         public static readonly float[] RippleReaches = { 300f, -1f };
 
         /// <summary>
-        /// The islands' detail (#86): how many times coarser the terrain's mesh is than IslandMap.pixelError — low, medium,
-        /// high. Bench by the volcano, GTX 1050 Ti: medium −9…−11 ms of the GPU; close up the same, far away the shore line
-        /// and some rocks change (the user, 2026-12-13).
+        /// The islands' detail (#86, #336): how far the terrain's mesh may be off its true shape on the screen, thousandths of
+        /// the screen's height — one for each graphics preset, low to high (the user, 2026-12-26; 4 and 12 px before). Close up
+        /// the same, far away the outlines and the shore line change, at once when a patch changes its mesh.
         /// </summary>
-        public static readonly int[] IslandCoarseness = { 3, 2, 1 };
+        public static readonly int[] IslandMeshErrors = { 10, 8, 6, 4 };
+        /// <summary>The islands' baked ground: the memory of its pages, MB (World/GroundBake).</summary>
+        public static readonly int[] GroundPools = { 160, 320 };
 
         /// <summary>
         /// The ships in the sea's mirror (#165): 0 = none (the sky under them, as before), 2 = SSR: the real ship read from the
@@ -59,7 +61,7 @@ namespace SailingGame.Core
 
         const string VolumeKey = "Settings.Volume", VSyncKey = "Settings.VSync", FrameRateKey = "Settings.FrameRate",
             AntiAliasingKey = "Settings.AntiAliasing",
-            TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap", IslandKey = "Settings.IslandCoarseness",
+            TextureKey = "Settings.TextureSize", PrepareMapKey = "Settings.PrepareNextMap", IslandKey = "Settings.IslandMeshError", GroundKey = "Settings.GroundPool",
             SeaAnisoKey = "Settings.SeaAniso", RestAnisoKey = "Settings.RestAniso", RippleKey = "Settings.RippleReach",
             ShipMirrorKey = "Settings.ShipMirror", IslandMirrorKey = "Settings.IslandMirror",
             SmokeQualityKey = "Settings.SmokeQuality", ShadowQualityKey = "Settings.ShadowQuality", SmokeMirrorKey = "Settings.SmokeMirror",
@@ -75,7 +77,7 @@ namespace SailingGame.Core
         static bool ignored, capture;
         static int capturePreset;   // #333: -capturePreset 1..4, 0 = none
         static bool prepareNextMap = true, showCrew = true;
-        static int islandCoarseness = 1;
+        static int islandMesh = 4, groundPool = 320;
         static bool trees = true;
         static bool? treesOverride;
         static int shipMirror = DefaultShipMirror, islandMirror = DefaultIslandMirror;
@@ -233,11 +235,18 @@ namespace SailingGame.Core
             }
         }
 
-        /// <summary>The islands' mesh: IslandMap.pixelError × this. At once on the terrain there is.</summary>
+        /// <summary>The islands' mesh, one of IslandMeshErrors. At once on the terrain there is.</summary>
         public static int IslandDetail
         {
-            get => islandCoarseness;
-            set { islandCoarseness = value; PlayerPrefs.SetInt(IslandKey, value); World.IslandMap.Instance?.ApplyPixelError(); }
+            get => islandMesh;
+            set { islandMesh = value; PlayerPrefs.SetInt(IslandKey, value); World.IslandMap.Instance?.ApplyPixelError(); }
+        }
+
+        /// <summary>One of GroundPools: the bigger keeps all a view asks for sharp and the last view for a turn back. At once, the ground is baked anew.</summary>
+        public static int GroundPool
+        {
+            get => groundPool;
+            set { groundPool = value; PlayerPrefs.SetInt(GroundKey, value); }
         }
 
         /// <summary>To the disk now, not at the game's exit (which a crash would skip).</summary>
@@ -284,7 +293,7 @@ namespace SailingGame.Core
                         restAniso == preset.OtherAniso && shadowQuality == preset.Shadows && smokeMirror == preset.SmokeReflection &&
                         rippleReach == 300f && shipMirror == mirror && islandMirror == mirror &&
                         smokeQuality == (low ? LowSmoke : HighSmoke) && showCrew == !low &&
-                        islandCoarseness == (number == GraphicsPresets.Medium || low ? 3 : 1))
+                        islandMesh == preset.IslandMesh && groundPool == preset.GroundPool)
                         return number;
                 }
                 return GraphicsPresets.Free;
@@ -307,7 +316,8 @@ namespace SailingGame.Core
                 PlayerPrefs.SetInt(SmokeMirrorKey, smokeMirror);
                 PlayerPrefs.SetInt(ShipMirrorKey, shipMirror);
                 PlayerPrefs.SetInt(IslandMirrorKey, islandMirror);
-                PlayerPrefs.SetInt(IslandKey, islandCoarseness);
+                PlayerPrefs.SetInt(IslandKey, islandMesh);
+                PlayerPrefs.SetInt(GroundKey, groundPool);
                 PlayerPrefs.SetInt(ShowCrewKey, showCrew ? 1 : 0);
                 PlayerPrefs.SetFloat(RippleKey, rippleReach);
             }
@@ -344,7 +354,8 @@ namespace SailingGame.Core
             shadowQuality = preset.Shadows;
             smokeQuality = low ? LowSmoke : HighSmoke;
             smokeMirror = preset.SmokeReflection;
-            islandCoarseness = number == GraphicsPresets.Medium || low ? 3 : 1;
+            islandMesh = preset.IslandMesh;
+            groundPool = preset.GroundPool;
             showCrew = !low;
             if (ignored) trees = treesOverride ?? preset.Trees;   // the player's own choice stays when the game starts (SelectGraphicsPreset)
         }
@@ -361,7 +372,7 @@ namespace SailingGame.Core
         {
             string cap = capture || Array.Exists(Environment.GetCommandLineArgs(), a => a == "-arena")
                 ? "ignored" : frameRateLimit < 0 ? "unlimited" : frameRateLimit + " FPS";
-            string line = $"[settings] fps limit {cap} | vsync {QualitySettings.vSyncCount} | anti-aliasing {(antiAliasing == SmaaOnly ? "SMAA" : antiAliasing + "x")} | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)} | islands coarser x{islandCoarseness}" +
+            string line = $"[settings] fps limit {cap} | vsync {QualitySettings.vSyncCount} | anti-aliasing {(antiAliasing == SmaaOnly ? "SMAA" : antiAliasing + "x")} | textures {textureSize} | volume {volume * 100f:F0}% | next map ahead {(PrepareNextMap ? 1 : 0)} | islands mesh error {islandMesh * 0.1f:F1}% ground {groundPool} MB" +
                           $" | aniso sea {seaAniso}x rest {restAniso}x | ripples {(rippleReach == 0f ? "all" : rippleReach < 0f ? "off" : rippleReach.ToString("F0") + " m")}" +
                           $" | mirror ships {MirrorName(shipMirror)} islands {MirrorName(islandMirror)}" +
                           $" | ship panel {shipPanelScale * 100f:F0}% enemy panel {enemyPanelScale * 100f:F0}% minimap {minimapScale * 100f:F0}%" +
@@ -436,7 +447,8 @@ namespace SailingGame.Core
             textureSize = OneOf(TextureSizes, PlayerPrefs.GetInt(TextureKey, 4096), 4096);
             prepareNextMap = PlayerPrefs.GetInt(PrepareMapKey, 1) != 0;
             showCrew = PlayerPrefs.GetInt(ShowCrewKey, 1) != 0;
-            islandCoarseness = OneOf(IslandCoarseness, PlayerPrefs.GetInt(IslandKey, 1), 1);
+            islandMesh = OneOf(IslandMeshErrors, PlayerPrefs.GetInt(IslandKey, 4), 4);
+            groundPool = OneOf(GroundPools, PlayerPrefs.GetInt(GroundKey, 320), 320);
             trees = treesOverride ?? PlayerPrefs.GetInt(TreesKey, InitialBuildPreset() == GraphicsPresets.Low ? 0 : 1) != 0;
             seaAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(SeaAnisoKey, 4), 4);
             restAniso = OneOf(AnisoLevels, PlayerPrefs.GetInt(RestAnisoKey, 16), 16);

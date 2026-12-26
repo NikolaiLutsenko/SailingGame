@@ -53,7 +53,7 @@ namespace SailingGame.EditorTools
                 string matPath = stem + "_Mat.mat";
                 var colour = AssetDatabase.LoadAssetAtPath<Texture2D>(p);
                 var bump = AssetDatabase.LoadAssetAtPath<Texture2D>(stem + "_normal.png");
-                var shader = Shader.Find("Universal Render Pipeline/Lit");
+                var shader = Shader.Find("SailingGame/Crew");
                 if (colour == null || shader == null) continue;
                 var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
                 bool fresh = mat == null;

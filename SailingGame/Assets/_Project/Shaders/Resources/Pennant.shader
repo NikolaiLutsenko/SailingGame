@@ -85,6 +85,7 @@ Shader "SailingGame/Pennant"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "../WeatherFog.hlsl"
+            #include "../LandSky.hlsl"
 
             struct Attributes
             {
@@ -146,20 +147,22 @@ Shader "SailingGame/Pennant"
                 albedo *= 1.0 - 0.35 * _ShipWet.x;
 
                 Light light = GetMainLight(TransformWorldToShadowCoord(posWS));
+                half landShade = LandShade(posWS);
                 half cloudShade = CloudShadow(posWS);
+                half3 sky = LandSkyLight(SampleSH(N), N, landShade);
                 light.color *= CloudGapTint(cloudShade);
                 half shadow = light.shadowAttenuation * cloudShade;
-                half3 atten = lerp(_ShadowFloor, 1.0, shadow) * light.distanceAttenuation;
+                half3 atten = lerp(_ShadowFloor, 1.0, shadow) * (light.distanceAttenuation * landShade);   // no sun leaks through a hill
                 float NdotL = dot(N, light.direction);
                 float front = saturate((NdotL + _Wrap) / (1.0 + _Wrap));
                 float back = saturate(-NdotL);
                 float toSun = saturate(dot(-V, light.direction));
                 // Thin cloth: from behind, the sun glows through it in its own colours
                 half3 direct = albedo * front + albedo * sqrt(albedo) * back * _Translucency * (1.0 + 1.5 * pow(toSun, 6.0));
-                half3 color = direct * light.color * atten + SampleSH(N) * albedo;
+                half3 color = direct * light.color * atten + sky * albedo;
                 // #205: wool's soft sheen where the cloth turns away from us (a velvet-like rim, in the cloth's own tint)
                 half rim = pow(1.0 - saturate(dot(N, V)), 4.0);
-                color += _Sheen * rim * (light.color * atten * front + SampleSH(N)) * lerp(half3(1, 1, 1), albedo, 0.5);
+                color += _Sheen * rim * (light.color * atten * front + sky) * lerp(half3(1, 1, 1), albedo, 0.5);
 
                 color = MixFogColor(color, WeatherFogColor(V), i.fogCoord);
                 color = any(isnan(color)) || any(isinf(color)) ? half3(0, 0, 0) : clamp(color, 0.0, 64.0);

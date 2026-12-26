@@ -26,6 +26,26 @@ half CloudShadow(float3 positionWS)
     return s;
 }
 
+// #336: the hills' shade without a shadow map (World/LandShade): how high it stands over a point, at two places of the sun
+// the time runs between. 1 lit, 0 in the shade
+TEXTURE2D(_LandShadeA); TEXTURE2D(_LandShadeB);
+float4 _LandShadeRect;    // xy: world xz of the map's corner; z: 1 / its size, m; w: from A to B
+float4 _LandShadeInfo;    // x: on; y: world y of the bottom; z: the height over it, m; w: how dark, 0 … 1
+static float gLandLift = 0.0;   // the true ground over the drawn one, m: a coarse mesh far away must not shade itself
+// a sampler must belong to a texture the shader reads; one without the clouds' shadow says so
+#ifndef LAND_SHADE_SAMPLER
+#define LAND_SHADE_SAMPLER sampler_CloudShadowMap
+#endif
+half LandShade(float3 positionWS)
+{
+    [branch] if (_LandShadeInfo.x < 0.5) return 1.0h;
+    float2 uv = (positionWS.xz - _LandShadeRect.xy) * _LandShadeRect.z;
+    [branch] if (any(uv < 0.0) || any(uv > 1.0)) return 1.0h;
+    float top = lerp(SAMPLE_TEXTURE2D_LOD(_LandShadeA, LAND_SHADE_SAMPLER, uv, 0).r, SAMPLE_TEXTURE2D_LOD(_LandShadeB, LAND_SHADE_SAMPLER, uv, 0).r, _LandShadeRect.w);
+    float over = positionWS.y + gLandLift - (_LandShadeInfo.y + top * _LandShadeInfo.z);
+    return (half)lerp(1.0, smoothstep(-1.5, 0.5, over), _LandShadeInfo.w);
+}
+
 float4 _WeatherSunGap;    // rgb: × the sun's light, its own colour instead of the one greyed by the clouds; w: how much
 float4 _WeatherSunGapFrom; // xy: the clouds' shadow from which a gap begins and is whole
 

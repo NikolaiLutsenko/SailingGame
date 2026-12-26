@@ -426,6 +426,31 @@ namespace SailingGame.Weather
             return true;
         }
 
+        Color[] skyRead;    // the sky the ambient light was last made of
+        float skyMatch;
+        /// <summary>Another one each time the ambient light is made anew.</summary>
+        public int SkyVersion { get; private set; }
+
+        /// <summary>#336. The part of the ambient light that comes from a side of the sky: weight (direction) 0…1.</summary>
+        public SphericalHarmonicsL2 AmbientFrom(System.Func<Vector3, float> weight)
+        {
+            var sh = new SphericalHarmonicsL2();
+            if (skyRead == null) return sh;
+            float dEl = Mathf.PI / LatH, dAz = 2f * Mathf.PI / LatW;
+            for (int y = 0; y < LatH; y++)
+            {
+                float el = (0.5f - (y + 0.5f) / LatH) * Mathf.PI, cos = Mathf.Cos(el), sin = Mathf.Sin(el);
+                for (int x = 0; x < LatW; x++)
+                {
+                    float az = (x + 0.5f) / LatW * 2f * Mathf.PI;
+                    var dir = new Vector3(cos * Mathf.Sin(az), sin, cos * Mathf.Cos(az));
+                    float w = weight(dir);
+                    if (w > 0f) sh.AddDirectionalLight(dir, skyRead[y * LatW + x], w * cos * dEl * dAz / Mathf.PI * skyMatch);
+                }
+            }
+            return sh;
+        }
+
         /// <summary>
         /// The ambient probe (each texel of the map as a light from its direction) and the fog colour: the horizon away
         /// from the sun (the glow around a low sun would tint all the fog).
@@ -456,7 +481,10 @@ namespace SailingGame.Weather
             var probe = new Color[1];
             sh.Evaluate(new[] { Vector3.up }, probe);
             float probeUp = Lum(new Vector3(probe[0].r, probe[0].g, probe[0].b));
-            if (probeUp > 1e-6f) sh *= Lum(upDirect) / probeUp;
+            float match = probeUp > 1e-6f ? Lum(upDirect) / probeUp : 1f;
+            sh *= match;
+            (skyRead, skyMatch) = (px, match);
+            SkyVersion++;
             RenderSettings.ambientMode = AmbientMode.Custom;
             RenderSettings.ambientProbe = sh;
 

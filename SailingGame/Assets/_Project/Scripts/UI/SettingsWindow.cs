@@ -23,7 +23,8 @@ namespace SailingGame.UI
         static readonly string[] TextureNames = { "1K", "2K", "4K" };
         static readonly string[] AnisoNames = { "Вимк", "2×", "4×", "8×", "16×" };
         static readonly string[] RippleNames = { "Увімк", "Вимк" };
-        static readonly string[] IslandNames = { "Низька", "Середня", "Висока" };
+        static readonly string[] IslandNames = { "Низька", "Середня", "Вище середньої", "Висока" };
+        static readonly string[] GroundPoolNames = { "160 МБ", "320 МБ" };
         static readonly string[] ShipMirrorNames = { "Вимк", "SSR" };
         static readonly string[] SmokeQualityNames = { "Низька", "Середня", "Висока" };
         static readonly string[] ShadowQualityNames = { "Низька (без тіней на вітрилах)", "Середня (2К)", "Висока (4К)" };
@@ -195,7 +196,7 @@ namespace SailingGame.UI
         {
             switch (t)
             {
-                case Graphics: return (GameSettings.BuildQuality == GraphicsPresets.Free ? 15f : 3f) * step + rowH;   // #295: + the forest's density
+                case Graphics: return (GameSettings.BuildQuality == GraphicsPresets.Free ? 16f : 3f) * step + rowH;   // #295: + the forest's density
                 case Audio: return rowH;
                 case Play: return 4f * (rowH + 46f);       // four rows with their hints
                 case ControlsTab: return 2f * step + Mathf.Max(GuideHeight(false, inner), GuideHeight(true, inner));
@@ -323,9 +324,14 @@ namespace SailingGame.UI
             if (pick != at) GameSettings.IslandMirror = GameSettings.ShipMirrorLevels[pick];
 
             row.y += step;
-            at = System.Array.IndexOf(GameSettings.IslandCoarseness, GameSettings.IslandDetail);
+            at = System.Array.IndexOf(GameSettings.IslandMeshErrors, GameSettings.IslandDetail);
             pick = Choice(row, "Деталізація островів", IslandNames, at);
-            if (pick != at) GameSettings.IslandDetail = GameSettings.IslandCoarseness[pick];
+            if (pick != at) GameSettings.IslandDetail = GameSettings.IslandMeshErrors[pick];
+
+            row.y += step;
+            at = System.Array.IndexOf(GameSettings.GroundPools, GameSettings.GroundPool);
+            pick = Choice(row, "Пам'ять текстури островів", GroundPoolNames, at);
+            if (pick != at) GameSettings.GroundPool = GameSettings.GroundPools[pick];
 
             // #243: the men on the decks; looks only
             row.y += step;
