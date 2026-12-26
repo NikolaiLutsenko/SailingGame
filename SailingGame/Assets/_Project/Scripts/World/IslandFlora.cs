@@ -1361,16 +1361,18 @@ namespace SailingGame.World
             {
                 Shader.SetGlobalVector("_FoliageParams", FoliageParams);
                 PushTone();
-                var made = new Dictionary<Material, Material>();
+                var made = new Dictionary<(Material source, bool leaf, float flex), Material>();
                 for (int p = 0; p < RockBase; p++)
                 {
                     var ms = protos[p].mats;
                     var lod0 = protos[p].lods[0];
+                    float flex = WindFlex(p);
                     for (int s = 0; s < ms.Length; s++)
                     {
                         bool leaf = lod0 == null || lod0.subMeshCount < 2 || s == 1;
                         if (ms[s] == null) continue;
-                        if (!made.TryGetValue(ms[s], out var fm)) made[ms[s]] = fm = Foliage(foliageBase, ms[s], leaf);
+                        var key = (ms[s], leaf, flex);
+                        if (!made.TryGetValue(key, out var fm)) made[key] = fm = Foliage(foliageBase, ms[s], leaf, flex);
                         ms[s] = fm;
                     }
                 }
@@ -1416,7 +1418,7 @@ namespace SailingGame.World
                     var meshes = new Mesh[n];
                     var mats = new Material[n][];
                     for (int p = 0; p < n; p++) { meshes[p] = protos[p].lods[0]; mats[p] = protos[p].mats; impSlice[p] = p; }
-                    imp.Bake(meshes, mats, p => p >= TreeBase && p < BushBase && !(p >= KindBase(KFan) && p < KindBase(KFan) + KindVariants) && !(p >= KindBase(KPandanus) && p < KindBase(KPandanus) + KindVariants));   // the broadleaves and the pine; palms keep their trunks
+                    imp.Bake(meshes, mats, p => p >= TreeBase && p < BushBase && !IsPalm(p), WindFlex);   // the broadleaves and the pine; palms keep their trunks
                     for (int p = 0; p < RockBase; p++) leafBaked[p] = LeafColour(p);
                 }
                 else { imp.Dispose(); imp = null; }
@@ -1532,6 +1534,8 @@ namespace SailingGame.World
         }
 
         static bool IsPalm(int p) => p < BushBase && KindOf(p) is KCoconut or KFan or KPandanus;
+
+        static float WindFlex(int p) => IsPalm(p) ? 1.45f : p >= BushBase ? 0.35f : 1f;
         /// <summary>#333: the palms' and pandans' red, green and blue × over LeafRgb, which is chosen for the
         /// scanned trees. The user's, in the game (2026-12-25).</summary>
         static readonly Vector4 PalmRgb = new Vector4(0.69f, 0.79f, 0.67f, 1f);
@@ -1615,7 +1619,7 @@ namespace SailingGame.World
             Shader.SetGlobalVector("_FloraShade", new Vector4(ShadowEnd - ShadowBlend, 1f / ShadowBlend, 0f, GroundDark));
         }
 
-        static Material Foliage(Material baseMat, Material src, bool leaf)
+        static Material Foliage(Material baseMat, Material src, bool leaf, float flex)
         {
             var m = new Material(baseMat) { name = src.name + " (foliage)", hideFlags = HideFlags.DontSave, enableInstancing = true };
             if (src.HasProperty("_BaseMap"))
@@ -1638,6 +1642,7 @@ namespace SailingGame.World
             else m.SetFloat("_BumpScale", 0f);
             if (src.HasProperty("_Cutoff")) m.SetFloat("_Cutoff", src.GetFloat("_Cutoff"));
             m.SetFloat("_Leaf", leaf ? 1f : 0f);
+            m.SetFloat("_WindFlex", flex);
             m.SetFloat("_Cull", leaf ? 0f : 2f);
             m.SetFloat("_AlphaToMask", leaf && (!src.HasProperty("_AlphaToMask") || src.GetFloat("_AlphaToMask") > 0.5f) ? 1f : 0f);
             m.renderQueue = leaf ? (int)UnityEngine.Rendering.RenderQueue.AlphaTest : (int)UnityEngine.Rendering.RenderQueue.Geometry;
@@ -1673,8 +1678,34 @@ namespace SailingGame.World
                 gatheredFor = data; gatherTrees = Core.GameSettings.Trees; gatherPos = cp; gatherFwd = cf; gatherFov = cam.fieldOfView;
                 Gather(cam, cp);
             }
+            PushWind();
             Draw();
             if (nearGrass && !SweepHidden && !SweepBareLand && (SweepParts & Part.Grass) == 0) Grass(cp);
+        }
+
+        static readonly int FloraWindId = Shader.PropertyToID("_FloraWind");
+        static readonly int FloraWindStateId = Shader.PropertyToID("_FloraWindState");
+        static readonly int FloraWindLeanLimitId = Shader.PropertyToID("_FloraWindLeanLimit");
+        const float MaxTreeLeanDegrees = 7.125f;
+        static readonly float MaxWindLean = Mathf.Tan(MaxTreeLeanDegrees * Mathf.Deg2Rad);
+        const float WindLeanPerMetrePerSecond = 0.125f / 14f;
+        float windPhase;
+
+        void PushWind()
+        {
+            var wind = SailingGame.Wind.WindSystem.Instance;
+            float speed = wind != null ? wind.Speed : 0f;
+            if (wind != null)
+            {
+                const float phasePerMetre = 0.18f;
+                windPhase = Mathf.Repeat(windPhase + speed * phasePerMetre * Time.deltaTime, 2f * Mathf.PI);
+                Vector3 direction = wind.DirectionVector;
+                float bearing = wind.baseDirection * Mathf.Deg2Rad;
+                Shader.SetGlobalVector(FloraWindId, new Vector4(direction.x, direction.z, Mathf.Sin(bearing) * phasePerMetre, Mathf.Cos(bearing) * phasePerMetre));
+                Shader.SetGlobalFloat(FloraWindLeanLimitId, MaxWindLean);
+            }
+            float lean = speed > 0.01f ? speed * WindLeanPerMetrePerSecond : 0f;
+            Shader.SetGlobalVector(FloraWindStateId, new Vector4(windPhase, lean, 0f, 0f));
         }
 
         // ------------------------------------------------------------------ grass near the camera (M19.24, 9.5)
@@ -1880,7 +1911,8 @@ namespace SailingGame.World
                     int sl = plant ? impSlice[run.proto] : -1;
                     var items = data.items;
                     Bounds box = protos[run.proto].lods[0].bounds;
-                    float boxR = box.extents.magnitude * 1.1f, boxY = box.center.y;
+                    float boxR = box.extents.magnitude * 1.1f + MaxWindLean * WindFlex(run.proto) * Mathf.Max(0f, box.max.y);
+                    float boxY = box.center.y;
                     for (int q = run.start, e = run.start + run.count; q < e; q++)
                     {
                         var it = items[q];

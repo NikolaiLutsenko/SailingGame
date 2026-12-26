@@ -30,6 +30,7 @@ namespace SailingGame.World
         readonly Material capture, draw;
         readonly MaterialPropertyBlock mpb = new MaterialPropertyBlock();
         readonly Vector4[] bounds = new Vector4[MaxSlices];
+        readonly float[] windFlex = new float[MaxSlices];
         GraphicsBuffer buffer, rects;   // rects: the part of each baked view that is not empty (FloraBounds.compute)
         Vector4[] cpu = new Vector4[8192], sorted = new Vector4[8192];
         ushort[] band = new ushort[4096];
@@ -76,7 +77,7 @@ namespace SailingGame.World
         const float Relief = 1.11f, Hollow = 0.5f;
 
         /// <summary>Bake the plants: per slice its LOD0 mesh and its materials, one per submesh.</summary>
-        public void Bake(Mesh[] meshes, Material[][] mats, System.Func<int, bool> softWood = null)
+        public void Bake(Mesh[] meshes, Material[][] mats, System.Func<int, bool> softWood, System.Func<int, float> flexibility)
         {
             if (!Ok) return;
             int slices = Mathf.Min(meshes.Length, MaxSlices), size = Grid * Frame;
@@ -122,6 +123,7 @@ namespace SailingGame.World
             {
                 var mesh = meshes[s];
                 if (mesh == null) continue;
+                windFlex[s] = flexibility(s);
                 Bounds b = mesh.bounds;
                 // the sphere round the plant's box, a little looser: leaves stick past the bounds' corners on no side
                 float R = b.extents.magnitude * 1.02f;
@@ -251,7 +253,7 @@ namespace SailingGame.World
             float dx = x - eye.x, dy = y - eye.y, dz = z - eye.z;
             band[count] = (ushort)Mathf.Min(Bands, (int)(Mathf.Sqrt(dx * dx + dy * dy + dz * dz) * (1f / BandM)));
             cpu[count * 2] = new Vector4(x, y, z, scale);
-            cpu[count * 2 + 1] = new Vector4(yawDeg * Mathf.Deg2Rad, slice, seen, 0f);
+            cpu[count * 2 + 1] = new Vector4(yawDeg * Mathf.Deg2Rad, slice, seen, windFlex[slice]);
             count++;
         }
 
@@ -318,7 +320,7 @@ namespace SailingGame.World
         {
             if ((castCount + 1) * 2 > cast.Length) System.Array.Resize(ref cast, cast.Length * 2);
             cast[castCount * 2] = new Vector4(x, y, z, scale);
-            cast[castCount * 2 + 1] = new Vector4(yawDeg * Mathf.Deg2Rad, slice, 1f, 0f);
+            cast[castCount * 2 + 1] = new Vector4(yawDeg * Mathf.Deg2Rad, slice, 1f, windFlex[slice]);
             castCount++;
         }
 
