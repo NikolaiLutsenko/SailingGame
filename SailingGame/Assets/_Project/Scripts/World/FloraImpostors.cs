@@ -71,6 +71,10 @@ namespace SailingGame.World
             return new Vector3(x, 1f - Mathf.Abs(x) - Mathf.Abs(z), z).normalized;
         }
 
+        /// <summary>#346: the leaves' relief in the pictures (× the near leaves' own) and the dark between the twigs. The
+        /// user's, in the game (2026-12-26).</summary>
+        const float Relief = 1.11f, Hollow = 0.5f;
+
         /// <summary>Bake the plants: per slice its LOD0 mesh and its materials, one per submesh.</summary>
         public void Bake(Mesh[] meshes, Material[][] mats, System.Func<int, bool> softWood = null)
         {
@@ -94,6 +98,7 @@ namespace SailingGame.World
             { msaaSamples = 1, useMipMap = true, autoGenerateMips = false };
             var tA = RenderTexture.GetTemporary(bake);
             var tN = RenderTexture.GetTemporary(bake);
+            var tD = RenderTexture.GetTemporary(new RenderTextureDescriptor(size, size, GraphicsFormat.R16_SFloat, 24) { msaaSamples = 1 });
             var blocks = new RenderTexture[packed ? Mips : 0];
             for (int m = 0; m < blocks.Length; m++)
             {
@@ -112,13 +117,15 @@ namespace SailingGame.World
                 // the sphere round the plant's box, a little looser: leaves stick past the bounds' corners on no side
                 float R = b.extents.magnitude * 1.02f;
                 bounds[s] = new Vector4(b.center.x, b.center.y, b.center.z, R);
-                for (int pass = 0; pass < 2; pass++)
+                // the depth first: the colour reads it for the dark between the twigs
+                for (int step = 0; step < 3; step++)
                 {
-                    var target = pass == 0 ? tA : tN;
-                    cmd.SetRenderTarget(target);
+                    int pass = step == 0 ? 2 : step - 1;
+                    cmd.SetRenderTarget(pass == 0 ? tA : pass == 1 ? tN : tD);
+                    if (pass != 1) cmd.SetGlobalTexture("_FrameDepth", pass == 0 ? tD : Texture2D.blackTexture);   // never read while drawn to
                     // the normals' background is a zero normal, not black: a compressed block at a leaf's edge keeps
                     // its few colours for the directions; x lies in alpha, coded apart (FloraImpostorCapture)
-                    cmd.ClearRenderTarget(true, true, pass == 0 ? Color.clear : new Color(128f / 255f, 128f / 255f, 0f, 128f / 255f));
+                    cmd.ClearRenderTarget(true, true, pass != 1 ? Color.clear : new Color(128f / 255f, 128f / 255f, 0f, 128f / 255f));
                     for (int j = 0; j < Grid; j++)
                         for (int i = 0; i < Grid; i++)
                         {
@@ -148,6 +155,11 @@ namespace SailingGame.World
                                 props.SetFloat("_Cutoff", src.HasProperty("_Cutoff") ? src.GetFloat("_Cutoff") : 0.5f);
                                 props.SetFloat("_Clip", src.IsKeywordEnabled("_ALPHATEST_ON") || (src.HasProperty("_Leaf") && src.GetFloat("_Leaf") > 0.5f) ? 1f : 0f);   // #295: FloraFoliage marks leaves by _Leaf
                                 props.SetFloat("_Out", pass);
+                                props.SetFloat("_Invert", 1f / R);
+                                props.SetFloat("_Hollow", Hollow);
+                                var bump = src.HasProperty("_BumpMap") ? src.GetTexture("_BumpMap") : null;
+                                if (bump != null) props.SetTexture("_BumpMap", bump);
+                                props.SetFloat("_Relief", bump != null ? Relief * src.GetFloat("_BumpScale") : 0f);
                                 props.SetFloat("_SoftWood", sub == 0 && m.Length > 1 && softWood != null && softWood(s) ? 1f : 0f);
                                 cmd.DrawMesh(mesh, Matrix4x4.identity, capture, sub, 0, props);   // the block is copied here
                             }
@@ -177,6 +189,7 @@ namespace SailingGame.World
             foreach (var m in blocks) RenderTexture.ReleaseTemporary(m);
             RenderTexture.ReleaseTemporary(tA);
             RenderTexture.ReleaseTemporary(tN);
+            RenderTexture.ReleaseTemporary(tD);
 
             mpb.SetTexture("_ImpAlbedo", albedo);
             mpb.SetTexture("_ImpNormal", normal);
