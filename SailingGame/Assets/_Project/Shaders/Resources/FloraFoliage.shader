@@ -21,17 +21,39 @@ Shader "SailingGame/Foliage"
         _Leaf ("Leaves (cut out, through-light)", Float) = 1
         _Cull ("Cull", Float) = 0
         _AlphaToMask ("Alpha to coverage", Float) = 1
+        [HideInInspector] _WindFlex ("Wind flexibility", Float) = 0
     }
 
     HLSLINCLUDE
     #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+    #include "FloraWind.hlsl"
     TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
     TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
     CBUFFER_START(UnityPerMaterial)
     float4 _BaseMap_ST;
     half4 _BaseColor;
     half _BumpScale, _Cutoff, _Leaf, _Cull, _AlphaToMask;
+    float _WindFlex;
     CBUFFER_END
+    float3 BendFloraMesh(float3 positionWS, out float2 slope)
+    {
+        slope = 0.0;
+        [branch] if (_FloraWindState.y > 0.0)
+        {
+            float height = positionWS.y - UNITY_MATRIX_M._m13;
+            float2 lean = FloraWindLean(float2(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m23), _WindFlex);
+            float bend = FloraWindBend(max(0.0, height));
+            positionWS.xz += lean * (max(0.0, height) * bend);
+            slope = lean * (bend + (height < 10.0 ? height * 0.065 : 0.0)) * step(0.0, height);
+        }
+        return positionWS;
+    }
+
+    float3 FloraBentNormal(float3 normalWS, float2 slope)
+    {
+        normalWS.y -= dot(normalWS.xz, slope);
+        return normalWS;
+    }
     float4 _FoliageParams;
     // #333 (the user: "the shadow gone — the crown darker, in one action"): one share by distance (IslandFlora.PushTone:
     // x from, y 1 / width, z how much of the sun a crown loses instead, w the ground under it) — the plants' shadows dissolve
@@ -139,11 +161,12 @@ Shader "SailingGame/Foliage"
             {
                 UNITY_SETUP_INSTANCE_ID(v);
                 Varyings o = (Varyings)0;
-                VertexPositionInputs pos = GetVertexPositionInputs(v.positionOS.xyz);
+                float2 slope;
+                o.positionWS = BendFloraMesh(TransformObjectToWorld(v.positionOS.xyz), slope);
+                o.positionCS = TransformWorldToHClip(o.positionWS);
                 VertexNormalInputs nrm = GetVertexNormalInputs(v.normalOS, v.tangentOS);
-                o.positionCS = pos.positionCS;
-                o.positionWS = pos.positionWS;
-                o.normalWS = (half3)nrm.normalWS;
+                o.normalWS = (half3)FloraBentNormal(nrm.normalWS, slope);
+                nrm.tangentWS.xz += slope * nrm.tangentWS.y;
                 o.tangentWS = half4((half3)nrm.tangentWS, (half)(v.tangentOS.w * GetOddNegativeScale()));
                 o.uv = v.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
                 // the forest round the plant: the terrain's crown cover at its foot (one read a vertex)
@@ -157,7 +180,7 @@ Shader "SailingGame/Foliage"
                 o.shade = (half)v.color.r * (1.0h - (half)_FoliageParams.y * saturate(cover * 1.5h) * low * low);
                 o.height = (half)v.color.g;
                 o.wood = 1.0h - smoothstep(0.1h, 0.75h, cover) * (half)_FloraShade.w * saturate(1.3h - 2.0h * (half)v.color.g);
-                o.fogFactor = ComputeFogFactor(pos.positionCS.z);
+                o.fogFactor = ComputeFogFactor(o.positionCS.z);
                 o.fade = FloraFade(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
                 return o;
             }
@@ -249,7 +272,8 @@ Shader "SailingGame/Foliage"
             {
                 UNITY_SETUP_INSTANCE_ID(v);
                 V o;
-                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                float2 slope;
+                o.positionCS = TransformWorldToHClip(BendFloraMesh(TransformObjectToWorld(v.positionOS.xyz), slope));
                 o.fade = FloraFade(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
                 o.uv = v.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
                 return o;
@@ -290,8 +314,9 @@ Shader "SailingGame/Foliage"
                 UNITY_SETUP_INSTANCE_ID(v);
                 V o;
                 o.gone = FloraShadowGone(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23));
-                float3 p = TransformObjectToWorld(v.positionOS.xyz);
-                float3 nw = TransformObjectToWorldNormal(v.normalOS);
+                float2 slope;
+                float3 p = BendFloraMesh(TransformObjectToWorld(v.positionOS.xyz), slope);
+                float3 nw = normalize(FloraBentNormal(TransformObjectToWorldNormal(v.normalOS, false), slope));
                 o.positionCS = TransformWorldToHClip(ApplyShadowBias(p, nw, _LightDirection));
             #if UNITY_REVERSED_Z
                 o.positionCS.z = min(o.positionCS.z, UNITY_NEAR_CLIP_VALUE);
@@ -323,7 +348,8 @@ Shader "SailingGame/Foliage"
             {
                 UNITY_SETUP_INSTANCE_ID(v);
                 V o;
-                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                float2 slope;
+                o.positionCS = TransformWorldToHClip(BendFloraMesh(TransformObjectToWorld(v.positionOS.xyz), slope));
                 o.fade = FloraFade(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
                 o.uv = v.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
                 return o;
@@ -350,10 +376,11 @@ Shader "SailingGame/Foliage"
             {
                 UNITY_SETUP_INSTANCE_ID(v);
                 V o;
-                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                float2 slope;
+                o.positionCS = TransformWorldToHClip(BendFloraMesh(TransformObjectToWorld(v.positionOS.xyz), slope));
                 o.fade = FloraFade(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
                 o.uv = v.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
-                o.normalWS = (half3)TransformObjectToWorldNormal(v.normalOS);
+                o.normalWS = (half3)FloraBentNormal(TransformObjectToWorldNormal(v.normalOS), slope);
                 return o;
             }
             half4 frag(V i) : SV_Target { FloraDither(i.fade, i.positionCS.xy); LeafClip(i.uv); return half4(normalize(i.normalWS), 0.0h); }

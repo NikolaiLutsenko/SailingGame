@@ -14,9 +14,10 @@ Shader "Hidden/SailingGame/FloraImpostor"
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+        #include "FloraWind.hlsl"
 
         StructuredBuffer<uint> _ImpRect;            // #351 (FloraBounds.compute): per slice and view five: x least, greatest, y least, greatest, count
-        StructuredBuffer<float4> _ImpInst;          // per plant two: (base position, scale), (yaw rad, slice, 0, 0)
+        StructuredBuffer<float4> _ImpInst;          // per plant two: (base position, scale), (yaw rad, slice, coverage, wind flex)
         float4 _ImpBounds[40];                      // per slice: the mesh's bounding sphere, centre xyz and radius
         float4 _ImpTint[40];   // FloraImpostors.Tint, MaxSlices
         float4 _ImpParams;
@@ -196,6 +197,14 @@ Shader "Hidden/SailingGame/FloraImpostor"
             o.weights = w;
             o.fade = FloraFade(a.xyz, a.w);
             o.fade.x = min(o.fade.x, (half)b.z);   // the thinning far away (IslandFlora.FarKeep)
+            float top = max(2.0 * bd.y * s, 0.1);   // the box stands on the foot: its centre is half the height
+            [branch] if (_FloraWindState.y > 0.0)
+            {
+                // Shear the already trimmed quad with its UVs. An affine transform keeps its two triangles
+                // coplanar and the top matches the displacement of the mesh.
+                float2 lean = FloraWindLean(a.xz, b.w) * FloraWindBend(top);
+                P.xz += lean * (P.y - a.y);
+            }
             if (sun)
             {
                 // a little behind the crown's middle as the sun sees it: the sunny half is lit, the far half lies in its own shade
@@ -210,12 +219,12 @@ Shader "Hidden/SailingGame/FloraImpostor"
                 return o;
             }
 
-            // depth: the quad through the centre would sink into a slope; its depth is taken nearer the camera
+            // One camera depth per tree keeps overlapping crowns in a stable order while their quads sway.
+            // Keep the forward bias of the old depth so the billboard stands clear of the slope.
             float4 cs = TransformWorldToHClip(P);
-            float4 csNear = TransformWorldToHClip(P + V * R * 0.6);
+            float4 csNear = TransformWorldToHClip(C + V * R * 0.6);
             o.positionCS = float4(cs.xy, csNear.z / csNear.w * cs.w, cs.w);
             o.positionWS = P;
-            float top = max(2.0 * bd.y * s, 0.1);   // the box stands on the foot: its centre is half the height
             o.crown = float4(c, (P.y - a.y) / top, V.y * R * 0.6 / top);
             o.fogFactor = ComputeFogFactor(cs.z);
             return o;
