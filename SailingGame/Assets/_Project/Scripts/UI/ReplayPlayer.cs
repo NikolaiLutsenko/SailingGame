@@ -92,6 +92,7 @@ namespace SailingGame.UI
             var args = System.Environment.GetCommandLineArgs();
             int i = System.Array.IndexOf(args, "-captureReplay");
             if (i < 0 || i + 1 >= args.Length) yield break;
+            while (WorldSceneLoader.Pending) yield return null;
             yield return args[i + 1] == "now" ? CaptureNow() : Capture(args[i + 1]);
         }
 

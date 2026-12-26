@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using SailingGame.Ocean;
 using SailingGame.Ship;
 using SailingGame.Wind;
+using SailingGame.Weather;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -22,39 +23,16 @@ namespace SailingGame.EditorTools
     {
         static ShipProfile Profile;
 
-        static void BuildFrigateRig(GameObject ship, ShipHull hull)
-        {
-            SailRigBuilder.Build(ship, hull, FrigateRudder, helmSpec: FrigateHelm);
-            // The model's two capstans have no bars: add them (drumheads measured from the model, mesh space)
-            var model = ship.transform.Find("Model");
-            var modelFilter = model != null ? model.GetComponentInChildren<MeshFilter>() : null;
-            if (modelFilter != null)
-                CapstanBarsBuilder.Build(ship, ship.transform.worldToLocalMatrix * modelFilter.transform.localToWorldMatrix,
-                    Vector3.forward, FrigateCapstans, "WoodBrown", "Rope_02",
-                    "Assets/_Project/Art/Ships/AleksandrFrigate/Generated/CapstanBars.asset");
-        }
-
         public const string GameScenePath = "Assets/_Project/Scenes/Game.unity";
-        /// <summary>Aim overlay and spray materials: made once per scene build (every ship refers to the same ones).</summary>
-        static bool sharedMaterialsMade;
         public static string ScenePath => GameScenePath;
-        static string ShipPath => Profile.modelPath;
-        static float ShipDraft => Profile.draft;
-        static float ShipFreeboardToDeck => Profile.freeboardToDeck;
         const string OceanMaterialPath = "Assets/_Project/Materials/Ocean.mat";
         const string SkyMaterialPath = "Assets/_Project/Materials/Sky.mat";
         const string PostProfilePath = "Assets/_Project/Settings/GraphicsTestPost.asset";
         const string OceanComputePath = "Assets/_Project/Shaders/OceanFFT.compute";
-        const string WakeComputePath = "Assets/_Project/Shaders/ShipWake.compute";
-        const string TrailComputePath = "Assets/_Project/Shaders/ShipTrail.compute";
-        const string DropletMaterialPath = "Assets/_Project/Materials/SprayDroplets.mat";
-        const string MistMaterialPath = "Assets/_Project/Materials/SprayMist.mat";
-        const string SailPolarPath = "Assets/_Project/Data/SailPolar_Frigate.asset";
         const string CannonballMaterialPath = "Assets/_Project/Materials/Cannonball.mat";
         const string BallTrailMaterialPath = "Assets/_Project/Materials/CannonballTrail.mat";
         const string GunSmokeMaterialPath = "Assets/_Project/Materials/GunSmoke.mat";
         const string MuzzleFlashMaterialPath = "Assets/_Project/Materials/MuzzleFlash.mat";
-        const string AimOverlayMaterialPath = "Assets/_Project/Materials/AimOverlay.mat";
         const string SplinterMaterialPath = "Assets/_Project/Materials/Splinters.mat";
         const string ShotHoleMaterialPath = "Assets/_Project/Materials/ShotHole.mat";
         // Target dummy: the same frigate at anchor, this far off the player's starboard side, broadside on
@@ -73,30 +51,6 @@ namespace SailingGame.EditorTools
 
         const float WindSpeed = 7f;
 
-        // Aleksandr frigate: rudder hinge measured from a side view of the stern (mesh space: Y along the ship, Z up)
-        // Aleksandr frigate: drumheads of its two capstans (mesh space: X across, Y along the ship, Z up), measured from
-        // the model's iron rings (the top drumhead of each; the bow is toward -Y)
-        static readonly CapstanBarsBuilder.Spec[] FrigateCapstans =
-        {
-            new CapstanBarsBuilder.Spec { drumhead = new Vector3(0.13f, 9.75f, 3.55f) },
-            new CapstanBarsBuilder.Spec { drumhead = new Vector3(0.13f, -3.18f, 1.34f) },
-        };
-
-        static readonly SailRigBuilder.RudderSpec FrigateRudder = new SailRigBuilder.RudderSpec
-        {
-            hingeBottom = new Vector2(21.375f, -4.08f),
-            hingeTop = new Vector2(22.08f, 1.67f),
-            headTop = 2.30f,
-        };
-
-        // Measured on the imported mesh, transformed into the frigate's ship space.
-        static readonly SailRigBuilder.HelmSpec FrigateHelm = new SailRigBuilder.HelmSpec
-        {
-            wheelAxle = new Vector3(-0.141f, 3.956f, -17.727f),
-            tiller = new Vector3(-0.142f, 3.736f, -20.564f),
-            aftGunStation = -19.45f,
-        };
-        // Waves come from this many degrees off the bow
         const float WaveAngleFromBow = 60f;
 
         /// <summary>A 6-way smoke atlas: colour data with straight alpha, mipmaps, no wrapping between frames.</summary>
@@ -164,37 +118,18 @@ namespace SailingGame.EditorTools
         }
 
         /// <param name="ask">false: no dialogs (automated runs: ShipViewCapture)</param>
-        public static void Create(bool ask) => Create(ask, null);
+        public static void Create(bool ask) => CreateIncrementally(force: true, ask: ask);
 
-        static void Create(bool ask, System.Action<UnityEngine.SceneManagement.Scene> beforeSave)
+        static void CreateScene(WeatherDatabase weather)
         {
-            if (EditorApplication.isPlaying)
-            {
-                Debug.LogWarning("Stop Play mode first, then create the scene.");
-                return;
-            }
-            Profile = AllShips[0];               // the scene is built around the first ship; the others join it
-            BotKnowledgeBuilder.Rebuild(true);   // the AI starts from everyone's battles
-            sharedMaterialsMade = false;
-            if (ask && !SaveOtherModifiedScenes()) return;
-            if (ask && File.Exists(ScenePath) &&
-                !EditorUtility.DisplayDialog("Game Scene",
-                    "Scene already exists. Recreate it from scratch?", "Recreate", "Cancel"))
-                return;
-
-            var oceanShader = Shader.Find("SailingGame/Ocean");
-            if (oceanShader == null)
-            {
-                if (!ask) throw new System.InvalidOperationException("Shader 'SailingGame/Ocean' not found.");
-                EditorUtility.DisplayDialog("Graphics Test Scene", "Shader 'SailingGame/Ocean' not found.", "OK");
-                return;
-            }
+            Profile = AllShips[0];
+            BotKnowledgeBuilder.Rebuild(true);
 
             File.Delete(SceneCachePath);
             ConfigureRenderPipeline();
 
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            try { Fill(scene, oceanShader, beforeSave); }
+            try { Fill(scene, weather); }
             catch
             {
                 // Don't leave a half-built Untitled scene open (the next Create would ask where to save it): back to
@@ -220,9 +155,10 @@ namespace SailingGame.EditorTools
             return ask.Count == 0 || EditorSceneManager.SaveModifiedScenesIfUserWantsTo(ask.ToArray());
         }
 
-        static void Fill(UnityEngine.SceneManagement.Scene scene, Shader oceanShader,
-            System.Action<UnityEngine.SceneManagement.Scene> beforeSave)
+        static void Fill(UnityEngine.SceneManagement.Scene scene, WeatherDatabase weather)
         {
+            new GameObject("World Loader").AddComponent<SailingGame.World.WorldSceneLoader>();
+
             // --- Sun and sky: placed, coloured and baked at runtime by WeatherSky (added with the weather below) ---
             var sunGo = new GameObject("Sun");
             var sun = sunGo.AddComponent<Light>();
@@ -254,72 +190,26 @@ namespace SailingGame.EditorTools
             volume.priority = 1f;
             volume.sharedProfile = CreatePostProfile();
 
-            // --- Ocean ---
-            // Always recreate the material so it picks up the shader's current defaults
-            AssetDatabase.DeleteAsset(OceanMaterialPath);
-            var oceanMat = new Material(oceanShader);
-            AssetDatabase.CreateAsset(oceanMat, OceanMaterialPath);
-
-            var ocean = new GameObject("Ocean");
-            var fft = ocean.AddComponent<OceanFFT>();
-            fft.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(OceanComputePath);
-            if (fft.compute == null) Debug.LogError($"Ocean compute shader not found at {OceanComputePath}");
-            fft.heightScale = 0.85f;   // 2026-12-07: waves 15% lower
-            fft.windSpeed = WindSpeed; // fresh breeze: ~1 m waves, right for a low-freeboard rowing frigate
-            ocean.AddComponent<OceanSurface>();
-            var oceanRenderer = ocean.GetComponent<MeshRenderer>();
-            oceanRenderer.sharedMaterial = oceanMat;
-            oceanRenderer.shadowCastingMode = ShadowCastingMode.Off;
-
-            // --- Islands: a new map each battle, placed around the ships (World/IslandMap, MECHANICS.md M19) ---
-            const string TerrainMaterialPath = "Assets/_Project/Materials/IslandTerrain.mat";
-            AssetDatabase.DeleteAsset(TerrainMaterialPath);
-            var islandsGo = new GameObject("Islands");
-            var islandMap = islandsGo.AddComponent<SailingGame.World.IslandMap>();
-            var terrainShader = Shader.Find("Universal Render Pipeline/Terrain/Lit");
-            if (terrainShader != null)
-            {
-                // Instancing variants on: the terrain is drawn instanced (IslandMap: drawInstanced) and the project strips
-                // instancing variants no material uses — without this the build drew the land flat at the sea floor,
-                // only the water's shallow colour showed where the islands were (2026-12-09)
-                var terrainMat = new Material(terrainShader) { enableInstancing = true };
-                // The slopes' light from the terrain's own normal map, per pixel: the inspector sets this keyword from
-                // _EnableInstancedPerPixelNormal, a material made by script did not get it (2026-12-09, the user: "the
-                // sunny and the shaded side of a high island are exactly the same colour")
-                terrainMat.SetFloat("_EnableInstancedPerPixelNormal", 1f);
-                terrainMat.EnableKeyword("_TERRAIN_INSTANCED_PERPIXEL_NORMAL");
-                AssetDatabase.CreateAsset(terrainMat, TerrainMaterialPath);
-                islandMap.terrainMaterial = terrainMat;
-            }
-            else Debug.LogWarning("Shader 'Universal Render Pipeline/Terrain/Lit' not found: the islands use Unity's default terrain material");
-            // Textures, terrain layers, trees, bushes and rocks (MECHANICS.md M19.6)
-            IslandArtBuilder.Setup(islandsGo, islandMap, islandMap.terrainMaterial);
-
             // --- Ship ---
-            Vector3 bowDir = Vector3.forward;
-            SailPolar propulsionPolar = null;
-            var ship = BuildShip(fft, ref bowDir, ref propulsionPolar);
-            SailingGame.AI.BattleManager battle = null;
-            if (ship != null)
-            {
-                CreateTargetDummy(ship, bowDir);
-                battle = CreateBattle(ship, bowDir);
-            }
+            var ship = InstantiateShip(Profile);
+            Vector3 bowDir = ShipBow(ship);
+            CreateTargetDummy(ship, bowDir);
+            var battle = CreateBattle(ship, bowDir);
 
             // --- Wind: the single source of wind; it drives the ocean spectrum from now on.
             // Created inactive so its fields are set before OnEnable pushes them to the ocean.
             var windGo = new GameObject("Wind");
             windGo.SetActive(false);
             var wind = windGo.AddComponent<WindSystem>();
-            wind.baseDirection = fft.windDirection;
+            wind.baseDirection = WaveDirection(bowDir);
             wind.baseSpeed = WindSpeed;
             windGo.SetActive(true);
             // Weather: what each battle's wind comes from (Data/Weather)
-            windGo.AddComponent<SailingGame.Weather.WeatherSystem>().database = WeatherDataBuilder.Rebuild();
+            windGo.AddComponent<WeatherSystem>().database = weather;
             // The weather's sky and light (inactive while its fields are set: it bakes as soon as it is enabled)
             var skyGo = new GameObject("Sky");
             skyGo.SetActive(false);
-            var weatherSky = skyGo.AddComponent<SailingGame.Weather.WeatherSky>();
+            var weatherSky = skyGo.AddComponent<WeatherSky>();
             weatherSky.sun = sun;
             weatherSky.bakeShader = Shader.Find("Hidden/SailingGame/SkyBake");
             if (weatherSky.bakeShader == null) Debug.LogError("Shader Hidden/SailingGame/SkyBake not found");
@@ -441,130 +331,14 @@ namespace SailingGame.EditorTools
             var shipCamera = camGo.AddComponent<ShipCamera>();
             shipCamera.target = GameObject.Find(Profile.name)?.transform;
             shipCamera.SnapToConfigured();
-            if (ship != null && battle != null)
-                BuildShipChoice(ship, battle, bowDir, shipCamera, beforeSave != null);
+            BuildShipChoice(ship, battle, bowDir, shipCamera);
 
-            beforeSave?.Invoke(scene);
             if (!EditorSceneManager.SaveScene(scene, ScenePath))
                 throw new System.IO.IOException($"Could not save {ScenePath}");
             // the only scene of the game: File → Build uses it too
-            EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
-            Selection.activeGameObject = ocean;
+            RegisterGameScenes();
+            Selection.activeGameObject = ship;
             Debug.Log($"Game scene created: {ScenePath}. {weatherSky.Summary}");
-        }
-
-        /// <summary>One ship of <see cref="Profile"/>, finished for the player (physics, rig, guns, damage, HUD): the
-        /// test scene's ship, and in the Battle scene every ship one can choose. fft: the ocean whose waves are turned
-        /// to come from ~60° off this ship's bow (null: leave them).</summary>
-        static GameObject BuildShip(OceanFFT fft, ref Vector3 bowDir, ref SailPolar propulsionPolar, bool reuseLods = false)
-        {
-            ShipSurfaceBuilder.PrepareTextures(ShipPath);   // before loading: may reimport the model
-            if (Profile.texturesModelPath != null) ShipSurfaceBuilder.PrepareTextures(Profile.texturesModelPath);
-            var shipAsset = AssetDatabase.LoadAssetAtPath<GameObject>(ShipPath);
-            if (shipAsset == null)
-                throw new IOException($"{Profile.name}: Unity could not load the ship model at {ShipPath}.");
-            // Physics root with a clean orientation; the imported model (which carries its own
-            // Z-up -> Y-up rotation) is a child, so it can be swapped later without touching physics.
-            var ship = new GameObject(Profile.name);
-            var model = (GameObject)PrefabUtility.InstantiatePrefab(shipAsset);
-            model.name = "Model";
-            model.transform.SetParent(ship.transform, false);
-            var hull = ship.AddComponent<ShipHull>();
-            hull.shipClass = Profile.name;   // per-ship tables (ShipLanterns) find the ship by it; copies keep it
-            hull.shipOfTheLine = Profile.shipOfTheLine;
-            MeasureHull(ship, hull);
-            bowDir = FindBowDirection(ship, hull);
-            hull.bowSign = ship.transform.InverseTransformDirection(bowDir).z >= 0f ? 1f : -1f;
-            // Waves come from ~60 degrees off the bow and hit the hull side at an angle
-            Vector3 waveTravel = -(Quaternion.Euler(0f, WaveAngleFromBow, 0f) * bowDir);
-            if (fft != null) fft.windDirection = Mathf.Repeat(Mathf.Atan2(waveTravel.x, waveTravel.z) * Mathf.Rad2Deg, 360f);
-            // Start exactly at the design waterline; buoyancy takes over in Play
-            ship.transform.position = new Vector3(0f, -hull.waterlineY, 0f);
-            ship.AddComponent<Rigidbody>();
-            var buoyancy = ship.AddComponent<ShipBuoyancy>();
-            buoyancy.centerOfMassBelowWaterline = Profile.centerOfMassBelowWaterline;
-            buoyancy.buoyancyFollowsHeel = Profile.buoyancyFollowsHeel;
-            var wake = ship.AddComponent<ShipWake>();
-            wake.compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(WakeComputePath);
-            ship.AddComponent<ShipTrail>().compute = AssetDatabase.LoadAssetAtPath<ComputeShader>(TrailComputePath);
-            var propulsion = ship.AddComponent<ShipHelmControl>();
-            ship.AddComponent<PlayerShipInput>();
-            propulsion.polar = propulsionPolar = LoadOrCreateSailPolar();
-            propulsion.minSteerSpeed = 3f; // stopped head to wind the ship still turns, slowly (~3°/s)
-            wake.gravityScale = propulsionPolar.gameSpeedMultiplier * propulsionPolar.gameSpeedMultiplier;
-            ShipHitZonesBuilder.Build(ship, hull, Profile.hitZones);   // before the rig is cut out of the model
-            var dmg = ship.AddComponent<ShipDamage>();
-            dmg.crewMax = Profile.crewMax;
-            dmg.hullToughness = Profile.hullToughness;
-            dmg.rigToughness = Profile.rigToughness;
-            dmg.hullHPMax = Profile.hullHP;
-            ship.AddComponent<ShipCrewOrders>();
-            ship.AddComponent<ShipFire>();
-            if (string.IsNullOrEmpty(Profile.rigPath))
-                BuildFrigateRig(ship, hull);
-            else
-                VictoryRigBuilder.Build(ship, hull, Profile.rigPath, Profile.lodModelPath, Profile.generatedFolder);
-            if (ship.GetComponent<ShipSails>() is not ShipSails sails || sails.sails.Length == 0)
-                throw new System.InvalidOperationException($"{Profile.name}: rig generation did not produce any sails.");
-            // Wood that looks used: baked AO, per-plank variation, wet waterline (after the rig has cut the model up)
-            ShipSurfaceBuilder.Build(ship, hull, Profile.generatedFolder, Profile.materialFolder);
-            // A ship without decimated copies of its own (no LODGroup) gets Unity's mesh LODs (MECHANICS.md -> M15.4)
-            ShipMeshLods.Generate(ship);
-            // A ship with decimated copies of her own: the copies made again from LOD0, UV-safe (#73, MECHANICS.md -> M15)
-            ShipLodRemesh.Apply(ship, Profile.generatedFolder, reuseLods);
-            GunLodBuilder.Apply(ship, Profile.generatedFolder);   // the guns' simple meshes for a distance (#275, M15.12)
-            ship.GetComponent<ShipMasts>()?.BakeRigging();
-            var shipCannons = ship.GetComponent<ShipCannons>();
-            if (shipCannons != null)
-            {
-                shipCannons.ammoTypes = LoadOrCreateAmmo();
-                ship.AddComponent<SailingGame.UI.AmmoHud>();
-            }
-            // Player aiming (mouse on the water); the rig builder has added the guns
-            var aimMat = sharedMaterialsMade ? AssetDatabase.LoadAssetAtPath<Material>(AimOverlayMaterialPath) : null;
-            if (aimMat == null)
-            {
-                AssetDatabase.DeleteAsset(AimOverlayMaterialPath);
-                aimMat = new Material(Shader.Find("SailingGame/AimOverlay"));
-                AssetDatabase.CreateAsset(aimMat, AimOverlayMaterialPath);
-            }
-            ship.AddComponent<ShipAiming>().overlayMaterial = aimMat;
-            // The enemy picked by holding the right button (camera focus, range fans) and what the pick shows
-            ship.AddComponent<TargetSelector>();
-            ship.AddComponent<SailingGame.UI.TargetingHud>();
-            var splashes = ship.AddComponent<ShipSplashes>();
-            Material dropletMat = null, mistMat = null;
-            if (sharedMaterialsMade)
-            {
-                dropletMat = AssetDatabase.LoadAssetAtPath<Material>(DropletMaterialPath);
-                mistMat = AssetDatabase.LoadAssetAtPath<Material>(MistMaterialPath);
-            }
-            if (dropletMat == null || mistMat == null)
-            {
-                var sprayShader = Shader.Find("SailingGame/Spray");
-                AssetDatabase.DeleteAsset("Assets/_Project/Materials/Spray.mat"); // old single material
-                AssetDatabase.DeleteAsset(DropletMaterialPath);
-                AssetDatabase.DeleteAsset(MistMaterialPath);
-                dropletMat = new Material(sprayShader);
-                dropletMat.SetFloat("_EdgeSharpness", 1f);
-                dropletMat.SetFloat("_Breakup", 0f);
-                dropletMat.SetFloat("_Softness", 0.15f);
-                dropletMat.SetFloat("_ForwardScatter", 2f);
-                AssetDatabase.CreateAsset(dropletMat, DropletMaterialPath);
-                mistMat = new Material(sprayShader);
-                mistMat.SetFloat("_EdgeSharpness", 0f);
-                mistMat.SetFloat("_Breakup", 0.7f);
-                mistMat.SetFloat("_Softness", 1.2f);
-                mistMat.SetFloat("_ForwardScatter", 2.5f);
-                AssetDatabase.CreateAsset(mistMat, MistMaterialPath);
-            }
-            sharedMaterialsMade = true;
-            splashes.dropletMaterial = dropletMat;
-            splashes.mistMaterial = mistMat;
-            var shipTeam = ship.AddComponent<ShipTeam>();
-            shipTeam.team = ShipTeam.PlayerTeam;
-            shipTeam.nation = Profile.nation;
-            return ship;
         }
 
         // ------------------------------------------------------------------ target dummy
@@ -576,19 +350,16 @@ namespace SailingGame.EditorTools
         /// </summary>
         static GameObject CreateAIShip(GameObject player, string name, Vector3 position, int team)
         {
-            var ship = Object.Instantiate(player);
+            var hull = player.GetComponent<ShipHull>();
+            var profile = System.Array.Find(AllShips, candidate => candidate.name == hull.shipClass);
+            var ship = InstantiateShip(profile, ai: true);
             ship.name = name;
             ship.transform.SetPositionAndRotation(position, player.transform.rotation);
-            Object.DestroyImmediate(ship.GetComponent<ShipAiming>());
-            Object.DestroyImmediate(ship.GetComponent<SailingGame.UI.AmmoHud>());
-            Object.DestroyImmediate(ship.GetComponent<PlayerShipInput>());
-            Object.DestroyImmediate(ship.GetComponent<ShipTrail>());
-            Object.DestroyImmediate(ship.GetComponent<ShipWake>());
-            ship.GetComponent<ShipHull>().oceanGlobals = false;
-            var sails = ship.GetComponent<ShipSails>();
-            if (sails != null) sails.startLevel = 0f;
-            ship.GetComponent<ShipTeam>().team = team;
-            ship.AddComponent<SailingGame.AI.ShipAI>();
+            var affiliation = ship.GetComponent<ShipTeam>();
+            affiliation.team = team;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(ship);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(ship.transform);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(affiliation);
             return ship;
         }
 
@@ -597,7 +368,9 @@ namespace SailingGame.EditorTools
         {
             Vector3 starboard = Vector3.Cross(Vector3.up, bowDir).normalized;
             var dummy = CreateAIShip(player, "TargetFrigate", player.transform.position + starboard * DummyDistance, 1);
-            dummy.GetComponent<SailingGame.AI.ShipAI>().passive = true;
+            var ai = dummy.GetComponent<SailingGame.AI.ShipAI>();
+            ai.passive = true;
+            PrefabUtility.RecordPrefabInstancePropertyModifications(ai);
             dummy.AddComponent<ShipAnchor>();
             return dummy;
         }
@@ -612,9 +385,9 @@ namespace SailingGame.EditorTools
             var enemy1 = CreateAIShip(player, "Enemy1", park, 1);
             var enemy2 = CreateAIShip(player, "Enemy2", park + Vector3.right * 200f, 1);
             var ally = CreateAIShip(player, "Ally", park + Vector3.right * 400f, ShipTeam.PlayerTeam);
-            enemy1.SetActive(false);
-            enemy2.SetActive(false);
-            ally.SetActive(false);
+            SetSceneShipActive(enemy1, false);
+            SetSceneShipActive(enemy2, false);
+            SetSceneShipActive(ally, false);
 
             var go = new GameObject("Battle");
             var battle = go.AddComponent<SailingGame.AI.BattleManager>();
@@ -631,11 +404,8 @@ namespace SailingGame.EditorTools
         /// window that picks the player's ship and the enemy's at the start.
         /// </summary>
         static void BuildShipChoice(GameObject firstShip, SailingGame.AI.BattleManager battle, Vector3 bowDir,
-                                    ShipCamera cam, bool validateReferences)
+                                    ShipCamera cam)
         {
-            var references = validateReferences ? new SceneAssetReferences() : null;
-            if (references != null)
-                foreach (var root in firstShip.scene.GetRootGameObjects()) references.Capture(root);
             var first = Profile;
             var entries = new List<SailingGame.UI.ShipSelectWindow.Entry>
             {
@@ -649,34 +419,34 @@ namespace SailingGame.EditorTools
             foreach (var p in AllShips)
             {
                 if (p == first) continue;
-                Profile = p;
-                SailPolar polar = null;
-                Vector3 bd = bowDir;
-                var ship = BuildShip(null, ref bd, ref polar);
-                if (ship == null) continue;
+                var ship = InstantiateShip(p);
                 Vector3 park = firstShip.transform.position - bowDir * 2000f + Vector3.right * (600f * k++);
                 var e1 = CreateAIShip(ship, "Enemy1", park, 1);
                 var e2 = CreateAIShip(ship, "Enemy2", park + Vector3.right * 200f, 1);
                 var al = CreateAIShip(ship, "Ally", park + Vector3.right * 400f, ShipTeam.PlayerTeam);
-                e1.SetActive(false); e2.SetActive(false); al.SetActive(false);
-                ship.SetActive(false);
+                SetSceneShipActive(e1, false);
+                SetSceneShipActive(e2, false);
+                SetSceneShipActive(al, false);
+                SetSceneShipActive(ship, false);
                 entries.Add(new SailingGame.UI.ShipSelectWindow.Entry
                 {
                     title = p.title, note = p.note, player = ship.GetComponent<ShipTeam>(),
                     enemy1 = e1.GetComponent<SailingGame.AI.ShipAI>(), enemy2 = e2.GetComponent<SailingGame.AI.ShipAI>(),
                     ally = al.GetComponent<SailingGame.AI.ShipAI>(),
                 });
-                if (references != null)
-                    foreach (var instance in new[] { ship, e1, e2, al }) references.Capture(instance);
             }
-            references?.Validate();
-            Profile = first;
             battle.waitForShipChoice = true;
             var window = battle.gameObject.AddComponent<SailingGame.UI.ShipSelectWindow>();
             window.ships = entries.ToArray();
             window.battle = battle;
             window.shipCamera = cam;
             window.enemyIndex = entries.Count > 1 ? 1 : 0;
+        }
+
+        static void SetSceneShipActive(GameObject ship, bool active)
+        {
+            ship.SetActive(active);
+            PrefabUtility.RecordPrefabInstancePropertyModifications(ship);
         }
 
         static SailingGame.AI.AIDifficulty[] LoadOrCreateDifficulties()
@@ -704,206 +474,6 @@ namespace SailingGame.EditorTools
 
         /// <summary>Measures keel, underwater length and waterline widths from the ship's meshes (local space).</summary>
         /// <summary>Round shot, chain shot, grapeshot: assets in Data/Ammo (made with default values the first time; edit them there).</summary>
-        static AmmoType[] LoadOrCreateAmmo()
-        {
-            const string folder = "Assets/_Project/Data/Ammo";
-            if (!AssetDatabase.IsValidFolder("Assets/_Project/Data")) AssetDatabase.CreateFolder("Assets/_Project", "Data");
-            if (!AssetDatabase.IsValidFolder(folder)) AssetDatabase.CreateFolder("Assets/_Project/Data", "Ammo");
-            var result = new AmmoType[3];
-            for (int k = 0; k < 3; k++)
-            {
-                var kind = (AmmoKind)k;
-                string path = $"{folder}/{kind}.asset";
-                var a = AssetDatabase.LoadAssetAtPath<AmmoType>(path);
-                if (a == null)
-                {
-                    a = AmmoType.CreateDefault(kind);
-                    AssetDatabase.CreateAsset(a, path);
-                }
-                result[k] = a;
-            }
-            return result;
-        }
-
-        static SailPolar LoadOrCreateSailPolar()
-        {
-            var polar = AssetDatabase.LoadAssetAtPath<SailPolar>(SailPolarPath);
-            if (polar != null) return polar;
-            if (!AssetDatabase.IsValidFolder("Assets/_Project/Data")) AssetDatabase.CreateFolder("Assets/_Project", "Data");
-            polar = ScriptableObject.CreateInstance<SailPolar>();
-            AssetDatabase.CreateAsset(polar, SailPolarPath);
-            return polar;
-        }
-
-        static void MeasureHull(GameObject ship, ShipHull hull)
-        {
-            var root = ship.transform;
-            var points = new List<Vector3>(700000);
-            var shell = new List<Vector3>(100000);   // the generated ships' "Hull" part: planking, bulwarks, decks
-            foreach (var mf in ship.GetComponentsInChildren<MeshFilter>())
-            {
-                var mesh = mf.sharedMesh;
-                if (mesh == null) continue;
-                Matrix4x4 m = root.worldToLocalMatrix * mf.transform.localToWorldMatrix;
-                bool isShell = mf.name == "Hull" || (mf.transform.parent != null && mf.transform.parent.name == "Hull");
-                foreach (var v in mesh.vertices)
-                {
-                    var p = m.MultiplyPoint3x4(v);
-                    points.Add(p);
-                    if (isShell) shell.Add(p);
-                }
-            }
-            if (points.Count == 0)
-            {
-                Debug.LogWarning("Hull measurement: no vertices readable, using defaults.");
-                return;
-            }
-
-            float keel = float.MaxValue;
-            foreach (var p in points) keel = Mathf.Min(keel, p.y);
-            float waterline = keel + ShipDraft;
-
-            // Underwater body -> length, centerline
-            float zMin = float.MaxValue, zMax = float.MinValue, xMin = float.MaxValue, xMax = float.MinValue;
-            foreach (var p in points)
-            {
-                if (p.y > waterline) continue;
-                zMin = Mathf.Min(zMin, p.z); zMax = Mathf.Max(zMax, p.z);
-                xMin = Mathf.Min(xMin, p.x); xMax = Mathf.Max(xMax, p.x);
-            }
-            float cx = (xMin + xMax) * 0.5f;
-
-            // Half-width per slice, from the hull just above the waterline (below the gun ports)
-            var widths = new float[ShipHull.Slices];
-            float bandTop = waterline + 0.6f;
-            foreach (var p in points)
-            {
-                if (p.y > bandTop) continue;
-                float t = (p.z - zMin) / Mathf.Max(zMax - zMin, 0.01f);
-                if (t < 0f || t > 1f) continue;
-                int i = Mathf.Clamp(Mathf.RoundToInt(t * (ShipHull.Slices - 1)), 0, ShipHull.Slices - 1);
-                widths[i] = Mathf.Max(widths[i], Mathf.Abs(p.x - cx));
-            }
-
-            // Ocean mask: whole hull up to the deck (wider and longer than the underwater body)
-            float deck = waterline + ShipFreeboardToDeck;
-            float mzMin = float.MaxValue, mzMax = float.MinValue;
-            foreach (var p in points)
-            {
-                if (p.y > deck) continue;
-                mzMin = Mathf.Min(mzMin, p.z); mzMax = Mathf.Max(mzMax, p.z);
-            }
-            // Width per slice at 4 heights (keel, half draft, waterline, deck): the hull narrows toward the keel
-            float[] levelY = { keel, (keel + waterline) * 0.5f, waterline, deck };
-            const float band = 0.5f;
-            var maskWidths = new float[ShipHull.Slices * ShipHull.Levels];
-            foreach (var p in points)
-            {
-                if (p.y > deck + band) continue;
-                float t = (p.z - mzMin) / Mathf.Max(mzMax - mzMin, 0.01f);
-                if (t < 0f || t > 1f) continue;
-                int i = Mathf.Clamp(Mathf.RoundToInt(t * (ShipHull.Slices - 1)), 0, ShipHull.Slices - 1);
-                for (int k = 0; k < levelY.Length; k++)
-                {
-                    if (Mathf.Abs(p.y - levelY[k]) > band) continue;
-                    int idx = i * ShipHull.Levels + k;
-                    maskWidths[idx] = Mathf.Max(maskWidths[idx], Mathf.Abs(p.x - cx));
-                }
-            }
-            // Over the deck (MECHANICS.md M8.7): the hull shell's half-width at deck + 0, 1, 2, 3 m, from the "Hull" part
-            // only (guns, channels, catheads and carvings stick out past the side). A wide stern above a narrow
-            // waterline is then covered: min(waterline, deck) left the aft ~6 m of the quarterdeck unmasked and the
-            // sea showed over the stern corners. A level the shell does not reach takes the one below it. Ships
-            // without a "Hull" part (Aleksandr) keep min(waterline, deck), as before.
-            int A = ShipHull.AboveDeckLevel;
-            float shellZMin = float.MaxValue, shellZMax = float.MinValue;
-            // Width near the slice itself (within a quarter of the spacing), not over the whole bin: at a fine bow
-            // the bin's widest end overshot the stem by ~1 m. A slice with no shell there takes the whole bin
-            var near = new float[ShipHull.Slices * ShipHull.AboveDeckCount];
-            var whole = new float[ShipHull.Slices * ShipHull.AboveDeckCount];
-            foreach (var p in shell)
-            {
-                if (p.y < deck - band || p.y > deck + ShipHull.AboveDeckCount - 1 + band) continue;
-                shellZMin = Mathf.Min(shellZMin, p.z); shellZMax = Mathf.Max(shellZMax, p.z);
-                float t = (p.z - mzMin) / Mathf.Max(mzMax - mzMin, 0.01f);
-                if (t < 0f || t > 1f) continue;
-                float f = t * (ShipHull.Slices - 1);
-                int i = Mathf.Clamp(Mathf.RoundToInt(f), 0, ShipHull.Slices - 1);
-                bool isNear = Mathf.Abs(f - i) <= 0.25f;
-                for (int k = 0; k < ShipHull.AboveDeckCount; k++)
-                {
-                    if (Mathf.Abs(p.y - (deck + k)) > band) continue;
-                    int idx = i * ShipHull.AboveDeckCount + k;
-                    float w = Mathf.Abs(p.x - cx);
-                    whole[idx] = Mathf.Max(whole[idx], w);
-                    if (isNear) near[idx] = Mathf.Max(near[idx], w);
-                }
-            }
-            for (int i = 0; i < ShipHull.Slices; i++)
-                for (int k = 0; k < ShipHull.AboveDeckCount; k++)
-                {
-                    int idx = i * ShipHull.AboveDeckCount + k;
-                    maskWidths[i * ShipHull.Levels + A + k] = near[idx] > 0f ? near[idx] : whole[idx];
-                }
-            for (int i = 0; i < ShipHull.Slices; i++)
-            {
-                int b = i * ShipHull.Levels;
-                if (shell.Count == 0)
-                {
-                    float old = Mathf.Min(maskWidths[b + 2], maskWidths[b + 3]);
-                    for (int k = 0; k < ShipHull.AboveDeckCount; k++) maskWidths[b + A + k] = old;
-                    continue;
-                }
-                for (int k = 1; k < ShipHull.AboveDeckCount; k++)
-                    if (maskWidths[b + A + k] <= 0f) maskWidths[b + A + k] = maskWidths[b + A + k - 1];
-            }
-            hull.maskZMin = mzMin;
-            hull.maskZMax = mzMax;
-            hull.maskHalfWidths = maskWidths;
-            // the over-deck mask ends where the shell does (BHR's stern balcony and carvings reach past the transom)
-            bool hasShell = shellZMax > shellZMin;
-            hull.maskShellZMin = hasShell ? shellZMin : 0f;
-            hull.maskShellZMax = hasShell ? shellZMax : 0f;
-            hull.maskTopY = deck + 5f;
-            Debug.Log(hasShell
-                ? $"[HullMask] {Profile.name}: over the deck from the Hull shell, z {shellZMin:F2}..{shellZMax:F2} (mask {mzMin:F2}..{mzMax:F2}); " +
-                  $"end slices 0 / 15 at deck +0 m: {maskWidths[A]:F2} / {maskWidths[(ShipHull.Slices - 1) * ShipHull.Levels + A]:F2}"
-                : $"[HullMask] {Profile.name}: no Hull part, over the deck min(waterline, deck) as before");
-
-            hull.centerX = cx;
-            hull.zMin = zMin;
-            hull.zMax = zMax;
-            hull.keelY = keel;
-            hull.waterlineY = waterline;
-            hull.deckY = waterline + ShipFreeboardToDeck;
-            hull.halfWidths = widths;
-            Debug.Log($"Hull measured: keel {keel:F2}, waterline {waterline:F2}, deck {hull.deckY:F2}, " +
-                      $"length {zMax - zMin:F1} m ({zMin:F1}..{zMax:F1}), beam {(xMax - xMin):F1} m");
-        }
-
-        /// <summary>Bow = the end with the figurehead (falls back to +Z).</summary>
-        static Vector3 FindBowDirection(GameObject ship, ShipHull hull)
-        {
-            foreach (var r in ship.GetComponentsInChildren<Renderer>())
-            {
-                var mats = r.sharedMaterials;
-                var mesh = r.TryGetComponent<MeshFilter>(out var mf) ? mf.sharedMesh : null;
-                for (int i = 0; i < mats.Length; i++)
-                {
-                    var m = mats[i];
-                    if (m == null || !m.name.Contains("FigureHead")) continue;
-                    // The figurehead's own submesh, not the whole part: the part carrying it (HullDetails) also holds the
-                    // stern's carving, and its middle can lie aft of amidships (Santisima Trinidad, issue #105)
-                    Vector3 c = mesh != null && i < mesh.subMeshCount
-                        ? r.transform.TransformPoint(mesh.GetSubMesh(i).bounds.center) : r.bounds.center;
-                    float z = ship.transform.InverseTransformPoint(c).z;
-                    float mid = (hull.zMin + hull.zMax) * 0.5f;
-                    return ship.transform.TransformDirection(z < mid ? Vector3.back : Vector3.forward);
-                }
-            }
-            return ship.transform.forward;
-        }
-
         // ------------------------------------------------------------------ URP asset
 
         static void ConfigureRenderPipeline()

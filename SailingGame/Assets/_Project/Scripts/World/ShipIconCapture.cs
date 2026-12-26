@@ -32,6 +32,7 @@ namespace SailingGame.World
 
         IEnumerator Start()
         {
+            while (WorldSceneLoader.Pending) yield return null;
             float give = Time.realtimeSinceStartup + 180f;
             UI.ShipSelectWindow window = null;
             while (Time.realtimeSinceStartup < give)

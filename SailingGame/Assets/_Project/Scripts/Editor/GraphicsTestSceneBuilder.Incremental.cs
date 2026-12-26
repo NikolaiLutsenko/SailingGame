@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using SailingGame.Ocean;
 using SailingGame.Ship;
 using SailingGame.UI;
 using SailingGame.Wind;
@@ -23,28 +22,84 @@ namespace SailingGame.EditorTools
         [Serializable]
         sealed class SceneCache
         {
-            public string common, scene, ropes;
-            public string[] shipClasses, ships, assets;
+            public string common, scene;
+            public string[] shipClasses, ships;
+            public BuildAsset[] assets;
+        }
+
+        [Serializable]
+        struct BuildAsset
+        {
+            public string path, guid;
+        }
+
+        static BuildAsset[] BuildDependencies(params string[] outputs) =>
+            AssetDatabase.GetDependencies(outputs).Where(path => path.StartsWith("Assets/", StringComparison.Ordinal))
+                .Select(path => new BuildAsset { path = path, guid = AssetDatabase.AssetPathToGUID(path) }).ToArray();
+
+        static bool DependenciesExist(BuildAsset[] assets) =>
+            assets != null && assets.All(asset => !string.IsNullOrEmpty(asset.guid) &&
+                File.Exists(asset.path) && AssetDatabase.AssetPathToGUID(asset.path) == asset.guid);
+
+        static Scene NewBuildScene(out Scene previous)
+        {
+            previous = SceneManager.GetActiveScene();
+            bool replace = Application.isBatchMode ||
+                (SceneManager.sceneCount == 1 && string.IsNullOrEmpty(previous.path) && !previous.isDirty);
+            if (replace) previous = default;
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,
+                replace ? NewSceneMode.Single : NewSceneMode.Additive);
+            SceneManager.SetActiveScene(scene);
+            return scene;
+        }
+
+        static void CloseBuildScene(Scene scene, Scene previous)
+        {
+            if (previous.IsValid() && previous.isLoaded)
+            {
+                SceneManager.SetActiveScene(previous);
+                EditorSceneManager.CloseScene(scene, true);
+            }
+            else if (!Application.isBatchMode && string.IsNullOrEmpty(scene.path))
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
         }
 
         static void CreateIncrementally(bool force = false, bool ask = false)
         {
+            if (EditorApplication.isPlaying) return;
+            if (ask)
+            {
+                if (!SaveOtherModifiedScenes()) return;
+                if (File.Exists(ScenePath) && !EditorUtility.DisplayDialog("Game Scene",
+                    "Reassemble the game scene from the generated assets?", "Reassemble", "Cancel")) return;
+            }
+
             var watch = Stopwatch.StartNew();
             var profiles = AllShips;
             ValidateShipInputs(profiles);
             string[] roster = profiles.Select(profile => profile.name).ToArray();
             var previous = ReadSceneCache();
-            string common = CommonInputs();
-            string[] inputs = ShipInputs(profiles);
+            string shared = SharedShipInputs();
+            var textures = new Dictionary<string, string>(StringComparer.Ordinal);
+            var records = profiles.Select(profile => EnsureShipPrefab(profile, shared, textures)).ToArray();
+            string[] inputs = records.Select(record => record.revision).ToArray();
+            SailRopeLeadsBuilder.Write(records.OrderBy(record => record.shipClass, StringComparer.Ordinal)
+                .Select(record => record.ropeBlock));
+            EnsureWorldScene();
+            if (File.Exists(ScenePath)) RegisterGameScenes();
+            var weather = WeatherDataBuilder.Ensure();
+            string common = BattleInputs();
             var changed = new HashSet<string>(StringComparer.Ordinal);
             string reason = null;
             if (force) reason = "requested from menu";
             else if (!File.Exists(ScenePath)) reason = "scene missing";
             else if (!HasRoster(previous)) reason = "cache missing or invalid";
-            else if (previous.common != common) reason = "shared inputs changed";
+            else if (previous.common != common) reason = "battle inputs changed";
             else if (previous.shipClasses[0] != roster[0]) reason = "default ship changed";
             else if (previous.scene != FileStamp(ScenePath)) reason = "saved scene changed";
-            else if (previous.assets == null || previous.assets.Any(path => !File.Exists(path))) reason = "scene assets missing";
+            else if (!DependenciesExist(previous.assets)) reason = "scene assets missing";
             else
             {
                 var stamps = previous.shipClasses.Zip(previous.ships, (name, stamp) => (name, stamp))
@@ -54,8 +109,7 @@ namespace SailingGame.EditorTools
             }
 
             bool rosterChanged = !roster.SequenceEqual(previous?.shipClasses ?? Array.Empty<string>());
-            bool ropesChanged = previous?.ropes != FileStamp(SailRopeLeadsBuilder.OutputPath);
-            if (reason == null && changed.Count == 0 && !rosterChanged && !ropesChanged)
+            if (reason == null && changed.Count == 0 && !rosterChanged)
             {
                 Debug.Log($"[CreateBatch] Unchanged; {watch.Elapsed.TotalSeconds:F2} s");
                 return;
@@ -71,46 +125,23 @@ namespace SailingGame.EditorTools
                     reason = "scene ship references or shared materials missing";
             }
 
-            var stage = Stopwatch.StartNew();
-            bool baked = false;
-            void BakeRopes(ShipSelectWindow selection, bool all)
-            {
-                if (!MatchesRoster(selection, roster))
-                    throw new InvalidOperationException("The scene does not contain the expected ship entries.");
-                Debug.Log($"[CreateBatch] Scene generation: {stage.Elapsed.TotalSeconds:F2} s");
-                stage.Restart();
-                common = CommonInputs();
-                inputs = ShipInputs(profiles); // generators may have corrected import settings
-                SailRopeLeadsBuilder.BuildFor(selection, all ? null : changed);
-                Debug.Log($"[CreateBatch] Rope inputs and points: {stage.Elapsed.TotalSeconds:F2} s");
-                baked = true;
-            }
             if (reason != null)
             {
-                Debug.Log($"[CreateBatch] Full rebuild ({reason}): {string.Join(", ", profiles.Select(p => p.name))}");
-                Create(ask, built => BakeRopes(SceneWindow(built), true));
-                if (!baked) return; // the interactive scene builder can be cancelled
+                Debug.Log($"[CreateBatch] Reassembling game scene ({reason})");
+                CreateScene(weather);
+                scene = SceneManager.GetActiveScene();
             }
-            else
+            else if (changed.Count != 0 || rosterChanged)
             {
-                // A failure must leave the previous cache invalid even if the scene has not yet been saved.
                 File.Delete(SceneCachePath);
-                Debug.Log($"[CreateBatch] Incremental: {string.Join(", ", profiles.Where(p => changed.Contains(p.name)).Select(p => p.name))}");
-                var references = new SceneAssetReferences();
-                var current = new HashSet<string>(roster, StringComparer.Ordinal);
-                foreach (var root in scene.GetRootGameObjects())
-                {
-                    var hull = root.GetComponent<ShipHull>();
-                    if (hull == null || current.Contains(hull.shipClass) && !changed.Contains(hull.shipClass))
-                        references.Capture(root);
-                }
+                Debug.Log($"[CreateBatch] Updating ship instances: {string.Join(", ", roster.Where(changed.Contains))}");
                 ReplaceShips(scene, window, profiles, previous.shipClasses, changed, rosterChanged);
-                references.Validate();
-                BakeRopes(window, ropesChanged);
                 if (scene.isDirty && !EditorSceneManager.SaveScene(scene))
                     throw new IOException($"Could not save {ScenePath}");
             }
-            SaveSceneCache(common, roster, inputs);
+            if (!MatchesRoster(SceneWindow(scene), roster))
+                throw new InvalidOperationException("The scene does not contain the expected ship entries.");
+            SaveSceneCache(BattleInputs(), roster, inputs);
             Debug.Log($"[CreateBatch] Complete; {watch.Elapsed.TotalSeconds:F2} s");
         }
 
@@ -160,105 +191,89 @@ namespace SailingGame.EditorTools
             var previous = oldRoster.Select((name, index) => (name, index))
                 .ToDictionary(ship => ship.name, ship => ship.index, StringComparer.Ordinal);
             var entries = new ShipSelectWindow.Entry[profiles.Length];
-            var fft = scene.GetRootGameObjects().Select(go => go.GetComponent<OceanFFT>()).First(ocean => ocean != null);
             var wind = scene.GetRootGameObjects().Select(go => go.GetComponent<WindSystem>()).First(system => system != null);
             bool firstChanged = changed.Contains(profiles[0].name);
             var firstHull = window.ships[0].player.GetComponent<ShipHull>();
             Vector3 bow = firstHull.transform.forward * firstHull.bowSign;
-            var previousProfile = Profile;
-            bool previousMaterials = sharedMaterialsMade;
-            sharedMaterialsMade = true;
-            try
+            for (int i = 0; i < profiles.Length; i++)
             {
-                for (int i = 0; i < profiles.Length; i++)
+                var profile = profiles[i];
+                bool wasBuilt = previous.Remove(profile.name, out int oldIndex);
+                var existing = wasBuilt ? window.ships[oldIndex] : null;
+                if (changed.Contains(profiles[i].name))
                 {
-                    var profile = profiles[i];
-                    bool wasBuilt = previous.Remove(profile.name, out int oldIndex);
-                    var existing = wasBuilt ? window.ships[oldIndex] : null;
-                    if (changed.Contains(profiles[i].name))
+                    var stage = Stopwatch.StartNew();
+                    var ship = InstantiateShip(profile);
+                    Vector3 shipBow = ShipBow(ship);
+                    if (i == 0) bow = shipBow;
+                    var park = (i == 0 ? ship.transform.position : entries[0].player.transform.position) -
+                        bow * 2000f + Vector3.right * (600f * i);
+                    var enemy1 = CreateAIShip(ship, "Enemy1", park, 1);
+                    var enemy2 = CreateAIShip(ship, "Enemy2", park + Vector3.right * 200f, 1);
+                    var ally = CreateAIShip(ship, "Ally", park + Vector3.right * 400f, ShipTeam.PlayerTeam);
+                    ReplaceRoot(existing?.player.gameObject, ship);
+                    ReplaceRoot(existing?.enemy1.gameObject, enemy1);
+                    ReplaceRoot(existing?.enemy2.gameObject, enemy2);
+                    ReplaceRoot(existing?.ally.gameObject, ally);
+                    existing = new ShipSelectWindow.Entry
                     {
-                        var stage = Stopwatch.StartNew();
-                        Profile = profile;
-                        SailPolar polar = null;
-                        Vector3 shipBow = bow;
-                        GameObject ship;
-                        try { ship = BuildShip(i == 0 ? fft : null, ref shipBow, ref polar, reuseLods: wasBuilt); }
-                        catch (Exception error)
-                        {
-                            throw new InvalidOperationException($"{profile.name}: ship generation failed. {error.Message}", error);
-                        }
-                        if (i == 0) bow = shipBow;
-                        var park = (i == 0 ? ship.transform.position : entries[0].player.transform.position) -
-                            bow * 2000f + Vector3.right * (600f * i);
-                        var enemy1 = CreateAIShip(ship, "Enemy1", park, 1);
-                        var enemy2 = CreateAIShip(ship, "Enemy2", park + Vector3.right * 200f, 1);
-                        var ally = CreateAIShip(ship, "Ally", park + Vector3.right * 400f, ShipTeam.PlayerTeam);
-                        ReplaceRoot(existing?.player.gameObject, ship);
-                        ReplaceRoot(existing?.enemy1.gameObject, enemy1);
-                        ReplaceRoot(existing?.enemy2.gameObject, enemy2);
-                        ReplaceRoot(existing?.ally.gameObject, ally);
-                        existing = new ShipSelectWindow.Entry
-                        {
-                            title = profile.title,
-                            note = profile.note,
-                            player = ship.GetComponent<ShipTeam>(),
-                            enemy1 = enemy1.GetComponent<AI.ShipAI>(),
-                            enemy2 = enemy2.GetComponent<AI.ShipAI>(),
-                            ally = ally.GetComponent<AI.ShipAI>(),
-                        };
-                        if (i == 0)
-                        {
-                            var dummy = CreateTargetDummy(ship, bow);
-                            ReplaceRoot(window.battle.dummy, dummy);
-                            window.battle.dummy = dummy;
-                            window.battle.player = existing.player;
-                            window.battle.enemies = new[] { existing.enemy1, existing.enemy2 };
-                            window.battle.ally = existing.ally;
-                            window.shipCamera.target = ship.transform;
-                            window.shipCamera.SnapToConfigured();
-                            wind.baseDirection = fft.windDirection;
-                        }
-                        Debug.Log($"[CreateBatch] {(wasBuilt ? "Rebuilt" : "Added")} {Profile.name}: {stage.Elapsed.TotalSeconds:F2} s");
-                    }
-                    else if (firstChanged || oldIndex != i)
+                        title = profile.title,
+                        note = profile.note,
+                        player = ship.GetComponent<ShipTeam>(),
+                        enemy1 = enemy1.GetComponent<AI.ShipAI>(),
+                        enemy2 = enemy2.GetComponent<AI.ShipAI>(),
+                        ally = ally.GetComponent<AI.ShipAI>(),
+                    };
+                    if (i == 0)
                     {
-                        // Their parking spots are defined relative to the default ship.
-                        var park = entries[0].player.transform.position - bow * 2000f + Vector3.right * (600f * i);
-                        existing.enemy1.transform.position = park;
-                        existing.enemy2.transform.position = park + Vector3.right * 200f;
-                        existing.ally.transform.position = park + Vector3.right * 400f;
+                        var dummy = CreateTargetDummy(ship, bow);
+                        ReplaceRoot(window.battle.dummy, dummy);
+                        window.battle.dummy = dummy;
+                        window.battle.player = existing.player;
+                        window.battle.enemies = new[] { existing.enemy1, existing.enemy2 };
+                        window.battle.ally = existing.ally;
+                        window.shipCamera.target = ship.transform;
+                        window.shipCamera.SnapToConfigured();
+                        wind.baseDirection = WaveDirection(bow);
                     }
-                    entries[i] = existing;
+                    Debug.Log($"[CreateBatch] {(wasBuilt ? "Rebuilt" : "Added")} {profile.name}: {stage.Elapsed.TotalSeconds:F2} s");
                 }
-                foreach (var removed in previous)
+                else if (firstChanged || oldIndex != i)
                 {
-                    var entry = window.ships[removed.Value];
-                    Object.DestroyImmediate(entry.player.gameObject);
-                    Object.DestroyImmediate(entry.enemy1.gameObject);
-                    Object.DestroyImmediate(entry.enemy2.gameObject);
-                    Object.DestroyImmediate(entry.ally.gameObject);
-                    Debug.Log($"[CreateBatch] Removed {removed.Key}");
+                    // Their parking spots are defined relative to the default ship.
+                    var park = entries[0].player.transform.position - bow * 2000f + Vector3.right * (600f * i);
+                    existing.enemy1.transform.position = park;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(existing.enemy1.transform);
+                    existing.enemy2.transform.position = park + Vector3.right * 200f;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(existing.enemy2.transform);
+                    existing.ally.transform.position = park + Vector3.right * 400f;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(existing.ally.transform);
                 }
-                window.ships = entries;
-                window.playerIndex = 0;
-                window.enemyIndex = entries.Length > 1 ? 1 : 0;
-                EditorSceneManager.MarkSceneDirty(scene);
+                entries[i] = existing;
             }
-            finally
+            foreach (var removed in previous)
             {
-                Profile = previousProfile;
-                sharedMaterialsMade = previousMaterials;
+                var entry = window.ships[removed.Value];
+                Object.DestroyImmediate(entry.player.gameObject);
+                Object.DestroyImmediate(entry.enemy1.gameObject);
+                Object.DestroyImmediate(entry.enemy2.gameObject);
+                Object.DestroyImmediate(entry.ally.gameObject);
+                Debug.Log($"[CreateBatch] Removed {removed.Key}");
             }
+            window.ships = entries;
+            window.playerIndex = 0;
+            window.enemyIndex = entries.Length > 1 ? 1 : 0;
+            EditorSceneManager.MarkSceneDirty(scene);
         }
 
         static void ReplaceRoot(GameObject old, GameObject replacement)
         {
             if (old == null)
             {
-                replacement.SetActive(false);
+                SetSceneShipActive(replacement, false);
                 return;
             }
-            replacement.SetActive(old.activeSelf);
+            SetSceneShipActive(replacement, old.activeSelf);
             replacement.transform.SetSiblingIndex(old.transform.GetSiblingIndex());
             Object.DestroyImmediate(old);
         }
@@ -269,8 +284,8 @@ namespace SailingGame.EditorTools
             string[] roster = profiles.Select(profile => profile.name).ToArray();
             var window = SceneWindow(scene);
             var cached = ReadSceneCache();
-            string common = CommonInputs();
-            string[] inputs = ShipInputs(profiles);
+            string common = BattleInputs();
+            string[] inputs = profiles.Select(profile => ReadShipRecord(profile)?.revision).ToArray();
             if (!MatchesRoster(window, roster) || !HasRoster(cached) || cached.common != common ||
                 !cached.shipClasses.SequenceEqual(roster) ||
                 !cached.ships.SequenceEqual(inputs) || cached.scene != FileStamp(ScenePath) || scene.isDirty)
@@ -302,29 +317,25 @@ namespace SailingGame.EditorTools
                 shipClasses = roster,
                 ships = inputs,
                 scene = FileStamp(ScenePath),
-                ropes = FileStamp(SailRopeLeadsBuilder.OutputPath),
-                assets = AssetDatabase.GetDependencies(ScenePath).Where(path => path.StartsWith("Assets/", StringComparison.Ordinal)).ToArray(),
+                assets = BuildDependencies(ScenePath),
             };
             File.WriteAllText(SceneCachePath, JsonUtility.ToJson(state, true));
         }
 
-        static string[] ShipInputs(ShipProfile[] profiles)
+        static string ShipInputs(ShipProfile profile, string shared, Dictionary<string, string> textures)
         {
-            var textures = new Dictionary<string, string>(StringComparer.Ordinal);
-            return profiles.Select(profile =>
+            var hash = new Hash128();
+            hash.Append(shared);
+            hash.Append(JsonUtility.ToJson(profile));
+            AppendDirectory(ref hash, Path.GetDirectoryName(profile.modelPath));
+            if (!string.IsNullOrEmpty(profile.texturesModelPath))
             {
-                var hash = new Hash128();
-                hash.Append(JsonUtility.ToJson(profile));
-                AppendDirectory(ref hash, Path.GetDirectoryName(profile.modelPath));
-                if (!string.IsNullOrEmpty(profile.texturesModelPath))
-                {
-                    string folder = Path.GetDirectoryName(profile.texturesModelPath).Replace('\\', '/');
-                    if (!textures.TryGetValue(folder, out string stamp))
-                        textures[folder] = stamp = TextureInputs(folder);
-                    hash.Append(stamp);
-                }
-                return hash.ToString();
-            }).ToArray();
+                string folder = Path.GetDirectoryName(profile.texturesModelPath).Replace('\\', '/');
+                if (!textures.TryGetValue(folder, out string stamp))
+                    textures[folder] = stamp = TextureInputs(folder);
+                hash.Append(stamp);
+            }
+            return hash.ToString();
         }
 
         static string TextureInputs(string folder)
@@ -340,15 +351,19 @@ namespace SailingGame.EditorTools
             return hash.ToString();
         }
 
-        static string CommonInputs()
+        static string BattleInputs()
         {
             var hash = new Hash128();
             hash.Append(Application.unityVersion);
-            foreach (string folder in new[] { "Scripts", "Shaders", "Art", "Data", "Prefabs", "Settings", "VFX" })
-                AppendDirectory(ref hash, "Assets/_Project/" + folder, excludeShips: folder == "Art");
-            AppendDirectory(ref hash, "Assets/_Project/Art/Ships/Shared");
-            AppendDirectory(ref hash, "Packages");
-            AppendDirectory(ref hash, "ProjectSettings");
+            const string project = "Assets/_Project/";
+            foreach (string file in new[]
+            {
+                "Scripts/Editor/GraphicsTestSceneBuilder.cs",
+                "Scripts/Editor/BotKnowledgeBuilder.cs",
+            })
+                hash.Append(FileStamp(project + file, true));
+            AppendDirectory(ref hash, project + "Art/VFX");
+            AppendDirectory(ref hash, project + "Settings");
             return hash.ToString();
         }
 

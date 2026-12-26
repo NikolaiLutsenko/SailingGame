@@ -129,6 +129,7 @@ namespace SailingGame.UI
 
         IEnumerator Setup()
         {
+            while (WorldSceneLoader.Pending) yield return null;
             yield return null;   // the window's Start has run (it stays closed: Wanted)
             window = FindFirstObjectByType<ShipSelectWindow>();
             var islands = IslandMap.Instance;

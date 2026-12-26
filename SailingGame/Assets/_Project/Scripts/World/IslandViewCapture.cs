@@ -78,6 +78,7 @@ namespace SailingGame.World
 
         IEnumerator Auto()
         {
+            while (WorldSceneLoader.Pending) yield return null;
             // -voyageSeed <n>: the career's far islands measured, then quit
             if (int.TryParse(Arg("-voyageSeed", ""), out int voyage))
             {

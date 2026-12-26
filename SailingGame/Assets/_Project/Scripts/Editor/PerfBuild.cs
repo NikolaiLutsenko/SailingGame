@@ -112,6 +112,12 @@ namespace SailingGame.EditorTools
                 else EditorUtility.DisplayDialog("Build Game", msg, "OK");
                 return false;
             }
+            if (!scriptsOnly && scenePath == GraphicsTestSceneBuilder.GameScenePath)
+            {
+                if (!Application.isBatchMode && !UnityEditor.SceneManagement.EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+                    return false;
+                GraphicsTestSceneBuilder.EnsureGameScenes();
+            }
             if (!File.Exists(scenePath))
             {
                 if (Application.isBatchMode) Debug.LogError($"Build Game: no scene {scenePath}");
@@ -183,7 +189,8 @@ namespace SailingGame.EditorTools
 
             var options = new BuildPlayerOptions
             {
-                scenes = new[] { scenePath },
+                scenes = scenePath == GraphicsTestSceneBuilder.GameScenePath
+                    ? GraphicsTestSceneBuilder.GameScenePaths : new[] { scenePath },
                 locationPathName = Path.Combine(outDir, ExeName),
                 target = BuildTarget.StandaloneWindows64,
                 targetGroup = BuildTargetGroup.Standalone,

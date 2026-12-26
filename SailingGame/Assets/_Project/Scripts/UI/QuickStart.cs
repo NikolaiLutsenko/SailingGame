@@ -380,6 +380,7 @@ namespace SailingGame.UI
         {
             var b = battle;
             Core.GameTime.Hold(this);
+            while (WorldSceneLoader.Pending) yield return null;
             var islands = IslandMap.Instance;
             // M21.1.1: the saved battle was in the open sea — no map is made for it
             var wdb = Weather.WeatherSystem.Instance != null ? Weather.WeatherSystem.Instance.database : null;

@@ -416,6 +416,7 @@ namespace SailingGame.AI
                 Application.Quit(2);
                 yield break;
             }
+            while (World.WorldSceneLoader.Pending) yield return null;
             yield return null;   // its Start has run
             battle = window.battle;
             window.enabled = false;   // closes it: the game is no longer held by it
@@ -467,7 +468,7 @@ namespace SailingGame.AI
                     // the new scene's islands do not begin a random map of their own: this battle's is begun below
                     World.IslandMap.HoldFirstMap = true;
                     var load = UnityEngine.SceneManagement.SceneManager.LoadSceneAsync(UnityEngine.SceneManagement.SceneManager.GetActiveScene().buildIndex);
-                    while (load != null && !load.isDone) yield return null;
+                    while ((load != null && !load.isDone) || World.WorldSceneLoader.Pending) yield return null;
                     World.IslandMap.HoldFirstMap = false;
                     window = null;
                     double wait = Time.realtimeSinceStartupAsDouble + 120.0;

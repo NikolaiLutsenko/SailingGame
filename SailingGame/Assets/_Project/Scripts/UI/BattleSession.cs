@@ -73,7 +73,7 @@ namespace SailingGame.UI
                 IslandMap.HoldFirstMap = true;
                 if (start == null) MainMenu.WantAgain();
                 var load = SceneManager.LoadSceneAsync(scene, LoadSceneMode.Single);
-                while (!load.isDone) yield return null;
+                while (!load.isDone || WorldSceneLoader.Pending) yield return null;
                 yield return null;   // scene components have run Start while the simulation is held
 
                 if (start == null) { MainMenu.Create(); yield break; }

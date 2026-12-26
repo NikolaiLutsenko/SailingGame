@@ -133,6 +133,8 @@ namespace SailingGame.Wind
             PushToOcean(force: true);
         }
 
+        internal void RefreshOcean() => PushToOcean(force: true);
+
         void PushToOcean(bool force)
         {
             if (!driveOcean) return;

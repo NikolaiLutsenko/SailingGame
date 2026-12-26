@@ -123,6 +123,25 @@ namespace SailingGame.EditorTools
             storms = storms, stormSize = stormSize, anvils = anvils, sunKeep = sunKeep,
         };
 
+        internal static WeatherDatabase Ensure()
+        {
+            const string record = "Library/WeatherDataBuild.txt";
+            const string source = "Assets/_Project/Scripts/Editor/WeatherDataBuilder.cs";
+            string inputs = Hash128.Compute(System.IO.File.ReadAllText(source)).ToString();
+            var db = AssetDatabase.LoadAssetAtPath<WeatherDatabase>(DatabasePath);
+            if (db != null && db.biomes != null && db.biomes.Length == Biomes.Length && db.biomes.All(b => b != null) &&
+                db.states != null && db.states.Length == States.Length && db.states.All(state => state != null) &&
+                db.times != null && db.times.Length == Times.Length && db.times.All(time => time != null) &&
+                db.cloudiness != null && db.cloudiness.Length == Clouds.Length && db.cloudiness.All(cloud => cloud != null) &&
+                System.IO.File.Exists(record) && System.IO.File.ReadAllText(record) == inputs)
+                return db;
+
+            db = Rebuild();
+            System.IO.File.WriteAllText(record, inputs);
+            Debug.Log("[WeatherBuild] Updated weather database");
+            return db;
+        }
+
         [MenuItem("SailingGame/Weather/Rebuild Weather Data")]
         public static WeatherDatabase Rebuild()
         {

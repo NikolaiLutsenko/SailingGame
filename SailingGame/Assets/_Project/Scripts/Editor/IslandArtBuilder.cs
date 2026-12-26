@@ -66,14 +66,7 @@ namespace SailingGame.EditorTools
         [MenuItem("SailingGame/Refresh Island Art")]
         public static void RefreshGameScene()
         {
-            var scene = UnityEditor.SceneManagement.EditorSceneManager.OpenScene(GraphicsTestSceneBuilder.GameScenePath);
-            var map = Object.FindFirstObjectByType<IslandMap>();
-            if (map == null) { Debug.LogError("[Islands] no IslandMap in " + GraphicsTestSceneBuilder.GameScenePath); return; }
-            Setup(map.gameObject, map, map.terrainMaterial);
-            EditorUtility.SetDirty(map);
-            UnityEditor.SceneManagement.EditorSceneManager.MarkSceneDirty(scene);
-            UnityEditor.SceneManagement.EditorSceneManager.SaveScene(scene);
-            Debug.Log($"[Islands] art refreshed: {map.layerAssets.Length} terrain layers");
+            GraphicsTestSceneBuilder.EnsureWorldScene(force: true);
         }
 
         public static void Setup(GameObject islands, IslandMap map, Material terrainMaterial)
@@ -129,7 +122,7 @@ namespace SailingGame.EditorTools
             if (!all) Debug.LogWarning("[Islands] some terrain textures are missing in " + Tex + " — run Tools/Textures/generate_comfy.py Tools/Textures/world_textures.json; plain colours meanwhile");
             if (terrainMaterial != null && all) terrainMaterial.EnableKeyword("_NORMALMAP");
             // our own one-pass terrain shader (PLAN_TerrainAAA.md step 1): its texture arrays and material
-            map.customTerrainMaterial = all ? EnsureTerrainArrays(true) : null;
+            map.customTerrainMaterial = all ? EnsureTerrainArrays(false) : null;
             map.heightBlendDepth = 0.3f;                  // MECHANICS.md M19.6 "Own terrain shader"
             map.borderWarp = new Vector2(16f, 5f);
 
@@ -458,9 +451,16 @@ namespace SailingGame.EditorTools
         {
             var mat = NewLit(name, tex, leaves, smoothness, brightness);
             string path = Out + name + ".mat";
-            AssetDatabase.DeleteAsset(path);   // always fresh: picks up the shader's current defaults
-            AssetDatabase.CreateAsset(mat, path);
-            return mat;
+            var existing = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (existing == null)
+            {
+                AssetDatabase.CreateAsset(mat, path);
+                return mat;
+            }
+            EditorUtility.CopySerialized(mat, existing);
+            EditorUtility.SetDirty(existing);
+            Object.DestroyImmediate(mat);
+            return existing;
         }
 
         /// <summary>The same material, in memory only (not saved).</summary>

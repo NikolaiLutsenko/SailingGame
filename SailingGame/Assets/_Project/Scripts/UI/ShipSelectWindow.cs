@@ -128,8 +128,9 @@ namespace SailingGame.UI
 
         Texture2D disc;
 
-        void Start()
+        System.Collections.IEnumerator Start()
         {
+            while (WorldSceneLoader.Pending) yield return null;
             if (battle != null) practice = battle.startMode == BattleManager.BattleMode.TargetPractice;
             Recall();
             SyncHeads();
@@ -142,7 +143,7 @@ namespace SailingGame.UI
 
         void Update()
         {
-            if (BattleSession.Loading) return;
+            if (BattleSession.Loading || WorldSceneLoader.Pending) return;
             // Esc and the pad's ○ / Options (#155): PadInput.Cancel, once a frame for the thing on top
             var kb = Keyboard.current;
             bool enter = kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame);

@@ -61,20 +61,8 @@ namespace SailingGame.EditorTools
                     result.Add(hull.shipClass, existing.Raw);
                     continue;
                 }
-                var sails = hull.GetComponent<ShipSails>();
-                if (sails == null || sails.sails.Length == 0)
-                    throw new InvalidOperationException($"{hull.shipClass}: no sails in the generated ship.");
-                var entry = new Finder(hull, sails).Find(SailRopeLeads.KeyOf(hull, sails));
-                entry.shipClass = hull.shipClass;
-                // The scene and JSON share the geometry stamp. Build inputs live in Library.
-                entry.input = Hash128.Compute(JsonUtility.ToJson(new RopeGeometry
-                {
-                    corners = entry.corners,
-                    braces = entry.braces,
-                    masts = entry.masts,
-                    hands = entry.hands,
-                })).ToString();
-                result[hull.shipClass] = JsonUtility.ToJson(entry, true).Replace("\n", "\n        ");
+                var entry = Bake(hull);
+                result[hull.shipClass] = Serialize(entry);
                 updated++;
                 foreach (var instance in new[] { hull, ship.enemy1.GetComponent<ShipHull>(), ship.enemy2.GetComponent<ShipHull>(),
                     ship.ally.GetComponent<ShipHull>(), window.battle.dummy.GetComponent<ShipHull>() })
@@ -85,7 +73,50 @@ namespace SailingGame.EditorTools
                 }
             }
 
-            string text = "{\n    \"ships\": [\n        " + string.Join(",\n        ", result.Values) + "\n    ]\n}\n";
+            Write(result.Values);
+            Debug.Log($"[RopeLeads] {updated} updated, {result.Count} ship models");
+        }
+
+        internal static string BakeForPrefab(ShipHull hull)
+        {
+            var entry = Bake(hull);
+            hull.ropeLeadsInput = entry.input;
+            return Serialize(entry);
+        }
+
+        static SailRopeLeads.ShipLeads Bake(ShipHull hull)
+        {
+            var sails = hull.GetComponent<ShipSails>();
+            if (sails == null || sails.sails.Length == 0)
+                throw new InvalidOperationException($"{hull.shipClass}: no sails in the generated ship.");
+            var entry = new Finder(hull, sails).Find(SailRopeLeads.KeyOf(hull, sails));
+            entry.shipClass = hull.shipClass;
+            entry.input = Hash128.Compute(JsonUtility.ToJson(new RopeGeometry
+            {
+                corners = entry.corners,
+                braces = entry.braces,
+                masts = entry.masts,
+                hands = entry.hands,
+            })).ToString();
+            return entry;
+        }
+
+        static string Serialize(SailRopeLeads.ShipLeads entry) =>
+            JsonUtility.ToJson(entry, true).Replace("\n", "\n        ");
+
+        internal static void UpdateBlock(string shipClass, string block)
+        {
+            var existing = ReadBlocks(File.Exists(OutputPath) ? File.ReadAllText(OutputPath) : "");
+            var result = new SortedDictionary<string, string>(StringComparer.Ordinal);
+            foreach (var pair in existing) result.Add(pair.Key, pair.Value.Raw);
+            result[shipClass] = block;
+            Write(result.Values);
+        }
+
+        internal static void Write(IEnumerable<string> blocks)
+        {
+            string previous = File.Exists(OutputPath) ? File.ReadAllText(OutputPath) : "";
+            string text = "{\n    \"ships\": [\n        " + string.Join(",\n        ", blocks) + "\n    ]\n}\n";
             if (text != previous)
             {
                 string temp = OutputPath + ".tmp";
@@ -94,7 +125,6 @@ namespace SailingGame.EditorTools
                 else File.Move(temp, OutputPath);
                 AssetDatabase.ImportAsset(OutputPath, ImportAssetOptions.ForceSynchronousImport);
             }
-            Debug.Log($"[RopeLeads] {updated} updated, {result.Count} ship models");
         }
 
         // Keep each unchanged JSON object verbatim, including its original numeric formatting.
