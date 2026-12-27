@@ -30,6 +30,8 @@ struct Varyings
 #endif
 #include "WoodsFromAbove.hlsl"
 float _WoodsPicture;       // global: 1 — no trees by the player's settings, their picture instead (IslandMap)
+float4 _WoodsFar;          // global (IslandFlora): the picture under the far woods too, from x m, whole 1 / y further
+half WoodsPictured(float viewDist) { return max((half)_WoodsPicture, (half)smoothstep(0.0, 1.0, saturate((viewDist - _WoodsFar.x) * _WoodsFar.y))); }
 float _WoodsThin;          // global: the share of the trees left out by the player's settings (IslandFlora): the crowns' cover is of them all
 
 // Value noise −1…1 (no texture): bilinear over hashed lattice corners, smooth-stepped
@@ -399,7 +401,8 @@ uint GroundNeed(float3 positionOS, float2 pixel, float turn)
     half easy = (half)SeabedEasy(pWS.y);
     gGroundCoarser = easy * 0.7;
     side *= 1.0h - easy;
-    [branch] if (_WoodsPicture > 0.5)   // under the woods' picture no page is read
+    half pictured = WoodsPictured(distance(pWS, _WorldSpaceCameraPos));
+    [branch] if (pictured > 0.97h)   // under the woods' picture no page is read
     {
         half cover = SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, p.xz * _ControlUV.xy, gPx.xz * _ControlUV.xy, gPy.xz * _ControlUV.xy).b, green;
         [branch] if (cover > 0.01h && GroundWoods(p.xz, pWS.xz, cover, (half)saturate(dot(GroundNormal(p.xz), normalize(_WorldSpaceCameraPos - pWS))), green).covered >= 0.97h) return 0u;
@@ -601,14 +604,15 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     float2 woodDx = gPx.xz, woodDy = gPy.xz;
     Woods woods = (Woods)0;
     half woodFacing = (half)saturate(dot(Ng, V));
-    [branch] if (!bake && _WoodsPicture > 0.5 && aoS.b > 0.01h)
+    half pictured = bake ? 0.0h : WoodsPictured(viewDist);
+    [branch] if (pictured > 0.004h && aoS.b > 0.01h)
     {
         float all = 1e-4;
         [unroll] for (int a = 0; a < TERRAIN_MAX_LAYERS; a++) all += w[a];
         half green = (half)saturate((w[1] + w[2] + w[15]) / all * 1.5), sandy = (half)saturate((w[0] + w[10] + w[11]) / all);
         half stand = saturate(aoS.b * 1.1h);
         woods = WoodsAt(i.positionWS.xz, woodDx, woodDy, half3(stand * green, 0.0h, stand * sandy), woodFacing);
-        woods.covered = saturate(woods.covered * 1.15h);
+        woods.covered = saturate(woods.covered * 1.15h) * pictured;
     }
     bool bare = woods.covered < 0.97h;
     if (!bare) nWS = (half3)Ng;   // the pixels beside it take its slope too
@@ -707,7 +711,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     // Forest from afar (v11, PLAN_MapGen next step 3, PLAN_TerrainAAA 7.1; MECHANICS.md M19.9): from 250 m out
     // to 900 m the forest floor gives way to a canopy seen from above — dark olive crowns (the references,
     // sRGB ≈ 71/94/55, darker in the gaps), lumpy at ≈ 9 and 3.5 m, lit by their own bumps. The tree models
-    // stand there too (up to 4.5 km); this fills the gaps between them, so a wooded hill reads as one
+    // stand there too (IslandFlora.WoodsFrom); this fills the gaps between them, so a wooded hill reads as one
     // mass of crowns instead of trees on a lawn.
     float forestW = saturate((w[2] + w[15]) / max(wSum, 1e-4) * 1.25);
     // M19.29: dry woods are open — no closed canopy over them from afar, and what there is is olive
@@ -851,11 +855,15 @@ half4 GroundBaked(Varyings i)
     Woods woods = (Woods)0;
     half green = 1.0h, facing = 1.0h;
     float3 V = normalize(GetCameraPositionWS() - i.positionWS), N = float3(0, 1, 0);
-    [branch] if (_WoodsPicture > 0.5 && aoS.b > 0.01h && !hidden)
+    float viewDist = distance(i.positionWS, GetCameraPositionWS());
+    half pictured = WoodsPictured(viewDist);
+    [branch] if (pictured > 0.004h && aoS.b > 0.01h && !hidden)
     {
         N = GroundNormal(xz);
         facing = (half)saturate(dot(N, V));
         woods = GroundWoods(xz, i.positionWS.xz, aoS.b, facing, green);
+        woods.covered *= pictured;
+        green = lerp(1.0h, green, pictured);
     }
     bool bare = woods.covered < 0.97h;
     if (!bare) { side = 0.0h; got = 1.0h; b = half4(1.0h, (half)N.z * 0.5h + 0.5h, 0.0h, (half)N.x * 0.5h + 0.5h); }
@@ -879,7 +887,6 @@ half4 GroundBaked(Varyings i)
     sd.smoothness = a.a;
     sd.occlusion = b.r;
     sd.alpha = 1.0h;
-    float viewDist = distance(i.positionWS, GetCameraPositionWS());
     gSunShade = WoodSun(xz, saturate(aoS.b) * green, viewDist);
     float3 bumps = 0.0;
     half canopy = b.b * (half)smoothstep(250.0, 900.0, viewDist) * (1.0h - easy);

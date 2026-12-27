@@ -33,7 +33,7 @@ namespace SailingGame.World
         [Header("Distances (levels of detail), m")]
         // #137: per plant now (was per 400 m chunk): the full tree to 150 m, the lighter one to 350 m, the lightest on to
         // the impostors (not serialized: a scene built earlier would keep its old numbers)
-        [System.NonSerialized] public Vector3 treeLod = new Vector3(100f, 350f, 4500f);   // #295: the full tree to 100 m (was 150: 3 × the trees)
+        [System.NonSerialized] public Vector3 treeLod = new Vector3(100f, 350f, 7000f);   // #295: the full tree to 100 m (was 150: 3 × the trees); z: WoodsFrom
         public Vector3 bushLod = new Vector3(150f, 400f, 800f);
         public Vector3 smallRockLod = new Vector3(150f, 500f, 1200f);
         public Vector3 bigRockLod = new Vector3(400f, 1600f, 6000f);
@@ -1680,6 +1680,7 @@ namespace SailingGame.World
             if (protos == null) Build();
             Shader.SetGlobalVector(ReachId, new Vector4(MidReach, Reach, (MidFrom - MidHalf + FarFrom - FarHalf) * 0.5f, 0f));
             Shader.SetGlobalFloat(WoodsPictureId, Core.GameSettings.Trees ? 0f : 1f);   // IslandTerrain.shader: the woods' picture for the trees
+            Shader.SetGlobalVector(WoodsFarId, new Vector4(WoodsFull - PictureGoes, 1f / PictureGoes, 0f, 0f));
             Shader.SetGlobalFloat(WoodsThinId, 1f - TreesDrawn / (float)MostDrawn);   // the shade and the soil under them
             if (SweepBareLand && !SweepRocks) return;   // not gathered either: its hitches (#342) are not the land's
             if (FarWoods.Asked && !farBaked)
@@ -1694,8 +1695,10 @@ namespace SailingGame.World
             // the worker's horizon is ready and the camera stands: gather once more, with the hills
             bool stale = gatheredFor != data || !hills && horizonTask != null && horizonTask.IsCompleted || gatherTrees != Core.GameSettings.TreeDensity || (cp - gatherPos).sqrMagnitude > regatherMove * regatherMove ||
                          Vector3.Angle(cf, gatherFwd) > regatherTurn || Mathf.Abs(cam.fieldOfView - gatherFov) > 1f;
-            if (stale)
+            if (stale || gatherWoods.x != WoodsFrom || gatherWoods.y != WoodsFull)
             {
+                gatherWoods = new Vector2(WoodsFrom, WoodsFull);
+                treeLod.z = WoodsFrom;
                 gatheredFor = data; gatherTrees = Core.GameSettings.TreeDensity; gatherPos = cp; gatherFwd = cf; gatherFov = cam.fieldOfView;
                 Gather(cam, cp);
             }
@@ -1704,6 +1707,7 @@ namespace SailingGame.World
             if (nearGrass && !SweepHidden && !SweepBareLand && (SweepParts & Part.Grass) == 0) Grass(cp);
         }
 
+        Vector2 gatherWoods;
         static readonly int FloraWindId = Shader.PropertyToID("_FloraWind");
         static readonly int FloraWindStateId = Shader.PropertyToID("_FloraWindState");
         static readonly int FloraWindLeanLimitId = Shader.PropertyToID("_FloraWindLeanLimit");
@@ -2221,6 +2225,13 @@ namespace SailingGame.World
         internal static Instance[] Beyond;
         const float BeyondSunk = 0.4f;   // of the height
 
+        /// <summary>#347 (the user: the wood came up by squares): the first trees stand from WoodsFrom, m, more and more of them nearer, all
+        /// by WoodsFull. The woods' picture lies under them (IslandGround.hlsl, WoodsPictured) and goes only under the full
+        /// wood, over the next PictureGoes metres.</summary>
+        internal static float WoodsFrom = 7000f, WoodsFull = 4000f;
+        const float PictureGoes = 500f;
+        static readonly int WoodsFarId = Shader.PropertyToID("_WoodsFar");
+
         /// <summary>#295, distance thinning: a tree beyond <see cref="ThinFrom"/> is kept with the share ThinFrom / distance (down
         /// to <see cref="ThinMin"/>); bushes go by <see cref="BushFar"/>. Which plant stays is fixed by its index: no flicker.
         /// #333 (the user: "as if they grow out of the ground"): nothing changes its size with distance any more — the plant
@@ -2230,7 +2241,7 @@ namespace SailingGame.World
             seen = 1f;
             bool bush = proto >= BushBase;
             if (dist <= (bush ? BushFadeFrom : ThinFrom)) return true;
-            float keep = bush ? Mathf.Clamp01((BushFar - dist) / (BushFar - BushFadeFrom)) : Mathf.Max(ThinMin, ThinFrom / dist);
+            float keep = bush ? Mathf.Clamp01((BushFar - dist) / (BushFar - BushFadeFrom)) : Mathf.Max(ThinMin, ThinFrom / dist) * Mathf.Clamp01((WoodsFrom - dist) / Mathf.Max(WoodsFrom - WoodsFull, 1f));
             if (keep >= 1f) return true;
             uint h = (uint)index * 2654435761u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
             seen = Mathf.Clamp01((1.25f * keep - (h & 0xFFFF) * (1f / 65536f)) * 4f);

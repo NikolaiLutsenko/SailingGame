@@ -98,6 +98,8 @@ namespace SailingGame.UI
             new Binding("ground.mesh", "Похибка сітки островів, % висоти екрана", "slider", 0.2f, 2f,
                 () => World.IslandMap.MeshErrorTry > 0f ? World.IslandMap.MeshErrorTry : Core.GameSettings.IslandDetail * 0.1f,
                 v => { World.IslandMap.MeshErrorTry = v; World.IslandMap.Instance?.ApplyPixelError(); }),
+            new Binding("woods.from", "Ліс: перші дерева з, м", "slider", 4500f, 9000f, () => World.IslandFlora.WoodsFrom, v => World.IslandFlora.WoodsFrom = v),
+            new Binding("woods.full", "Ліс: повний до, м", "slider", 1500f, 4500f, () => World.IslandFlora.WoodsFull, v => World.IslandFlora.WoodsFull = v),
             new Binding("ground.distance", "Відстань біля курсора", "toggle", 0f, 1f, () => World.GroundBake.ShowDistance ? 1f : 0f, v => World.GroundBake.ShowDistance = v > 0.5f),
             new Binding("wind.speed", "Швидкість вітру, м/с", "slider", 0f, 25f, ReadWindSpeed, ApplyWindSpeed)
         }.ToArray();
