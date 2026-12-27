@@ -81,8 +81,16 @@ namespace SailingGame.CameraControl
         Vector3 blendFromOffset;
         float blendT = 1f;
 
+        /// <summary>The scene's zero has moved.</summary>
+        void Carry(Vector3 by)
+        {
+            lastPose.position += by;
+            fly.Carry(by);
+        }
+
         void OnEnable()
         {
+            World.SceneZero.Moved += Carry;
             cam = GetComponent<Camera>();
             // A NaN or infinite pixel from any shader would be smeared by the bloom into a white block over half the
             // screen: the camera replaces such pixels before post-processing
@@ -99,6 +107,7 @@ namespace SailingGame.CameraControl
 
         void OnDisable()
         {
+            World.SceneZero.Moved -= Carry;
             CannonballSystem.HitShip -= OnHit;
             SailingGame.Ship.ShipCollisions.Collided -= OnCollided;
             SailingGame.Ship.ShipCollisions.HitShore -= OnHitShore;

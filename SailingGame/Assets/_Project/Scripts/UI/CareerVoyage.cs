@@ -27,11 +27,7 @@ namespace SailingGame.UI
 
         /// <summary>The island's terrain is there and the career's ship is over it: she goes between it and the map with nothing loaded.</summary>
         internal static bool Kept => instance != null && instance.ship != null && instance.ship.Fighting &&
-            instance.OffMiddle(instance.PlaceX, instance.PlaceZ) < instance.half && Mathf.Max(Mathf.Abs(instance.PlaceX), Mathf.Abs(instance.PlaceZ)) < SceneReach;
-
-        /// <summary>Farther than this from the scene's zero the numbers get coarse (≈ 2 mm there): from the map she comes back into a
-        /// scene made anew about her, m.</summary>
-        const float SceneReach = 20000f;
+            instance.OffMiddle(instance.PlaceX, instance.PlaceZ) < instance.half;
 
         /// <summary>From the middle of the window over the world to a place in the scene, along the farther axis, m.</summary>
         float OffMiddle(float x, float z)
@@ -161,6 +157,7 @@ namespace SailingGame.UI
             v.half = IslandMap.Instance.Map.size * 0.5f;
             v.resumed = resumed;
             IslandMap.Instance.Follow(ship.transform);
+            v.gameObject.AddComponent<SceneZero>().ship = ship.transform;
             v.weatherAt = career.time;
             FarIslands.Begin(career.Place, st);
         }
@@ -177,8 +174,17 @@ namespace SailingGame.UI
             warning.Show(false);
         }
 
+        void Awake() => SceneZero.Moved += Carry;
+
+        void Carry(Vector3 by)
+        {
+            middleX -= by.x;
+            middleZ -= by.z;
+        }
+
         void OnDestroy()
         {
+            SceneZero.Moved -= Carry;
             box?.RemoveFromHierarchy();
             tip?.RemoveFromHierarchy();
             warning?.RemoveFromHierarchy();

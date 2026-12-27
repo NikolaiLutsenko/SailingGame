@@ -90,13 +90,17 @@ namespace SailingGame.Weather
             Instance = this;
             material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
             pass = new FogPass(material);
+            World.SceneZero.Moved += Carry;
             RenderPipelineManager.beginCameraRendering += OnCamera;
         }
+
+        void Carry(Vector3 by) => moved = new Vector2(Mathf.Repeat(moved.x + by.x, Tile), Mathf.Repeat(moved.y + by.z, Tile));   // the scene's zero has moved
 
         void OnDestroy()
         {
             if (Instance != this) return;
             Instance = null;
+            World.SceneZero.Moved -= Carry;
             RenderPipelineManager.beginCameraRendering -= OnCamera;
             if (material != null) Destroy(material);
             if (map != null) Destroy(map);

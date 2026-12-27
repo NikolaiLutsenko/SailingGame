@@ -37,6 +37,12 @@ namespace SailingGame.Weather
         public Vector2 airDrift;
         Vector2 lastAirDrift;
         Vector3 lastCamera;
+        /// <summary>The scene's zero has moved: neither the camera nor the air has.</summary>
+        public void Carry(Vector3 by)
+        {
+            lastCamera += by;
+            lastAirDrift += new Vector2(by.x, by.z);
+        }
         bool havePrevCamera;
 
         // The far clouds' panorama (issue #58): past panoDistance the clouds are marched into a 360° texture round the

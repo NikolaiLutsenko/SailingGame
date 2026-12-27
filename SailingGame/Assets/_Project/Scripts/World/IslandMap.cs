@@ -283,6 +283,7 @@ namespace SailingGame.World
 
         void OnEnable()
         {
+            SceneZero.Moved += Carry;
             Instance = this;
             OceanFFT.WaveScaleAt = WaveScale;
             SailingGame.Ocean.SeaTune.ZonesChanged += RebakeZones;
@@ -292,6 +293,7 @@ namespace SailingGame.World
 
         void OnDisable()
         {
+            SceneZero.Moved -= Carry;
             if (Instance == this) Instance = null;
             if (OceanFFT.WaveScaleAt == (System.Func<float, float, Vector2>)WaveScale) { OceanFFT.WaveScaleAt = null; OceanFFT.WaveScaleTop = 1f; }
             SailingGame.Ocean.SeaTune.ZonesChanged -= RebakeZones;
@@ -2778,8 +2780,9 @@ namespace SailingGame.World
             harborSurfTex.SetPixelData(s.mask, 0);
             harborSurfTex.Apply(false, true);
             Shader.SetGlobalTexture("_HarborSurfMask", harborSurfTex);
-            Shader.SetGlobalVector("_HarborSurfParams", new Vector4(s.x + off.x, s.z + off.z, 1f / s.step, s.res));
+            Shader.SetGlobalVector("_HarborSurfParams", harborSurfAt = new Vector4(s.x + off.x, s.z + off.z, 1f / s.step, s.res));
         }
+        Vector4 harborSurfAt;
 
         void ClearHarborSurf()
         {

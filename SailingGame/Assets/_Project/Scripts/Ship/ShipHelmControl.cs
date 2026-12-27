@@ -289,8 +289,11 @@ namespace SailingGame.Ship
             }
         }
 
+        void OnDestroy() => World.SceneZero.Moved -= Carry;
+
         void Awake()
         {
+            World.SceneZero.Moved += Carry;
             rb = GetComponent<Rigidbody>();
             hull = GetComponent<ShipHull>();
             sails = GetComponent<ShipSails>();
@@ -468,6 +471,7 @@ namespace SailingGame.Ship
         bool refloatTurning;                  // hauled off: refloatTo is now where her bow goes, her side to the shore
 
         /// <summary>Her bottom is on land (ShipCollisions, each physics step she touches it).</summary>
+        void Carry(Vector3 by) { touchedAt += by; touchPoint += by; }   // the scene's zero has moved
         public void SetAground(Vector3 point) { touched = true; touchedAt = rb.position; touchPoint = point; }
 
         /// <summary>She lies where she struck land and makes no way.</summary>

@@ -495,7 +495,7 @@ Shader "SailingGame/Ocean"
                 // --- Foam: turbulence (compression that recovers slowly) -> trailing foam streaks
                 // Only large and medium cascades: foam comes from breaking waves, not from ripples
                 float compression = (1.0 - turb.x) + 0.7 * (1.0 - turb.y);
-                float2 fp = i.baseXZ * _FoamNoiseScale;
+                float2 fp = (i.baseXZ + _SeaFrom.xy) * _FoamNoiseScale;
                 float threshold = lerp(1.0, 0.1, _FoamCoverage);
                 float foamBase = saturate((compression - threshold) * _FoamScale);
                 // Far away the foam texture averages into a white haze: fade it out instead
@@ -558,11 +558,11 @@ Shader "SailingGame/Ocean"
                     foam = max(foam, saturate(sideFoam * (0.1 + 1.8 * n) - 0.2) * 0.85);
                     foam = max(foam, saturate(hitFoam * (0.4 + 1.8 * n) - 0.12) * 0.95);
                     foam = max(foam, saturate(wakeFoam * (0.2 + 1.6 * n) - 0.2) * 0.9);
-                    float trailNoise = OceanFoamNoise(i.baseXZ * 0.35 + 7.3);
+                    float trailNoise = OceanFoamNoise((i.baseXZ + _SeaFrom.xy) * 0.35 + 7.3);
                     foam = max(foam, saturate(trailFoam * (0.3 + 1.6 * trailNoise * n) - 0.12) * 0.85);
                     float harborSurf = OceanHarborSurf(i.baseXZ);
                     foam = max(foam, contact * contact * saturate(n * 1.5 + 0.1) * contactGate * harborSurf);
-                    float wander = 0.65 + 0.8 * saturate(OceanFoamNoise(i.baseXZ * 0.0067 + 3.1));
+                    float wander = 0.65 + 0.8 * saturate(OceanFoamNoise((i.baseXZ + _SeaFrom.xy) * 0.0067 + 3.1));
                     float surfW = surfBase * wander;
                     float shore = saturate(1.0 - isle.y / surfW);
                     float phase = (isle.y + _OceanTime * _SurfSpeed) / max(_SurfSpacing, 0.5) * 6.2831853 + n * 2.5;

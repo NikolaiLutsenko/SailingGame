@@ -670,6 +670,7 @@ float OceanValueNoise(float2 p)
 }
 
 // Foam breakup noise: octaves rotated against each other, so the square grid of value noise never shows
+#include "SceneZero.hlsl"
 float OceanFoamNoise(float2 p)
 {
     const float2x2 r1 = float2x2(0.799, -0.602, 0.602, 0.799);   // 37 degrees

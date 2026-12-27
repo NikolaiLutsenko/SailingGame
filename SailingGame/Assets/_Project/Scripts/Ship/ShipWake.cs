@@ -168,12 +168,22 @@ namespace SailingGame.Ship
             recentBlasts.Clear();
 
             hasOrigin = false;
+            World.SceneZero.Moved += Carry;
             hullValid = false;
             accumulator = 0f;
         }
 
+        /// <summary>The scene's zero has moved by whole cells: the grid stays under her.</summary>
+        void Carry(Vector3 by)
+        {
+            if (!hasOrigin) return;
+            originCell += new Vector2Int(Mathf.RoundToInt(by.x / cellSize), Mathf.RoundToInt(by.z / cellSize));
+            Shader.SetGlobalVector(WakeParamsId, new Vector4(originCell.x * cellSize, originCell.y * cellSize, 1f / (resolution * cellSize), 1f));
+        }
+
         void OnDisable()
         {
+            World.SceneZero.Moved -= Carry;
             Shader.SetGlobalVector(WakeParamsId, Vector4.zero);
             void Release(ref RenderTexture rt) { if (rt != null) { rt.Release(); Destroy(rt); rt = null; } }
             Release(ref stateA); Release(ref stateB); Release(ref hullA); Release(ref hullB); Release(ref hullDelta);

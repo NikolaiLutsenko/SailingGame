@@ -1100,9 +1100,15 @@ namespace SailingGame.Ship
             else if (!Unmanned) unmannedHandled = false;
         }
 
-        void OnEnable() => CannonballSystem.HitShip += OnHit;
+        void OnEnable()
+        {
+            CannonballSystem.HitShip += OnHit;
+            World.SceneZero.Moved += Carry;
+        }
+        void Carry(Vector3 by) => startPos += by;
         void OnDisable()
         {
+            World.SceneZero.Moved -= Carry;
             CannonballSystem.HitShip -= OnHit;
             view?.root.Show(false);   // ShipsHud updates only the ships at work
             dangerLabel?.Show(false);

@@ -323,6 +323,29 @@ namespace SailingGame.World
             if (bakes <= 2) Debug.Log($"[Far] horizon{(b.shade != null ? " and shadow" : "")} in {b.ms} ms, top {Mathf.Atan(b.top) * Mathf.Rad2Deg:F1}°, sun {Mathf.Asin(b.sun.y) * Mathf.Rad2Deg:F0}°, {models.Count} models");
         }
 
+        void Awake() => SceneZero.Moved += Carry;
+
+        /// <summary>The scene's zero has moved; the land and the horizon in the world have not.</summary>
+        void Carry(Vector3 by)
+        {
+            if (!begun) return;
+            var flat = new Vector2(by.x, by.z);
+            middle -= flat;
+            foreach (var m in models) m.go.transform.position += by;
+            for (int i = 0; i < fringe.Length; i++) { fringe[i].x += by.x; fringe[i].z += by.z; }
+            holeWas += new Vector4(by.x, by.z, 0f, 0f);
+            nowAt += flat;
+            wasAt += flat;
+            if (baking != null) { lost = baking; bakedAt = nowAt; }   // of the old places; asked for anew when she has gone on
+            else bakedAt += flat;
+            Shader.SetGlobalVector(OriginId, new Vector4(nowAt.x, nowAt.y, wasAt.x, wasAt.y));
+            if (ShadeMap != null) PlaceShade();
+            WearMaps(mapsTop);
+            PushHole();
+        }
+
+        void PlaceShade() => ShadeRect = new Vector4(At.x - FarLand.ShadeSide * 0.5f, At.y - FarLand.ShadeSide * 0.5f, 1f / FarLand.ShadeSide, 1f);
+
         void TakeShade(byte[] light)
         {
             const int n = FarLand.ShadeSize;
@@ -333,7 +356,7 @@ namespace SailingGame.World
             ShadeMap = new Texture2D(n, n, TextureFormat.RG16, true, true) { name = "Far islands' shadow", wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave };
             ShadeMap.SetPixelData(two, 0);
             ShadeMap.Apply(true, true);
-            ShadeRect = new Vector4(At.x - FarLand.ShadeSide * 0.5f, At.y - FarLand.ShadeSide * 0.5f, 1f / FarLand.ShadeSide, 1f);
+            PlaceShade();
         }
 
         T Own<T>(T o) where T : UnityEngine.Object { o.hideFlags = HideFlags.DontSave; own.Add(o); return o; }
@@ -402,8 +425,11 @@ namespace SailingGame.World
             return (map, low);
         }
 
+        float mapsTop;
+
         void WearMaps(float top)
         {
+            mapsTop = top;
             float side = FarLand.LandSide(hole);
             Shader.SetGlobalTexture(HollowId, lowMap);
             Shader.SetGlobalTexture(LandId, landMap);
@@ -617,6 +643,7 @@ namespace SailingGame.World
 
         void OnDestroy()
         {
+            SceneZero.Moved -= Carry;
             Shader.SetGlobalVector(InfoId, Vector4.zero);
             Shader.SetGlobalVector(HoleWasId, Vector4.zero);
             Shown = Pending = false;

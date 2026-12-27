@@ -187,8 +187,15 @@ namespace SailingGame.Audio
             nextGulls = Random.Range(gullsEvery.x * 0.3f, gullsEvery.y * 0.5f);
         }
 
+        /// <summary>The scene's zero has moved (thunder on its way).</summary>
+        void Carry(Vector3 by)
+        {
+            for (int i = 0; i < scheduled.Count; i++) { var s = scheduled[i]; if (s.position != Vector3.zero) s.position += by; scheduled[i] = s; }
+        }
+
         void OnEnable()
         {
+            World.SceneZero.Moved += Carry;
             ShipCannons.AnyFired += OnFired;
             ShipCannons.AnyRunOut += OnRunOut;
             CannonballSystem.HitShip += OnHit;
@@ -206,6 +213,7 @@ namespace SailingGame.Audio
 
         void OnDisable()
         {
+            World.SceneZero.Moved -= Carry;
             ShipCannons.AnyFired -= OnFired;
             ShipCannons.AnyRunOut -= OnRunOut;
             CannonballSystem.HitShip -= OnHit;

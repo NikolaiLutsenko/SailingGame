@@ -1292,6 +1292,23 @@ namespace SailingGame.World
             return at + Vector2.ClampMagnitude(new Vector2(ship.x, ship.z) - at, CameraOff);
         }
 
+        void Awake() => SceneZero.Moved += Carry;
+        void OnDestroy() => SceneZero.Moved -= Carry;
+
+        void Carry(Vector3 by)
+        {
+            offset += by;
+            newMiddle += new Vector2(by.x, by.z);
+            windPhase = Mathf.Repeat(windPhase + by.x * windPer.x + by.z * windPer.y, 2f * Mathf.PI);   // the gust goes on through the wood
+            if (world != null)
+                for (int n = 0; n < world.Length; n++) { world[n].m03 += by.x; world[n].m23 += by.z; }
+            grassTiles.Clear();
+            grassAt.x = 1e9f;
+            if (horizon != null) horizon.at += by;
+            horizonTask = null;   // made for the old places: lost
+            gatheredFor = null;
+        }
+
         void OnDisable() => FreeMeshes();
 
         void FreeMeshes()
@@ -1819,6 +1836,7 @@ namespace SailingGame.World
         static readonly float MaxWindLean = Mathf.Tan(MaxTreeLeanDegrees * Mathf.Deg2Rad);
         const float WindLeanPerMetrePerSecond = 0.125f / 14f;
         float windPhase;
+        Vector2 windPer;   // the gust's phase per metre
 
         void PushWind()
         {
@@ -1830,7 +1848,8 @@ namespace SailingGame.World
                 windPhase = Mathf.Repeat(windPhase + speed * phasePerMetre * Time.deltaTime, 2f * Mathf.PI);
                 Vector3 direction = wind.DirectionVector;
                 float bearing = wind.baseDirection * Mathf.Deg2Rad;
-                Shader.SetGlobalVector(FloraWindId, new Vector4(direction.x, direction.z, Mathf.Sin(bearing) * phasePerMetre, Mathf.Cos(bearing) * phasePerMetre));
+                windPer = new Vector2(Mathf.Sin(bearing), Mathf.Cos(bearing)) * phasePerMetre;
+                Shader.SetGlobalVector(FloraWindId, new Vector4(direction.x, direction.z, windPer.x, windPer.y));
                 Shader.SetGlobalFloat(FloraWindLeanLimitId, MaxWindLean);
             }
             float lean = speed > 0.01f ? speed * WindLeanPerMetrePerSecond : 0f;
@@ -2066,7 +2085,7 @@ namespace SailingGame.World
                             if (!InView(mid, r, Vector3.zero) || BehindHill(mid.x, mid.y + r, mid.z, cp)) continue;
                             // the plant's own place in the bands (the shaders: FloraFade): a level all dissolved is not sent at
                             // all, its vertices were paid for nothing. By the hash's wrap a rounding could differ: the whole band
-                            float h = Mathf.Repeat((it.x + offset.x) * 0.1370f + (it.z + offset.z) * 0.0713f, 1f);
+                            float h = Mathf.Repeat((it.x + offset.x) * 0.1370f + (it.z + offset.z) * 0.0713f + SceneZero.LevelPhase, 1f);
                             bool sure = h > 0.01f && h < 0.99f;
                             float inAt = sure ? h * 0.85f : 0f, outAt = sure ? h * 0.85f + 0.15f : 1f;
                             float midAt = (run.proto < BushBase ? MidFrom : BushMidFrom) - MidHalf, farAt = FarFrom - FarHalf;

@@ -159,7 +159,7 @@ Shader "Hidden/SailingGame/FarIsland"
                 // the murk over the woods (the user, 2026-12-23: not a fog — dark, damp, unevenly warmed air): in the hollows and low
                 // down, thicker on the wet side and with a low sun, in slow drifting patches; none at the terrain's edge, whole 1.5 km past it
                 half past = (half)saturate(outside / 1500.0);
-                float2 drift = xz + _Time.y * float2(1.5, 0.9);
+                float2 drift = xz + _SeaFrom.xy + _Time.y * float2(1.5, 0.9);
                 half patches = (half)(Lumps(drift / 420.0) * 0.65 + Lumps(drift / 140.0 + 5.7) * 0.35);
                 half mist = smoothstep(0.2h, 0.85h, patches) * (0.3h + 0.7h * saturate((1.0h - i.cover.a) * 3.0h)) * (half)exp(-max(i.at.y, 0.0) / 160.0);
                 mist *= (half)_FarMurk.x * past * (0.5h + i.wet.x) * (1.0h - 0.6h * sand) * lerp(1.0h, 0.6h, (half)saturate(_MainLightPosition.y * 1.5)) * (1.5h - (half)abs(to.y) / (half)way);
@@ -222,7 +222,7 @@ Shader "Hidden/SailingGame/FarIsland"
                 half3 c = 0.0h;
                 [branch] if (known < 0.99h)
                 {
-                    half spots = (half)(0.7 + 0.35 * Lumps(i.at.xz / 14.0 + i.at.y / 9.0) + 0.25 * Lumps(i.at.xz / 60.0));
+                    half spots = (half)(0.7 + 0.35 * Lumps((i.at.xz + _SeaFrom.xy) / 14.0 + i.at.y / 9.0) + 0.25 * Lumps((i.at.xz + _SeaFrom.xy) / 60.0));
                     c = LandVapour(FarLit(i.cover.rgb, i.wet.x, CloudShadow(i.at)) * lerp(spots, 1.0h, i.cover.g), i.at);
                 }
                 return lerp(half4(c, 1.0h) * FarClear(way), half4(seen, 1.0h), known);   // the haze: the mirrored sky's own

@@ -112,6 +112,7 @@ float FarHash(int2 c)
     h = (h ^ (h >> 13)) * 1274126177u;
     return ((h ^ (h >> 16)) & 0xFFFFu) / 65535.0;
 }
+#include "SceneZero.hlsl"
 float FarPatch(float2 p)
 {
     float2 c = floor(p), f = p - c;
@@ -138,7 +139,7 @@ float2 FarShoal(float2 xz)
     float off = any(abs(uv - 0.5) > 0.499) ? 1000.0 : _FarLand.SampleLevel(sampler_LinearClamp, uv, 0.0).y;
     // a shelf in blotches of sand and weed, as the real one, gone by ≈ 700 m
     float deep = 2.0 + off * 0.05;
-    [branch] if (off < 900.0) deep += (10.0 * smoothstep(0.35, 0.65, 0.55 * FarPatch(xz / 130.0) + 0.45 * FarPatch(xz / 42.0))) * smoothstep(10.0, 120.0, off);
+    [branch] if (off < 900.0) deep += (10.0 * smoothstep(0.35, 0.65, 0.55 * FarPatch((xz + _SeaFrom.xy) / 130.0) + 0.45 * FarPatch((xz + _SeaFrom.xy) / 42.0))) * smoothstep(10.0, 120.0, off);
     return float2(smoothstep(-400.0, -20.0, past), deep);
 }
 

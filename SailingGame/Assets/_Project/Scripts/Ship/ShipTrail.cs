@@ -65,10 +65,20 @@ namespace SailingGame.Ship
             a = CreateRT();
             b = CreateRT();
             hasOrigin = false;
+            World.SceneZero.Moved += Carry;
+        }
+
+        /// <summary>The scene's zero has moved by whole cells: the grid stays under her.</summary>
+        void Carry(Vector3 by)
+        {
+            if (!hasOrigin) return;
+            originCell += new Vector2Int(Mathf.RoundToInt(by.x / cellSize), Mathf.RoundToInt(by.z / cellSize));
+            Shader.SetGlobalVector(TrailParamsId, new Vector4(originCell.x * cellSize, originCell.y * cellSize, 1f / (resolution * cellSize), 1f));
         }
 
         void OnDisable()
         {
+            World.SceneZero.Moved -= Carry;
             Shader.SetGlobalVector(TrailParamsId, Vector4.zero);
             if (a != null) { a.Release(); Destroy(a); a = null; }
             if (b != null) { b.Release(); Destroy(b); b = null; }

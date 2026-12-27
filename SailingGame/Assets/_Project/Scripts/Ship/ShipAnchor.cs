@@ -19,8 +19,12 @@ namespace SailingGame.Ship
         Vector3 anchor;
         float heading;
 
+        void Carry(Vector3 by) => anchor += by;   // the scene's zero has moved
+        void OnDestroy() => World.SceneZero.Moved -= Carry;
+
         void Awake()
         {
+            World.SceneZero.Moved += Carry;
             rb = GetComponent<Rigidbody>();
             anchor = transform.position;
             heading = transform.eulerAngles.y;

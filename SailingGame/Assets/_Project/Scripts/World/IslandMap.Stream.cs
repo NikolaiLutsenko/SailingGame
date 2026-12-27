@@ -43,10 +43,11 @@ namespace SailingGame.World
             public WorldData world;
             public WorldPlace place;
             public MapGenSettings st;
-            public int hr, ar, blur, zeroX, zeroZ;   // zero: the scene's, a node of the world's lattice
+            public int hr, ar, blur;
+            public double zeroX, zeroZ;   // the scene's zero in the world, m
             public IslandFlora.Settings? fs;
             public string key, dir;
-            public Vector3 OffsetOf(WorldPlace p) => new Vector3((p.nodeX - zeroX) * WorldTerrain.Cell(st), 0f, (p.nodeZ - zeroZ) * WorldTerrain.Cell(st));
+            public Vector3 OffsetOf(WorldPlace p) => new Vector3((float)(p.nodeX * (double)WorldTerrain.Cell(st) - zeroX), 0f, (float)(p.nodeZ * (double)WorldTerrain.Cell(st) - zeroZ));
         }
         Voyage voyage, voyageNext;
 
@@ -146,8 +147,8 @@ namespace SailingGame.World
             DestroyTerrain();
             voyage = voyageNext;
             if (voyage == null) { Debug.LogError("[Map] a piece of the world without its voyage"); return; }
-            voyage.zeroX = voyage.place.nodeX;
-            voyage.zeroZ = voyage.place.nodeZ;
+            voyage.zeroX = voyage.place.nodeX * (double)WorldTerrain.Cell(voyage.st);
+            voyage.zeroZ = voyage.place.nodeZ * (double)WorldTerrain.Cell(voyage.st);
             var w = Dress(b, voyage.place, Vector3.zero, null, 0, 0, SeaNumbers, Flora != null ? Flora.LookNow() : default);
             long dressed = t.ElapsedMilliseconds;
             w.skin = new LandSkin();
@@ -293,7 +294,7 @@ namespace SailingGame.World
             for (var e = tiles.Bring(w.sheet, w.land.Place); e.MoveNext();) yield return null;
 
             // the harbours not stood yet, hidden; those both windows hold stay as they are
-            float zx = v.zeroX * cell, zz = v.zeroZ * cell;
+            float zx = (float)v.zeroX, zz = (float)v.zeroZ;
             var plans = new List<HarborDistrict>();
             foreach (var plan in w.b.harbors ?? Array.Empty<HarborDistrict>())
             {
@@ -377,6 +378,28 @@ namespace SailingGame.World
             voyage = null;
         }
 
+        // ------------------------------------------------------------------ the scene's zero (SceneZero)
+
+        /// <summary>No window is being brought: all of the land has one place.</summary>
+        internal bool MayMove => voyage != null && land != null && bringing == null;
+
+        void Carry(Vector3 by)
+        {
+            if (voyage == null || land == null) return;
+            voyage.zeroX -= by.x;
+            voyage.zeroZ -= by.z;
+            Offset += by;
+            land.Carry(by);
+            tiles.Carry(by);
+            foreach (var quay in harborModels.Values) if (quay != null) quay.parent.position += by;
+            if (harborSurfTex != null)
+            {
+                harborSurfAt += new Vector4(by.x, by.z, 0f, 0f);
+                Shader.SetGlobalVector("_HarborSurfParams", harborSurfAt);
+            }
+            PlaceTerrain();
+        }
+
         // ------------------------------------------------------------------ the islands ahead
 
         static readonly ConcurrentDictionary<int, object> gates = new ConcurrentDictionary<int, object>();   // one island is made once, whoever asks
@@ -388,7 +411,7 @@ namespace SailingGame.World
             if (!Streaming || Time.unscaledTime < warmAt || voyage.key == null || warming != null && !warming.IsCompleted || bringing != null) return;
             warmAt = Time.unscaledTime + 2f;
             var v = voyage;
-            float x = v.zeroX * WorldTerrain.Cell(v.st) + sailor.position.x, z = v.zeroZ * WorldTerrain.Cell(v.st) + sailor.position.z, best = WarmWithin;
+            float x = (float)(v.zeroX + sailor.position.x), z = (float)(v.zeroZ + sailor.position.z), best = WarmWithin;
             int next = -1;
             for (int i = 0; i < v.world.islands.Count; i++)
             {

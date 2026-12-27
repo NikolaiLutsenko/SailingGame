@@ -19,7 +19,7 @@ namespace SailingGame.World
         /// <summary>The map's corner and lowest ground in the scene, m; its sides and whole height.</summary>
         public Vector3 Place => holder != null ? holder.transform.position : place;
         public readonly Vector3 Size;
-        readonly Vector3 place;
+        Vector3 place;
         /// <summary>Samples a side.</summary>
         public readonly int Samples;
         public float Step => Size.x / (Samples - 1);
@@ -46,6 +46,9 @@ namespace SailingGame.World
             Heights = heights;
             Material = material;
         }
+
+        /// <summary>The scene's zero has moved.</summary>
+        public void Carry(Vector3 by) => place += by;
 
         /// <summary>The scene's object the land hangs on; null: tiles.</summary>
         public Terrain Whole => whole;

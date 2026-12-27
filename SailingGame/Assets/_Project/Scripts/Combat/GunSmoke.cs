@@ -156,8 +156,15 @@ namespace SailingGame.Combat
         readonly List<Blink> lights = new List<Blink>();
         int nextLight;
 
+        /// <summary>The scene's zero has moved.</summary>
+        void Carry(Vector3 by)
+        {
+            for (int i = 0; i < pendingPuffs.Count; i++) { var p = pendingPuffs[i]; p.position += by; pendingPuffs[i] = p; }
+        }
+
         void OnEnable()
         {
+            World.SceneZero.Moved += Carry;
             Instance = this;
             ApplySmokeQuality();
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-smokeFullResolution") >= 0)
@@ -249,6 +256,7 @@ namespace SailingGame.Combat
 
         void OnDisable()
         {
+            World.SceneZero.Moved -= Carry;
             RenderPipelineManager.beginCameraRendering -= DrawForegroundSmoke;
             if (Instance == this) Instance = null;
             powderSmoke?.Dispose();

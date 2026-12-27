@@ -103,6 +103,7 @@ namespace SailingGame.UI
             new Binding("stream.on", "Світ довантажується на ходу", "toggle", 0f, 1f, () => World.IslandMap.Streaming ? 1f : 0f, v => World.IslandMap.Streaming = v > 0.5f),
             new Binding("stream.limit", "Довантаження: межа на кадр, мс", "slider", 0.5f, 10f, () => World.IslandMap.FrameLimit, v => World.IslandMap.FrameLimit = v),
             new Binding("stream.edge", "Довантаження: без межі ближче до краю ніж, м", "slider", 0f, 3500f, () => World.IslandMap.NoLimitUnder, v => World.IslandMap.NoLimitUnder = v),
+            new Binding("stream.zero", "Нуль сцени зсувається, коли корабель далі ніж, м", "slider", 13000f, 20000f, () => World.SceneZero.From, v => World.SceneZero.From = v),
             new Binding("stream.melt", "Модель острова тане в терен, с", "slider", 0f, 10f, () => World.FarIslands.MeltFor, v => World.FarIslands.MeltFor = v),
             new Binding("stream.grow", "Ліс на новій землі виростає за, с", "slider", 0f, 60f, () => World.IslandFlora.GrowFor, v => World.IslandFlora.GrowFor = v),
             new Binding("ground.distance", "Відстань біля курсора", "toggle", 0f, 1f, () => World.GroundBake.ShowDistance ? 1f : 0f, v => World.GroundBake.ShowDistance = v > 0.5f),

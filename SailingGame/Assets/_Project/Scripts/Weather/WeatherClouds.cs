@@ -180,8 +180,18 @@ namespace SailingGame.Weather
             AnvilInfoId = Shader.PropertyToID("_CloudAnvilInfo"),
             SunDirId = Shader.PropertyToID("_SunDir"), StormId = Shader.PropertyToID("_CloudStorm"), WeatherSunId = Shader.PropertyToID("_WeatherSunDir");
 
+        /// <summary>The scene's zero has moved: the air lies elsewhere in the scene, over the same sea.</summary>
+        void Carry(Vector3 by)
+        {
+            drift += new Vector2(by.x, by.z);
+            billowShift -= new Vector3(by.x, 0f, by.z);
+            shadowRect += new Vector4(by.x, by.z, 0f, 0f);
+            pass?.Carry(by);
+        }
+
         void Awake()
         {
+            World.SceneZero.Moved += Carry;
             if (Instance != null && Instance != this) { Destroy(gameObject); return; }
             Instance = this;
             cs = Resources.Load<ComputeShader>("WeatherClouds");
@@ -256,6 +266,7 @@ namespace SailingGame.Weather
 
         void OnDestroy()
         {
+            World.SceneZero.Moved -= Carry;
             timedCmd?.Release();
             if (Instance != this) return;
             Instance = null;

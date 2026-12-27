@@ -69,8 +69,12 @@ namespace SailingGame.Wind
 
         float seedOffset;
 
+        Vector3 carried;   // by the scene's zero (SceneZero): the puffs stay where they were
+        void Carry(Vector3 by) => carried += by;
+
         void OnEnable()
         {
+            World.SceneZero.Moved += Carry;
             Instance = this;
             seedOffset = (GetInstanceID() & 0xFFFF) * 0.137f;
             Evaluate(0f);
@@ -79,6 +83,7 @@ namespace SailingGame.Wind
 
         void OnDisable()
         {
+            World.SceneZero.Moved -= Carry;
             if (Instance == this) Instance = null;
         }
 
@@ -172,6 +177,7 @@ namespace SailingGame.Wind
         public float GustAt(Vector3 position)
         {
             if (puffStrength <= 0f) return 1f;
+            position -= carried;
             // On the wind's own clock (0 in the game, where it is never restarted; the battle's with the arena's weather seed)
             float t = Application.isPlaying ? Time.time - clockZero : 0f;
             Vector3 dir = DirectionVector;

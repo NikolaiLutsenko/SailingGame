@@ -32,6 +32,9 @@ namespace SailingGame.CameraControl
         float yaw, pitch, speed;
         Vector3 position, velocity;
 
+        /// <summary>The scene's zero has moved.</summary>
+        public void Carry(Vector3 by) => position += by;
+
         /// <summary>Cruising speed now, m/s (for the HUD).</summary>
         public float Speed => speed;
 

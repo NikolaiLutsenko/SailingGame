@@ -198,6 +198,9 @@ namespace SailingGame.World
             set { pixelError = value; foreach (var t in all) t.terrain.heightmapPixelError = value; }
         }
 
+        /// <summary>The scene's zero has moved.</summary>
+        public void Carry(Vector3 by) => root.transform.position += by;
+
         /// <summary>The tiles brought will not be shown.</summary>
         public void Forget()
         {

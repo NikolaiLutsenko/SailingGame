@@ -88,7 +88,7 @@ Shader "SailingGame/Foliage"
         float2 d = distance(foot, _WorldSpaceCameraPos) / clamp(size, 1.0, lerp(_FloraReach.yy, _FloraReach.xx, step(_FloraFade.xz, _FloraReach.zz)));   // a bigger tree changes further off (IslandFlora.Gather: the same)
         // every plant changes at its own distance within the band and quickly: the pixel pattern shows on a few at a time,
         // not on the whole wood. A smooth hash: the mesh's and the impostor's foot differ by a rounding
-        float h = frac(dot(foot.xz, float2(0.1370, 0.0713))) * (1.0 - 0.15);
+        float h = frac(dot(foot.xz, float2(0.1370, 0.0713)) + _SeaFrom.z) * (1.0 - 0.15);
         float2 t = saturate((saturate((d - _FloraFade.xz) * _FloraFade.yw) - h) / 0.15);
         return half2(_FloraFade.y > 0.0 ? t.x : 1.0, _FloraFade.w > 0.0 ? t.y : 0.0);
     }
