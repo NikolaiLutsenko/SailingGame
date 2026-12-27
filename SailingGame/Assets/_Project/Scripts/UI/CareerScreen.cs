@@ -140,7 +140,6 @@ namespace SailingGame.UI
             }
             if (!career.atIsland)
             {
-                if (map.Near < 0) return;
                 career.Place = map.PlaceHere();
                 map.Leave();
             }
@@ -151,7 +150,7 @@ namespace SailingGame.UI
             void Failed()
             {
                 career.atIsland = false;
-                ShowMap("Не вдалося підійти до острова", true);
+                ShowMap("Не вдалося вийти в плавання", true);
             }
         }
 
@@ -625,8 +624,8 @@ namespace SailingGame.UI
                 b.shown = () => !menuOpen;
             }
             var near = Button(mid - 240f, y - 70f, 480f, "", Gold, ToIsland, true);
-            near.shown = () => !menuOpen && map.Near >= 0;
-            near.text = () => map.Near < 0 ? "" : $"Підійти: {map.NearName}  ({(PadInput.UsingPad ? "R2" : "N")})";
+            near.shown = () => !menuOpen;
+            near.text = () => $"{(map.Near < 0 ? "Вийти в плавання" : "Підійти: " + map.NearName)}  ({(PadInput.UsingPad ? "R2" : "N")})";
             Button(mid + 318f, y, 210f, "До корабля  (F)", TextColor, map.Follow, true).shown = () => !menuOpen && !map.Following;
 
             menuShade = Ui.Box(root, new Color(Dark.r, Dark.g, Dark.b, 0.6f));

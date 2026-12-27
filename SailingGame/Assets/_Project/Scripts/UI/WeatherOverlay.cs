@@ -107,7 +107,7 @@ namespace SailingGame.UI
             float now = Time.unscaledTime;
             if (now - lastApply >= Step)
             {
-                if (pendingHour >= 0f) { w.SetSolarHour(pendingHour); pendingHour = -1f; lastApply = now; }
+                if (pendingHour >= 0f) { w.SetSolarHour(pendingHour, CareerVoyage.Active); pendingHour = -1f; lastApply = now; }
                 if (cloudsPending) { w.TuneClouds(pendingLook); cloudsPending = false; lastApply = now; }
             }
             if (toRecord != null && pendingHour < 0f && !cloudsPending && now - lastEdit >= Settle)
@@ -311,9 +311,23 @@ namespace SailingGame.UI
                 y += Lh;
             }
             Label(new Rect(x, y, width, Lh), System.FormattableString.Invariant(
-                      $"sun {s.sunElevation:F1}° · bearing {s.sunAzimuth:F0}° ({SunPosition.Compass(s.sunAzimuth)}) · haze {s.turbidity:F1}   ·   post {s.grade.Clamped()}"),
+                      $"{SunPosition.Clock(s.solarHour)}   ·   sun {s.sunElevation:F1}° · bearing {s.sunAzimuth:F0}° ({SunPosition.Compass(s.sunAzimuth)}) · haze {s.turbidity:F1}   ·   post {s.grade.Clamped()}"),
                   text, Dim);
             y += Lh * 1.3f;
+
+            // The career's weather goes by its clock; any change here fixes it, the button lets it go (#328, the user)
+            if (CareerVoyage.Active && (ws.Following || ws.Fixed))
+            {
+                GUI.color = ws.Fixed ? Gold : Color.white;
+                if (GUI.Button(new Rect(x, y, width, Lh), ws.Fixed ? "Weather and hour FIXED  —  click: go with the career's clock" : "Weather and hour go with the career's clock  —  click: fix", button))
+                {
+                    if (ws.Following) ws.Fix(); else CareerVoyage.FreeWeather();
+                    pendingHour = -1f;
+                    cloudsPending = false;
+                }
+                GUI.color = Color.white;
+                y += Lh * 1.3f;
+            }
 
             // The menu's dials: a click applies at once (time — the sun to its base place; clouds and wind — the
             // weather again with this seed, the wind from where it blows, the clouds blend over their transition)
@@ -340,7 +354,8 @@ namespace SailingGame.UI
             if (dials.Changed)
             {
                 dials.Changed = false;
-                if (rain != null) rain.mode = PrecipitationRules.Rain(dials.precipitation, sel.biome);
+                if (ws.Following) ws.Fix();
+                if (rain != null) rain.Put(PrecipitationRules.Rain(dials.precipitation, sel.biome), rain.force);
                 if (fog != null) fog.level = PrecipitationRules.Fog(dials.precipitation);
                 if (dials.time != sel.time && dials.time != null)
                 {
@@ -366,7 +381,13 @@ namespace SailingGame.UI
 
             // The sun, finely: a solar hour between this biome's sunrise and sunset (the sun keeps to its real path)
             Section(x, ref y, width, "SUN");
-            if (sel.biome != null && s.night == NightLight.None)
+            if (sel.biome != null && CareerVoyage.Active)
+            {
+                float shown = pendingHour >= 0f ? pendingHour : s.solarHour;
+                float v = Slider(x, ref y, width, "Hour", shown, 0f, 23.99f, SunPosition.Clock(shown));
+                if (Mathf.Abs(v - shown) > 1e-3f) { pendingHour = v; Edited("sun"); }
+            }
+            else if (sel.biome != null && s.night == NightLight.None)
             {
                 SunPosition.Daylight(sel.biome.latitude, sel.biome.solarDeclination, out float rise, out float set);
                 float shown = pendingHour >= 0f ? pendingHour : s.solarHour;

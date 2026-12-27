@@ -105,13 +105,36 @@ namespace SailingGame.Wind
             // Perlin noise centred on 0, roughly -1..1
             float N(float x, float y) => (Mathf.PerlinNoise(x, y) - 0.5f) * 2f;
 
-            MeanDirection = baseDirection + N(t / driftPeriod, seedOffset) * directionDrift;
-            float gust = N(t / gustPeriod, seedOffset + 17.3f) * 0.7f + N(t / (gustPeriod * 0.3f), seedOffset + 41.9f) * 0.3f;
+            MeanDirection = baseDirection + N(t / driftPeriod + driftShift, seedOffset) * directionDrift;
+            float gust = N(t / gustPeriod + gustShift, seedOffset + 17.3f) * 0.7f + N(t / (gustPeriod * 0.3f) + gustShift / 0.3f, seedOffset + 41.9f) * 0.3f;
             Speed = Mathf.Max(0f, baseSpeed * (1f + gust * gustStrength));
-            Direction = Mathf.Repeat(MeanDirection + N(t / gustPeriod, seedOffset + 73.1f) * gustVeer, 360f);
+            Direction = Mathf.Repeat(MeanDirection + N(t / gustPeriod + gustShift, seedOffset + 73.1f) * gustVeer, 360f);
         }
 
         float clockZero;
+        // what Move's changes of the periods and the speed have put the courses on by; 0 while the weather stands
+        float driftShift, gustShift, puffShift;
+
+        /// <summary>
+        /// The mean wind a small step further (the career's weather, M17.19): the drift, the gusts and the puffs go on from
+        /// where they are, the waves are rebuilt only past the thresholds.
+        /// </summary>
+        public void Move(in Weather.WeatherSnapshot to)
+        {
+            float t = Application.isPlaying ? Time.time - clockZero : 0f;
+            driftShift += t / driftPeriod - t / to.driftPeriod;
+            gustShift += t / gustPeriod - t / to.gustPeriod;
+            puffShift += (to.windSpeed - baseSpeed) * t;
+            directionDrift = to.directionDrift;
+            driftPeriod = to.driftPeriod;
+            gustStrength = to.gustStrength;
+            gustPeriod = to.gustPeriod;
+            gustVeer = to.gustVeer;
+            puffStrength = to.puffStrength;
+            puffCoverage = to.puffCoverage;
+            baseDirection = Mathf.Repeat(to.windDirection, 360f);
+            baseSpeed = Mathf.Max(0f, to.windSpeed);
+        }
 
         /// <summary>
         /// The drift and the gusts start their course from now (M20.10, the arena's weather seed): without it they run on the
@@ -125,6 +148,7 @@ namespace SailingGame.Wind
         public void RestartClock(int seed = 0)
         {
             clockZero = Application.isPlaying ? Time.time : 0f;
+            driftShift = gustShift = puffShift = 0f;
             seedOffset = ((seed != 0 ? seed : SailingGame.Core.BattleRng.Key(name)) & 0xFFFF) * 0.137f;
             Evaluate(0f);
         }
@@ -181,7 +205,7 @@ namespace SailingGame.Wind
             // On the wind's own clock (0 in the game, where it is never restarted; the battle's with the arena's weather seed)
             float t = Application.isPlaying ? Time.time - clockZero : 0f;
             Vector3 dir = DirectionVector;
-            float along = Vector3.Dot(position, dir) - baseSpeed * t;
+            float along = Vector3.Dot(position, dir) - baseSpeed * t + puffShift;
             float across = position.x * -dir.z + position.z * dir.x;
             float n = Mathf.PerlinNoise(along / Mathf.Max(puffLength, 1f) + seedOffset, across / Mathf.Max(puffWidth, 1f) + 91.7f) * 0.75f
                     + Mathf.PerlinNoise(along / Mathf.Max(puffLength * 0.4f, 1f), across / Mathf.Max(puffWidth * 0.4f, 1f) + seedOffset) * 0.25f;

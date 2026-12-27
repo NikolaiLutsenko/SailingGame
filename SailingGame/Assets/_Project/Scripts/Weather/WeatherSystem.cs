@@ -79,11 +79,43 @@ namespace SailingGame.Weather
             return true;
         }
 
-        /// <summary>This weather at once, as a battle's (the career, M22.11).</summary>
+        /// <summary>This weather at once, as a battle's (the career, M22.11), and from it on by the career's clock: <see cref="Follow"/>.</summary>
         public void Begin(int withSeed, in WeatherSelection choice, in WeatherSnapshot numbers)
         {
             BattleStart = true;
-            Set(withSeed, choice, numbers);
+            Set(withSeed, choice, numbers, true);
+        }
+
+        /// <summary>The weather goes by the career's clock (M17.19): the sky, the clouds and the wind follow small steps
+        /// smoothly. Changed by hand (F11), it is <see cref="Fixed"/>.</summary>
+        public bool Following { get; private set; }
+        /// <summary>The career's weather stands as it was set by hand, the map and back too, till it is let go (F11; CareerVoyage.FreeWeather).</summary>
+        public bool Fixed { get; private set; }
+        /// <summary>The career's weather stands from now on as it is.</summary>
+        public void Fix() => ByHand();
+
+        /// <summary>The next small step of the weather that is <see cref="Following"/>.</summary>
+        public void Follow(in WeatherSelection choice, in WeatherSnapshot numbers)
+        {
+            if (!Following) return;
+            selection = choice;
+            snapshot = numbers;
+            BattleStart = false;
+            if (WindSystem.Instance != null) WindSystem.Instance.Move(numbers);
+            Changed?.Invoke(this);
+        }
+
+        /// <summary>Between the steps, every frame: the sun alone, nobody told (WeatherSky looks itself).</summary>
+        public void FollowSun(float hour)
+        {
+            if (Following) WeatherResolver.SunByClock(ref snapshot, selection.biome, hour);
+        }
+
+        void ByHand()
+        {
+            if (Following) { Fixed = true; Debug.Log("[Weather] fixed by hand: it no longer goes by the career's clock"); }
+            Following = false;
+            BattleStart = false;
         }
 
         /// <summary>An explicit choice (debug overlay, pre-battle screen): fixed by the rules, its whole wind band.</summary>
@@ -116,15 +148,19 @@ namespace SailingGame.Weather
             selection.time = time;
             if (other) WeatherResolver.SetClouds(ref snapshot, selection);   // a night has no storm clouds
             WeatherResolver.SetGrade(ref snapshot, selection);
-            SetSolarHour(SunPosition.BaseHour(selection.biome, time));
+            WeatherResolver.SetSun(ref snapshot, selection, SunPosition.BaseHour(selection.biome, time));
+            ByHand();
+            Changed?.Invoke(this);
         }
 
         /// <summary>The sun at another solar hour of this biome's day, the rest kept (debug overlay).</summary>
-        public void SetSolarHour(float hour)
+        /// <param name="byClock">the career's: the night's hours too</param>
+        public void SetSolarHour(float hour, bool byClock = false)
         {
             if (selection.state == null) return;
-            WeatherResolver.SetSun(ref snapshot, selection, hour);
-            BattleStart = false;
+            if (byClock) WeatherResolver.SunByClock(ref snapshot, selection.biome, hour);
+            else WeatherResolver.SetSun(ref snapshot, selection, hour);
+            ByHand();
             Changed?.Invoke(this);
         }
 
@@ -133,7 +169,7 @@ namespace SailingGame.Weather
         {
             if (selection.state == null) return;
             snapshot.moon = phase;
-            BattleStart = false;
+            ByHand();
             Instant = true;
             Changed?.Invoke(this);
             Instant = false;
@@ -152,7 +188,7 @@ namespace SailingGame.Weather
             snapshot.gustStrength = wind.gustStrength;
             snapshot.puffStrength = wind.puffStrength;
             snapshot.puffCoverage = wind.puffCoverage;
-            BattleStart = false;
+            ByHand();
             Push();
         }
 
@@ -164,7 +200,7 @@ namespace SailingGame.Weather
         {
             if (selection.state == null) return;
             snapshot.clouds = look;
-            BattleStart = false;
+            ByHand();
             Instant = true;
             Changed?.Invoke(this);
             Instant = false;
@@ -173,8 +209,11 @@ namespace SailingGame.Weather
         /// <summary>True while a change by hand is announced: the clouds take it at once, not over their transition.</summary>
         public bool Instant { get; private set; }
 
-        void Set(int s, WeatherSelection sel, WeatherSnapshot snap)
+        void Set(int s, WeatherSelection sel, WeatherSnapshot snap, bool follows = false)
         {
+            if (Following && !follows && !BattleStart) Fixed = true;   // Apply
+            Following = follows;
+            if (follows || BattleStart) Fixed = false;
             seed = s;
             selection = sel;
             snapshot = snap;

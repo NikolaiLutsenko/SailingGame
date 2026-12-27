@@ -120,8 +120,11 @@ namespace SailingGame.World
             Shader.SetGlobalTexture(BId, next);
             Shader.SetGlobalVector(RectId, new Vector4(at.x, at.z, 1f / land.Size.x, blend));
             // under the horizon the sky evens out: no bright side for the hill to hide
-            float height = WeatherSystem.Instance != null ? WeatherSystem.Instance.Snapshot.sunElevation : 60f;
-            float low = height > 0f ? 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(5f, 60f, height)) : Mathf.InverseLerp(-8f, 0f, height);
+            var weather = WeatherSystem.Instance;
+            float height = weather != null ? weather.Snapshot.sunElevation : 60f;
+            // (by the clock none is left when the moon takes the sun's place: the side turns round then)
+            float under = weather != null && weather.Snapshot.byClock ? WeatherSnapshot.LightsSwap : -8f;
+            float low = height > 0f ? 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(5f, 60f, height)) : Mathf.InverseLerp(under, 0f, height);
             HideSky(toSun, SkyHidden * low);
             Shader.SetGlobalVector(InfoId, new Vector4(1f, at.y, land.Size.y, sun.shadows == LightShadows.None ? 0f : Depth));
         }

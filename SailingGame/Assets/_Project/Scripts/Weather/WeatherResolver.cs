@@ -132,8 +132,19 @@ namespace SailingGame.Weather
             float lat = sel.biome != null ? sel.biome.latitude : 45f, dec = sel.biome != null ? sel.biome.solarDeclination : 15f;
             SunPosition.FromHour(lat, dec, hour, out snap.sunElevation, out snap.sunAzimuth);
             snap.solarHour = hour;
+            snap.byClock = false;
             snap.night = sel.time != null ? sel.time.night : NightLight.None;
             snap.turbidity = sel.time != null ? sel.time.turbidity : 2.5f;
+        }
+
+        /// <summary>The sun at any hour of the day and the night, with the dusk between them (M17.19); the air is left as it is.</summary>
+        public static void SunByClock(ref WeatherSnapshot snap, WeatherBiome biome, float hour)
+        {
+            SunPosition.FromHour(biome.latitude, biome.solarDeclination, hour, out snap.sunElevation, out snap.sunAzimuth);
+            snap.solarHour = hour;
+            snap.byClock = true;
+            snap.night = snap.sunElevation > WeatherSnapshot.LightsSwap ? NightLight.None
+                : snap.sunElevation < -12f ? NightLight.Moon : hour > 12f ? NightLight.DuskMoon : NightLight.DawnMoon;
         }
 
         /// <summary>The colour grade: every layer's Post grade summed (WeatherPost keeps the sum within limits).</summary>
@@ -160,8 +171,8 @@ namespace SailingGame.Weather
         }
 
         /// <summary>
-        /// A weather between the fixed ones (the career, M22.11): any wind, clouds between two levels, by day the sun and the
-        /// air at the hour itself. A night is one of the biome's fixed ones, the nearest. The selection has the nearest names.
+        /// A weather between the fixed ones (the career, M22.11): any wind, clouds between two levels, the sun, the moon and the
+        /// air at the hour itself. The selection has the nearest names.
         /// </summary>
         /// <param name="windToward">degrees, as WindSystem</param>
         /// <param name="clouds">between the levels of Cloudiness</param>
@@ -169,18 +180,18 @@ namespace SailingGame.Weather
         {
             var sel = new WeatherSelection { biome = biome };
 
-            // the hour: the nearest time, and by day the two it lies between
-            var days = new System.Collections.Generic.List<TimeOfDay>();
+            // the hour: the nearest time, and the two it lies between (midnight is both the first and the last)
+            var times = new System.Collections.Generic.List<TimeOfDay>();
             float At(TimeOfDay t) => SunPosition.BaseHour(biome, t);
             float least = float.MaxValue;
             foreach (var t in db.times)
             {
                 if (t == null || t.IsAurora || !biome.Allows(t)) continue;   // no northern lights in the tropics; F11 may still choose them
-                if (!t.IsNight) days.Add(t);
+                times.Add(t);
                 float gap = Mathf.Abs(Mathf.DeltaAngle(At(t) * 15f, hour * 15f));
                 if (gap < least) { least = gap; sel.time = t; }
             }
-            days.Sort((a, b) => At(a).CompareTo(At(b)));
+            times.Sort((a, b) => At(a).CompareTo(At(b)));
 
             // the wind: its state, and the next one its speed leans to (whole in the middle of a band)
             System.Array.ForEach(biome.allowedStates, s => { if (sel.state == null || windSpeed >= s.windSpeed.x) sel.state = s; });
@@ -207,17 +218,13 @@ namespace SailingGame.Weather
             SetClouds(ref snap, next);
             snap.clouds = CloudLook.Lerp(lower, snap.clouds, part);
 
-            var timePost = sel.time != null ? sel.time.post : default;
-            if (sel.time != null && !sel.time.IsNight)
-            {
-                hour = Mathf.Clamp(hour, At(days[0]), At(days[days.Count - 1]));
-                int i = 1;
-                while (i < days.Count - 1 && hour > At(days[i])) i++;
-                float t = Mathf.InverseLerp(At(days[i - 1]), At(days[i]), hour);
-                SetSun(ref snap, sel, hour);
-                snap.turbidity = Mathf.Lerp(days[i - 1].turbidity, days[i].turbidity, t);
-                timePost = PostGrade.Lerp(days[i - 1].post, days[i].post, t);
-            }
+            int last = times.Count - 1, i = 0;
+            while (i <= last && hour > At(times[i])) i++;
+            TimeOfDay before = times[i > 0 ? i - 1 : last], after = times[i <= last ? i : 0];
+            float past = Mathf.InverseLerp(i > 0 ? At(before) : At(before) - 24f, i <= last ? At(after) : At(after) + 24f, hour);
+            SunByClock(ref snap, biome, hour);
+            snap.turbidity = Mathf.Lerp(before.turbidity, after.turbidity, past);
+            var timePost = PostGrade.Lerp(before.post, after.post, past);
             snap.grade = Grade(biome, timePost, PostGrade.Lerp(sel.state.post, toward.post, lean), PostGrade.Lerp(below.post, above.post, part), snap.clouds);
             return sel;
         }

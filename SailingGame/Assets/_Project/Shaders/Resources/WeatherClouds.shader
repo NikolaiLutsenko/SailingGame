@@ -54,7 +54,8 @@ Shader "Hidden/SailingGame/Clouds"
     // reprojection (2026-12-12): each slice was marched from where the camera was then, in the air as it lay then
     TEXTURE2D(_CloudPanoDepth);
     float4 _CloudPanoSlices;  // x: texel columns a slice; y: slices
-    // per slice: where its march started, moved on with the air since, less where the camera is now, m
+    // per slice: where its march started, moved on with the air since, less where the camera is now, m; w: the clouds'
+    // light now against the slice's own (the sun moves on, M17.19)
     float4 _CloudPanoShift[256];
     SamplerState sampler_cloud_linear_repeat;
 
@@ -65,10 +66,10 @@ Shader "Hidden/SailingGame/Clouds"
         return float2(atan2(dir.x, dir.z) / 6.2831853 + 0.5, clamp(v, 0.5 * _CloudPanoSize.w, 1.0 - 0.5 * _CloudPanoSize.w));
     }
 
-    float3 PanoShift(float u)
+    float4 PanoShift(float u)
     {
         float col = floor(frac(u) * _CloudPanoSize.x);
-        return _CloudPanoShift[(int)min(floor(col / _CloudPanoSlices.x), _CloudPanoSlices.y - 1.0)].xyz;
+        return _CloudPanoShift[(int)min(floor(col / _CloudPanoSlices.x), _CloudPanoSlices.y - 1.0)];
     }
 
     struct Varyings { float4 positionCS : SV_POSITION; };
@@ -160,12 +161,14 @@ Shader "Hidden/SailingGame/Clouds"
                     // √((V·S)² − |S|² + d²), gives the way to look from the origin, normalize(V·t − S). Twice: the
                     // texel found takes its own distance and slice
                     float3 dirP = V;
-                    float t = _CloudPano.x;
+                    float t = _CloudPano.x, lit = 1.0;
                     [unroll] for (int k = 0; k < 2; k++)
                     {
                         float2 uvk = PanoUV(dirP);
                         float d = SAMPLE_TEXTURE2D_LOD(_CloudPanoDepth, sampler_cloud_linear_repeat, uvk, 0).r * 1000.0;
-                        float3 S = PanoShift(uvk.x);
+                        float4 slice = PanoShift(uvk.x);
+                        float3 S = slice.xyz;
+                        lit = slice.w;
                         float vs = dot(V, S);
                         t = vs + sqrt(max(vs * vs - dot(S, S) + d * d, 0.0));
                         dirP = normalize(V * t - S);
@@ -174,7 +177,7 @@ Shader "Hidden/SailingGame/Clouds"
                     if (asin(clamp(dirP.y, -1.0, 1.0)) < _CloudPano.y)
                     {
                         float4 p = SAMPLE_TEXTURE2D_LOD(_CloudPanoTex, sampler_cloud_linear_repeat, PanoUV(dirP), 0);
-                        o.col.rgb += Tl * p.rgb;
+                        o.col.rgb += Tl * p.rgb * lit;
                         o.col.a = 1.0 - Tl * (1.0 - p.a);
                         // its own distance along this ray (was the panorama's): the history finds far clouds by it
                         if (o.depth <= 0.0 && p.a > 0.01) o.depth = max(t, _CloudPano.x) * 0.001;

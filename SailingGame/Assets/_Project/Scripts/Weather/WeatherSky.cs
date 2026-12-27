@@ -11,6 +11,8 @@ namespace SailingGame.Weather
     /// cubemap (Hidden/SailingGame/SkyBake) that the skybox (SailingGame/Sky) shows and the sea reflects; the ambient
     /// light and the fog colour read back from a small map of the same sky; the colour grade (WeatherPost): the
     /// weather's grade and an exposure that lifts dawn and sunset.
+    /// The career's weather goes by its clock (M17.19): the light every frame, the sky baked in parts over the frames and
+    /// blended into the one shown (<see cref="Go"/>).
     /// Runs in the editor too (the battle biome at noon until a battle has weather).
     /// </summary>
     [ExecuteAlways]
@@ -133,7 +135,9 @@ namespace SailingGame.Weather
         static readonly int SunDirId = Shader.PropertyToID("_SkySunDir"), MieId = Shader.PropertyToID("_SkyMie"),
                             ExposureId = Shader.PropertyToID("_SkyExposure"), FaceId = Shader.PropertyToID("_SkyFace"),
                             CubeId = Shader.PropertyToID("_WeatherSkyCube"), GapId = Shader.PropertyToID("_WeatherSunGap"), GapFromId = Shader.PropertyToID("_WeatherSunGapFrom"), WSunDirId = Shader.PropertyToID("_WeatherSunDir"),
-                            DiscId = Shader.PropertyToID("_WeatherSunDisc");
+                            DiscId = Shader.PropertyToID("_WeatherSunDisc"), DiscDirId = Shader.PropertyToID("_WeatherDiscDir"),
+                            MoonDirId = Shader.PropertyToID("_SkyMoonDir"), WasId = Shader.PropertyToID("_SkyWas"),
+                            NextId = Shader.PropertyToID("_SkyNext"), LowPathId = Shader.PropertyToID("_LowSunPath"), StarTurnId = Shader.PropertyToID("_StarTurn"), MixId = Shader.PropertyToID("_SkyMix");
 
         static readonly int NightId = Shader.PropertyToID("_NightSky"), MoonLightId = Shader.PropertyToID("_MoonLight"), SkyNightId = Shader.PropertyToID("_SkyNight"),
                             ZenithId = Shader.PropertyToID("_NightZenith"), HorizonId = Shader.PropertyToID("_NightHorizon"),
@@ -173,7 +177,11 @@ namespace SailingGame.Weather
         }
 #endif
 
-        void OnChanged(WeatherSystem w) => Bake(w.Snapshot);
+        void OnChanged(WeatherSystem w)
+        {
+            if (w.Following && !w.BattleStart) return;   // Update goes after it
+            Bake(w.Snapshot);
+        }
 
         /// <summary>Bakes the weather now, or the preview (the battle biome at noon) if there is none yet.</summary>
         public void Refresh()
@@ -195,11 +203,14 @@ namespace SailingGame.Weather
 
         // ------------------------------------------------------------------ the northern lights
 
-        /// <summary>The only thing here that runs per frame, and only under the northern lights: their map, every other frame.</summary>
+        /// <summary>What runs per frame: the sky of a moving sun, and under the northern lights their map, every other frame.</summary>
         void Update()
         {
             using var perfTimer = SailingGame.Core.PerfTimer.Measure("Sky");
             if (auroraNow > 0f && Application.isPlaying && (Time.frameCount & 1) == 0) DrawAurora();
+            var weather = WeatherSystem.Instance;
+            if (weather != null && weather.Following && bakeShader != null && !SailingGame.Core.Looks.Off) Go(weather.Snapshot);
+            else Stop();
         }
 
         void DrawAurora()
@@ -251,7 +262,62 @@ namespace SailingGame.Weather
             if (SailingGame.Core.Looks.Off) return;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             Ensure();
+            Stop();
+            Light(snap);
+            if (auroraNow > 0f && Application.isPlaying) DrawAurora();
+            Paint(snap);
+            DrawAir();
+            var first = AsyncGPUReadback.Request(latLong, 0, TextureFormat.RGBAFloat);
+            first.WaitForCompletion();
+            AirLight(first);
+
+            // The sky: six cube faces and the small latitude-longitude map, in one go on the GPU
+            cmd.Clear();
+            for (int f = 0; f < 6; f++) DrawFace(cube, f);
+            cmd.GenerateMips(cube);
+            DrawMap();
+            Graphics.ExecuteCommandBuffer(cmd);
+            Shader.SetGlobalTexture(CubeId, cube);
+            // The sea's reflections: the sky without the disc (the sun's glint is the water shader's own)
+            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
+            RenderSettings.customReflectionTexture = cube;
+
+            // Ambient light and fog from the same sky
+            var map = AsyncGPUReadback.Request(latLong, 0, TextureFormat.RGBAFloat);
+            map.WaitForCompletion();
+            string ambient = "";
+            if (ReadSky(map, out var px)) { ambient = Ambient(px, snap, out lightNext); Show(lightNext); }
+            Regrade();
+
+            Color lc = sun != null ? sun.color : Color.black;
+            float li = sun != null ? sun.intensity : 0f;
+            Debug.Log(System.FormattableString.Invariant(
+                $"[Weather] sky: {Summary}; light {li:F2} ({lc.r:F2}, {lc.g:F2}, {lc.b:F2}), exposure +{exposureBoost:F2}; post {post.Weather}; {ambient}; baked in {clock.Elapsed.TotalMilliseconds:F1} ms"));
+        }
+
+        float cloudy, painted;   // how grey it is under the clouds, as Light had it; how bright the sky looks, as it was painted last
+
+        /// <summary>The exposure (a dim sun lifts the scene) and how bright the sky looks under it.</summary>
+        void Looks(in WeatherSnapshot snap, float rel, out float boost, out float look)
+        {
+            boost = Mathf.Clamp(-exposureResponse * Mathf.Log(Mathf.Max(rel, 1e-3f), 2f), 0f, maxExposureBoost);
+            look = skyLook * Mathf.Pow(2f, -boost);
+            boost = Mathf.Lerp(boost, nightExposure, snap.NightShare);
+            look = Mathf.Lerp(look, nightLook, snap.NightShare);
+        }
+
+        const float DiscLow = 2f;   // deg: lower it is fainter than the sky round it
+
+        /// <summary>All that is worked out at once: the light, its disc, the night's lights, how bright the sky looks.</summary>
+        void Light(in WeatherSnapshot snap)
+        {
             Vector3 toSun = snap.LightDirection;   // by night the moon, or the northern lights
+            Shader.SetGlobalVector(DiscDirId, toSun);
+            var biome = snap.byClock && WeatherSystem.Instance != null ? WeatherSystem.Instance.Selection.biome : null;
+            Shader.SetGlobalMatrix(StarTurnId, biome == null ? Matrix4x4.identity   // a night that stands: its stars do
+                : Matrix4x4.Rotate(Quaternion.AngleAxis(-15f * snap.solarHour, SunPosition.Direction(biome.latitude, 0f))));
+            if (toSun.y < 0.01f && snap.byClock) toSun = new Vector3(toSun.x, 0.01f, toSun.z).normalized;   // under the horizon it gives next to nothing, and nothing is lit from below
+            float high = snap.MoonHigh, shine = snap.MoonShine;
             bool night = snap.night != NightLight.None, low = TimeOfDay.IsTwilight(snap.night), young = snap.night == NightLight.FaintAurora, moon = low || young || snap.night == NightLight.Moon;
             auroraNow = snap.night == NightLight.BrightAurora ? 1f : snap.night == NightLight.FaintAurora ? faintAurora : 0f;
             // The moon's phase (the career's, #329): its light, the glow round it and its path on the sea; the aurora's young moon has its own
@@ -264,7 +330,7 @@ namespace SailingGame.Weather
             // Under thick clouds the sun's light, the sky and its glow are grey (the light also dimmer): what comes
             // through is scattered by the cloud, not the low sun's yellow and pink (2026-12-09, the user; thin clouds
             // keep it). Heavy (0.6) ~83% grey, overcast (0.88) all grey. The simple form for E2; under each cloud — E3
-            float cloudy = snap.clouds.Grey(cloudGreyFrom, cloudGreyTo);   // (less where the level keeps the sun: squall clouds)
+            cloudy = snap.clouds.Grey(cloudGreyFrom, cloudGreyTo);   // (less where the level keeps the sun: squall clouds)
             Color tint = Color.Lerp(BrokenTint, OvercastTint, CloudLook.Overcastness(cloudy));
             // No shadows by night (2026-12-11, the user): the dearest part of the frame after the sea. M17.14
             if (sun != null)
@@ -276,8 +342,8 @@ namespace SailingGame.Weather
             if (sun != null && night)
             {
                 sun.transform.rotation = Quaternion.LookRotation(-toSun);
-                sun.color = low ? lowMoonColor : young ? Color.Lerp(moonColor, auroraColor, 0.4f) : moon ? moonColor : auroraColor;
-                sun.intensity = low ? lowMoonIntensity : moon && !young ? moonIntensity : auroraIntensity * Mathf.Lerp(0.6f, 1f, auroraNow);
+                sun.color = young ? Color.Lerp(moonColor, auroraColor, 0.4f) : moon ? Color.Lerp(lowMoonColor, moonColor, high) : auroraColor;
+                sun.intensity = moon && !young ? Mathf.Lerp(lowMoonIntensity, moonIntensity, high) * shine : auroraIntensity * Mathf.Lerp(0.6f, 1f, auroraNow);
                 sun.intensity *= moonlight * nightLight * Mathf.Lerp(1f, cloudDim, CloudLook.Overcastness(cloudy));   // clouds before the moon: only the career has thick ones by night
                 Shader.SetGlobalVector(GapId, new Vector4(1f, 1f, 1f, 0f));
             }
@@ -304,40 +370,100 @@ namespace SailingGame.Weather
                 Shader.SetGlobalVector(GapFromId, new Vector4(Mathf.Lerp(0.35f, 0.2f, over), Mathf.Lerp(0.95f, 0.65f, over)));
             }
 
-            // The exposure (a dim sun lifts the scene) and how bright the sky looks under it
-            float boost = Mathf.Clamp(-exposureResponse * Mathf.Log(Mathf.Max(rel, 1e-3f), 2f), 0f, maxExposureBoost);
-            float look = skyLook * Mathf.Pow(2f, -boost);
-            if (night) { boost = nightExposure; look = nightLook; }
-            Shader.SetGlobalVector(NightId, night ? new Vector4(auroraNow, starBrightness * (low ? 0.4f : moon ? Mathf.Lerp(1f, 0.6f, lit) : 1f), (low ? lowMoonPath : moon ? highMoonPath : 0f) * lit / moonlight, moon ? 1f : 0f) : Vector4.zero);
+            // The sun's path on the sea comes and goes with its disc (#328, the user): as bright as by a sun at DiscLow, by how
+            // much of the disc is up; the light itself is next to nothing that low. What it lacks goes to the glint alone
+            Vector4 path = Vector4.zero;
+            float up = Mathf.InverseLerp(-discRadius, discRadius, snap.sunElevation);
+            if (snap.byClock && !night && sun != null && snap.sunElevation < DiscLow && up > 0f)
+            {
+                Vector3 l = Transmittance(DiscLow, mie);
+                float m = Mathf.Max(l.x, 1e-4f);
+                Color c = Color.Lerp(new Color(l.x / m, l.y / m, l.z / m), tint, cloudy * cloudGrey).linear
+                    * (sunIntensity * Lum(l) / ReferenceLum * Mathf.Lerp(1f, cloudDim, CloudLook.Overcastness(cloudy)) * up), has = sun.color.linear * sun.intensity;
+                path = new Vector4(Mathf.Max(0f, c.r - has.r), Mathf.Max(0f, c.g - has.g), Mathf.Max(0f, c.b - has.b), 0f);
+            }
+            Shader.SetGlobalVector(LowPathId, path);
+
+            Looks(snap, rel, out float boost, out float look);
+            Shader.SetGlobalVector(NightId, night ? new Vector4(auroraNow, Mathf.Max(starBrightness * snap.StarShine * (moon ? Mathf.Lerp(0.4f, Mathf.Lerp(1f, 0.6f, lit), high) : 1f), 1e-5f),
+                (moon ? Mathf.Lerp(lowMoonPath, highMoonPath, high) : 0f) * lit / moonlight, moon ? 1f : 0f) : Vector4.zero);
             if (moon) Shader.SetGlobalVector(MoonLightId, MoonLight(young ? 0.2985f : snap.moon, young ? 36.9f : MoonLean));
-            bakeMat.SetVector(SkyNightId, new Vector4(night ? 1f : 0f, 0f));
-            float dark = nightLight * (auroraNow > 0f ? auroraSky : low ? 1f : Mathf.Lerp(NewMoonSky, 1f, lit));   // a twilight's sky is the sun's
-            bakeMat.SetVector(ZenithId, (low ? duskZenith : nightZenith) * dark);
-            bakeMat.SetVector(HorizonId, (low ? duskHorizon : nightHorizon) * dark);
-            bakeMat.SetVector(TwilightId, (low ? duskTwilight : nightTwilight) * dark);
-            bakeMat.SetVector(WarmId, low ? duskWarm * dark : Vector3.zero);
-            bakeMat.SetVector(NightSunId, SunPosition.Direction(0f, snap.sunAzimuth));   // where the twilight is
-            bakeMat.SetVector(GlowId, (low ? lowMoonGlow : young ? moonGlow * 0.35f : moon ? moonGlow : Vector3.zero) * (lit * nightLight * (1f - cloudy)));
-            bakeMat.SetVector(AuroraGlowId, auroraGlow * (auroraNow * nightLight));
-            if (auroraNow > 0f && Application.isPlaying) DrawAurora();
-            for (int f = 0; f < 6; f++) faces[f].SetFloat(ScaleId, look);
             Shader.SetGlobalFloat(LookId, look);   // the clouds look as bright as the sky behind them (WeatherClouds)
 
-            // First the light scattered once by the air itself (no haze glow): its mean lights the air again
-            bakeMat.SetVector(SunDirId, toSun);
+            // the sea's fog (Ocean shader); the brighter side goes round to the moon's when there is none
+            float side = snap.byClock ? Mathf.Clamp01(Mathf.Abs(snap.sunElevation - WeatherSnapshot.LightsSwap) / 3f) : 1f;
+            Shader.SetGlobalVector(FogId, new Vector4(1f, fogLook, Mathf.Lerp(fogLook, fogLookToSun, side), 0f));
+            Shader.SetGlobalVector(WSunDirId, toSun);
+            // The disc is no dimmer than just risen: by its middle's height its first edge would be black (#328, the user); all under the horizon — gone
+            Vector3 through = snap.byClock && snap.sunElevation < DiscLow ? Transmittance(DiscLow, mie) * Mathf.InverseLerp(-discRadius - 0.2f, -discRadius, snap.sunElevation) : t;
+            Vector3 disc = Vector3.Lerp(through, new Vector3(tint.r, tint.g, tint.b) * Lum(through), cloudy * cloudGrey);
+            Shader.SetGlobalVector(DiscId, new Vector4(disc.x * discBrightness, disc.y * discBrightness, disc.z * discBrightness,
+                                                       Mathf.Sin(discRadius * Mathf.Deg2Rad)));
+            if (night)
+            {
+                Vector3 face = Vector3.Lerp(new Vector3(1f, 0.78f, 0.42f), new Vector3(0.92f, 0.96f, 1f), high) * (moonDisc * shine);
+                Shader.SetGlobalVector(DiscId, moon ? new Vector4(face.x, face.y, face.z, Mathf.Sin(Mathf.Lerp(1.3f, 1f, high) * moonRadius * Mathf.Deg2Rad)) : Vector4.zero);
+            }
+            grade = snap.grade;
+            exposureBoost = boost;
+            Summary = System.FormattableString.Invariant(
+                $"sun {snap.sunElevation:F0}° at {snap.sunAzimuth:F0}° ({SunPosition.Compass(snap.sunAzimuth)}), {SunPosition.Clock(snap.solarHour)} solar, haze {snap.turbidity:F1}{(night ? $", night: {snap.night}{(moon ? $", moon {snap.moon:+0.00;-0.00;0} ({lit * 100f:F0}% lit)" : "")}" : "")}");
+        }
+
+        /// <summary>What the sky is baked with.</summary>
+        void Paint(in WeatherSnapshot snap)
+        {
+            Looks(snap, Lum(Transmittance(snap.sunElevation, Mie(snap.turbidity))) / ReferenceLum, out _, out painted);
+            float high = snap.MoonHigh, lit = snap.night == NightLight.FaintAurora ? 1f : snap.MoonLit, mie = Mie(snap.turbidity);
+            bool young = snap.night == NightLight.FaintAurora, moon = snap.byClock || young || snap.night == NightLight.Moon || TimeOfDay.IsTwilight(snap.night);
+            Color tint = Color.Lerp(BrokenTint, OvercastTint, CloudLook.Overcastness(cloudy));
+            bakeMat.SetVector(SkyNightId, new Vector4(snap.NightShare, 1f - high));
+            float dark = nightLight * (auroraNow > 0f ? auroraSky : Mathf.Lerp(1f, moon ? Mathf.Lerp(NewMoonSky, 1f, lit) : 1f, high));   // a twilight's sky is the sun's
+            bakeMat.SetVector(ZenithId, Vector3.Lerp(duskZenith, nightZenith, high) * dark);
+            bakeMat.SetVector(HorizonId, Vector3.Lerp(duskHorizon, nightHorizon, high) * dark);
+            bakeMat.SetVector(TwilightId, Vector3.Lerp(duskTwilight, nightTwilight, high) * dark);
+            bakeMat.SetVector(WarmId, duskWarm * (dark * (1f - high)));
+            bakeMat.SetVector(NightSunId, SunPosition.Direction(0f, snap.sunAzimuth));   // where the twilight is
+            bakeMat.SetVector(GlowId, (young ? moonGlow * 0.35f : moon ? Vector3.Lerp(lowMoonGlow, moonGlow, high) * snap.MoonShine : Vector3.zero) * (lit * nightLight * (1f - cloudy)));
+            bakeMat.SetVector(AuroraGlowId, auroraGlow * (auroraNow * nightLight));
+            for (int f = 0; f < 6; f++) faces[f].SetFloat(ScaleId, painted);
+
+            bakeMat.SetVector(SunDirId, snap.byClock ? snap.DaySun : snap.LightDirection);
+            bakeMat.SetVector(MoonDirId, snap.LightDirection);
             bakeMat.SetFloat(GreyId, cloudy * cloudGrey);   // the sky, its glow, the ambient and fog read from it: grey too
             bakeMat.SetVector(GreyTintId, tint);
             bakeMat.SetFloat(MieId, mie);
             bakeMat.SetFloat(ExposureId, skyExposure);
             bakeMat.SetFloat(MieCapId, Mathf.Max(mieGlowCap, 0.01f));
+        }
+
+        /// <summary>First the light scattered once by the air itself (no haze glow), into the small map: its mean lights the air again.</summary>
+        void DrawAir()
+        {
             bakeMat.SetFloat(MieOnId, 0f);
             bakeMat.SetVector(MultipleId, Vector4.zero);
             cmd.Clear();
+            DrawMap();
+            Graphics.ExecuteCommandBuffer(cmd);
+        }
+
+        void DrawMap()
+        {
             cmd.SetRenderTarget(latLong);
             cmd.DrawProcedural(Matrix4x4.identity, bakeMat, 0, MeshTopology.Triangles, 3, 1, faces[6]);
-            Graphics.ExecuteCommandBuffer(cmd);
+        }
+
+        void DrawFace(RenderTexture to, int f, int pass = 0)
+        {
+            cmd.SetRenderTarget(to, 0, (CubemapFace)f);
+            cmd.DrawProcedural(Matrix4x4.identity, bakeMat, pass, MeshTopology.Triangles, 3, 1, faces[f]);
+        }
+
+        /// <summary>The air's own light, read back, into the bake proper.</summary>
+        void AirLight(AsyncGPUReadbackRequest req)
+        {
             Vector3 airLight = Vector3.zero;
-            if (ReadSky(out var first))
+            if (ReadSky(req, out var first))
             {
                 float wsum = 0f;
                 for (int y = 0; y < LatH / 2; y++)   // the upper half: cos-weighted mean over the sky
@@ -348,45 +474,138 @@ namespace SailingGame.Weather
                 airLight *= multipleScattering / (wsum * skyExposure);
             }
 
-            // The sky: six cube faces and the small latitude-longitude map, in one go on the GPU
             bakeMat.SetFloat(MieOnId, 1f);
             bakeMat.SetVector(MultipleId, airLight);
-            cmd.Clear();
-            for (int f = 0; f < 6; f++)
+        }
+
+        // ------------------------------------------------------------------ the moving sun (M17.19)
+
+        // Each sky is baked for the moment it will be whole on the screen, so what is shown keeps up with the light.
+        // The sky shown is blended, every other frame, between the last two baked ones; the next is baked meanwhile: its air
+        // (read back when it is ready, nobody waits), a face a frame, its small map. All that is lit by it follows the blend
+        RenderTexture was, next, ahead;
+        struct SkyLight { public SphericalHarmonicsL2 ambient; public Color fog; }
+        SkyLight lightWas, lightNext, lightAhead;
+        enum Part { None, Air, Faces, Map, Ready }
+        Part part;
+        int face;
+        AsyncGPUReadbackRequest reading;
+        WeatherSnapshot baking, baked;
+        float mix, over, overNext, said, hourWas, pace;   // pace: hours of the sun a second
+        bool going;
+
+        void Go(in WeatherSnapshot snap)
+        {
+            if (cube == null || lightNext.fog.a == 0f) return;   // nothing baked at once yet
+            Light(snap);
+            if (Time.unscaledDeltaTime > 0f)
             {
-                cmd.SetRenderTarget(cube, 0, (CubemapFace)f);
-                cmd.DrawProcedural(Matrix4x4.identity, bakeMat, 0, MeshTopology.Triangles, 3, 1, faces[f]);
+                float went = going ? Mathf.DeltaAngle(hourWas * 15f, snap.solarHour * 15f) / 15f / Time.unscaledDeltaTime : 0f;
+                pace = went <= 0f ? 0f : pace <= 0f ? went : Mathf.Lerp(pace, went, 0.1f);
+                hourWas = snap.solarHour;
             }
-            cmd.GenerateMips(cube);
-            cmd.SetRenderTarget(latLong);
-            cmd.DrawProcedural(Matrix4x4.identity, bakeMat, 0, MeshTopology.Triangles, 3, 1, faces[6]);
-            Graphics.ExecuteCommandBuffer(cmd);
+            if (!going)
+            {
+                going = true;
+                was ??= Sky("Weather Sky A", false);
+                next ??= Sky("Weather Sky B", false);
+                ahead ??= Sky("Weather Sky C", false);
+                for (int f = 0; f < 6; f++) Graphics.CopyTexture(cube, f, 0, next, f, 0);
+                (lightWas, mix, part, baked, said) = (lightNext, 1f, Part.None, snap, Time.unscaledTime);
+            }
+            switch (part)
+            {
+                case Part.None:
+                {
+                    // a step of the sky, and how long it takes the sun; both the blend going on and the next one lie before it is whole
+                    float height = Mathf.Abs(snap.sunElevation), step = height < 12f ? 0.2f : height < 20f ? 0.5f : 1f;
+                    overNext = pace > 0f ? Mathf.Clamp(step / (15f * pace), 0.25f, 5f) : 1f;
+                    var then = snap;
+                    if (pace > 0f) WeatherResolver.SunByClock(ref then, WeatherSystem.Instance.Selection.biome, Mathf.Repeat(snap.solarHour + pace * ((1f - mix) * over + overNext), 24f));
+                    if (!Another(baked, then)) break;
+                    baking = then;
+                    Paint(then);
+                    DrawAir();
+                    reading = AsyncGPUReadback.Request(latLong, 0, TextureFormat.RGBAFloat);
+                    part = Part.Air;
+                    break;
+                }
+                case Part.Air:
+                    if (!reading.done) break;
+                    AirLight(reading);
+                    cmd.Clear();
+                    DrawMap();
+                    Graphics.ExecuteCommandBuffer(cmd);
+                    reading = AsyncGPUReadback.Request(latLong, 0, TextureFormat.RGBAFloat);
+                    face = 0;
+                    part = Part.Faces;
+                    // its small map is read as soon as it is there: the request does not outlive a few frames
+                    mapRead = false;
+                    break;
+                case Part.Faces:
+                    ReadMap();
+                    cmd.Clear();
+                    DrawFace(ahead, face);
+                    Graphics.ExecuteCommandBuffer(cmd);
+                    if (++face == 6) part = Part.Map;
+                    break;
+                case Part.Map:
+                    if (ReadMap()) part = Part.Ready;
+                    break;
+            }
+            if (part == Part.Ready && mix >= 1f)
+            {
+                (was, next, ahead) = (next, ahead, was);
+                lightWas = lightNext;
+                lightNext = lightAhead;
+                baked = baking;
+                mix = 0f;
+                part = Part.None;
+                over = overNext;
+            }
+            bool still = mix >= 1f;
+            mix = Mathf.Min(1f, mix + Time.unscaledDeltaTime / Mathf.Max(over, 0.01f));
+            if (!still && ((Time.frameCount & 1) == 0 || mix >= 1f))
+            {
+                bakeMat.SetTexture(WasId, was);
+                bakeMat.SetTexture(NextId, next);
+                bakeMat.SetFloat(MixId, mix);
+                cmd.Clear();
+                for (int f = 0; f < 6; f++) DrawFace(cube, f, 1);
+                cmd.GenerateMips(cube);
+                Graphics.ExecuteCommandBuffer(cmd);
+                Show(new SkyLight { ambient = lightWas.ambient * (1f - mix) + lightNext.ambient * mix, fog = Color.Lerp(lightWas.fog, lightNext.fog, mix) });
+            }
+            if ((Time.frameCount & 1) == 0) Regrade();
+            if (Time.unscaledTime - said < 60f) return;
+            said = Time.unscaledTime;
+            Debug.Log($"[Weather] sky by the clock: {Summary}");
+        }
 
-            Shader.SetGlobalTexture(CubeId, cube);
-            Shader.SetGlobalVector(FogId, new Vector4(1f, fogLook, fogLookToSun, 0f));   // the sea's fog (Ocean shader)
-            Shader.SetGlobalVector(WSunDirId, toSun);
-            Vector3 disc = Vector3.Lerp(t, new Vector3(tint.r, tint.g, tint.b) * Lum(t), cloudy * cloudGrey);
-            Shader.SetGlobalVector(DiscId, new Vector4(disc.x * discBrightness, disc.y * discBrightness, disc.z * discBrightness,
-                                                       Mathf.Sin(discRadius * Mathf.Deg2Rad)));
-            if (night)
-                Shader.SetGlobalVector(DiscId, low ? new Vector4(moonDisc, 0.78f * moonDisc, 0.42f * moonDisc, Mathf.Sin(1.3f * moonRadius * Mathf.Deg2Rad)) : moon ? new Vector4(0.92f * moonDisc, 0.96f * moonDisc, moonDisc, Mathf.Sin(moonRadius * Mathf.Deg2Rad)) : Vector4.zero);
-            // The sea's reflections: the sky without the disc (the sun's glint is the water shader's own)
-            RenderSettings.defaultReflectionMode = DefaultReflectionMode.Custom;
-            RenderSettings.customReflectionTexture = cube;
+        void Stop()
+        {
+            if (!going) return;
+            going = false;
+            if (part == Part.Air || part == Part.Faces || part == Part.Map) reading.WaitForCompletion();   // the map is drawn over next
+            part = Part.None;
+        }
 
-            // Ambient light and fog from the same sky
-            string ambient = ReadSky(out var px) ? ApplyAmbientAndFog(px, Mathf.Atan2(toSun.x, toSun.z) * Mathf.Rad2Deg, look) : "";
+        bool mapRead;
+        bool ReadMap()
+        {
+            if (mapRead) return true;
+            if (!reading.done) return false;
+            mapRead = true;
+            if (ReadSky(reading, out var px)) Ambient(px, baking, out lightAhead);
+            else lightAhead = lightNext;
+            return true;
+        }
 
-            grade = snap.grade;
-            exposureBoost = boost;
-            Regrade();
-
-            Summary = System.FormattableString.Invariant(
-                $"sun {snap.sunElevation:F0}° at {snap.sunAzimuth:F0}° ({SunPosition.Compass(snap.sunAzimuth)}), {SunPosition.Clock(snap.solarHour)} solar, haze {snap.turbidity:F1}{(night ? $", night: {snap.night}{(moon ? $", moon {snap.moon:+0.00;-0.00;0} ({lit * 100f:F0}% lit)" : "")}" : "")}");
-            Color lc = sun != null ? sun.color : Color.black;
-            float li = sun != null ? sun.intensity : 0f;
-            Debug.Log(System.FormattableString.Invariant(
-                $"[Weather] sky: {Summary}; light {li:F2} ({lc.r:F2}, {lc.g:F2}, {lc.b:F2}), exposure +{boost:F2}; post {post.Weather}; {ambient}; baked in {clock.Elapsed.TotalMilliseconds:F1} ms"));
+        /// <summary>The sky has changed enough to be baked again: a low sun colours it fast.</summary>
+        static bool Another(in WeatherSnapshot a, in WeatherSnapshot b)
+        {
+            return Vector3.Angle(a.SunDirection, b.SunDirection) > 0.02f
+                || Mathf.Abs(a.clouds.coverage - b.clouds.coverage) > 0.01f || Mathf.Abs(a.clouds.sunKeep - b.clouds.sunKeep) > 0.02f || Mathf.Abs(a.turbidity - b.turbidity) > 0.03f;
         }
 
         /// <summary>Toward the sun from the moon, as it is seen: right, up, to us. It grows on its right side, wanes to its left (the northern half).</summary>
@@ -405,13 +624,13 @@ namespace SailingGame.Weather
             + (FogEffect.Instance != null ? FogEffect.Instance.Grade : default)
             + (RainEffect.Instance != null ? RainEffect.Instance.Grade : default), exposureBoost);
 
-        /// <summary>The small sky map, read back now; rows top (up) first.</summary>
-        bool ReadSky(out Color[] px)
+        readonly Color[][] skies = new Color[3][];   // the first pass's, and the last map read beside the one in skyRead
+        int skyAt;
+
+        /// <summary>The small sky map that was read back; rows top (up) first.</summary>
+        bool ReadSky(AsyncGPUReadbackRequest req, out Color[] px)
         {
             px = null;
-            if (SailingGame.Core.Looks.Off) return false;   // the arena draws nothing and may run without a graphics card (M20.8)
-            var req = AsyncGPUReadback.Request(latLong, 0, TextureFormat.RGBAFloat);
-            req.WaitForCompletion();
             if (req.hasError)
             {
                 Debug.LogWarning("[Weather] could not read the sky back: the ambient light and fog are left as they were");
@@ -420,7 +639,9 @@ namespace SailingGame.Weather
             NativeArray<Color> raw = req.GetData<Color>();
             // Which way up the rows came back: the alpha carries the direction's height
             bool topFirst = raw[0].a > raw[(LatH - 1) * LatW].a;
-            px = new Color[LatW * LatH];
+            skyAt = (skyAt + 1) % skies.Length;
+            if (skies[skyAt] == skyRead && skyRead != null) skyAt = (skyAt + 1) % skies.Length;
+            px = skies[skyAt] ??= new Color[LatW * LatH];
             for (int y = 0; y < LatH; y++)
                 NativeArray<Color>.Copy(raw, (topFirst ? y : LatH - 1 - y) * LatW, px, y * LatW, LatW);
             return true;
@@ -455,8 +676,10 @@ namespace SailingGame.Weather
         /// The ambient probe (each texel of the map as a light from its direction) and the fog colour: the horizon away
         /// from the sun (the glow around a low sun would tint all the fog).
         /// </summary>
-        string ApplyAmbientAndFog(Color[] px, float sunAzimuth, float look)
+        string Ambient(Color[] px, in WeatherSnapshot snap, out SkyLight light)
         {
+            Vector3 toSun = snap.LightDirection;
+            float sunAzimuth = Mathf.Atan2(toSun.x, toSun.z) * Mathf.Rad2Deg, look = painted;
             var sh = new SphericalHarmonicsL2();
             Vector3 horizon = Vector3.zero, upDirect = Vector3.zero;
             int horizonN = 0;
@@ -485,19 +708,25 @@ namespace SailingGame.Weather
             sh *= match;
             (skyRead, skyMatch) = (px, match);
             SkyVersion++;
-            RenderSettings.ambientMode = AmbientMode.Custom;
-            RenderSettings.ambientProbe = sh;
-
+            light = new SkyLight { ambient = sh, fog = RenderSettings.fogColor };
+            light.fog.a = 1f;
             if (horizonN > 0)
             {
                 horizon *= look * fogLook / horizonN;   // the horizon as it looks, a little darker
                 float m = Mathf.Max(horizon.x, Mathf.Max(horizon.y, horizon.z));
                 if (m > 1f) horizon /= m;
-                RenderSettings.fogColor = new Color(horizon.x, horizon.y, horizon.z).gamma;   // fog colour is in gamma space
+                light.fog = new Color(horizon.x, horizon.y, horizon.z).gamma;   // fog colour is in gamma space
             }
             sh.Evaluate(new[] { Vector3.up }, probe);
             return System.FormattableString.Invariant(
-                $"ambient up {Lum(new Vector3(probe[0].r, probe[0].g, probe[0].b)):F2} (sky {Lum(upDirect):F2}, probe was {probeUp:F2}), fog {RenderSettings.fogColor.r:F2} {RenderSettings.fogColor.g:F2} {RenderSettings.fogColor.b:F2}");
+                $"ambient up {Lum(new Vector3(probe[0].r, probe[0].g, probe[0].b)):F2} (sky {Lum(upDirect):F2}, probe was {probeUp:F2}), fog {light.fog.r:F2} {light.fog.g:F2} {light.fog.b:F2}");
+        }
+
+        static void Show(in SkyLight light)
+        {
+            RenderSettings.ambientMode = AmbientMode.Custom;
+            RenderSettings.ambientProbe = light.ambient;
+            RenderSettings.fogColor = light.fog;
         }
 
         // ------------------------------------------------------------------ the air (the same model as SkyAtmosphereBake)
@@ -549,13 +778,7 @@ namespace SailingGame.Weather
             if (cube == null || cube.width != cubeSize)
             {
                 if (cube != null) { cube.Release(); DestroyImmediate(cube); }
-                cube = new RenderTexture(cubeSize, cubeSize, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
-                {
-                    dimension = TextureDimension.Cube, useMipMap = true, autoGenerateMips = false,
-                    filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave,
-                    name = "Weather Sky",
-                };
-                cube.Create();
+                cube = Sky("Weather Sky", true);
             }
             if (latLong == null)
             {
@@ -572,8 +795,22 @@ namespace SailingGame.Weather
             }
         }
 
+        RenderTexture Sky(string name, bool mips)
+        {
+            var t = new RenderTexture(cubeSize, cubeSize, 0, RenderTextureFormat.ARGBHalf, RenderTextureReadWrite.Linear)
+            {
+                dimension = TextureDimension.Cube, useMipMap = mips, autoGenerateMips = false,
+                filterMode = FilterMode.Trilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave, name = name,
+            };
+            t.Create();
+            return t;
+        }
+
         void Release()
         {
+            Stop();
+            foreach (var t in new[] { was, next, ahead }) if (t != null) { t.Release(); DestroyImmediate(t); }
+            was = next = ahead = null;
             void Kill(Object o) { if (o != null) DestroyImmediate(o); }
             if (cube != null) cube.Release();
             if (latLong != null) latLong.Release();

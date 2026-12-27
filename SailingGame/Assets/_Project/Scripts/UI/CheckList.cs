@@ -109,6 +109,7 @@ namespace SailingGame.UI
             new Binding("stream.melt", "Модель острова тане в терен, с", "slider", 0f, 10f, () => World.FarIslands.MeltFor, v => World.FarIslands.MeltFor = v),
             new Binding("stream.grow", "Ліс на новій землі виростає за, с", "slider", 0f, 60f, () => World.IslandFlora.GrowFor, v => World.IslandFlora.GrowFor = v),
             new Binding("ground.distance", "Відстань біля курсора", "toggle", 0f, 1f, () => World.GroundBake.ShowDistance ? 1f : 0f, v => World.GroundBake.ShowDistance = v > 0.5f),
+            new Binding("career.day", "Доба в плаванні, хв", "slider", 2f, 120f, () => CareerVoyage.DayLasts / 60f, v => CareerVoyage.DayLasts = v * 60f),
             new Binding("wind.speed", "Швидкість вітру, м/с", "slider", 0f, 25f, ReadWindSpeed, ApplyWindSpeed)
         }.ToArray();
 

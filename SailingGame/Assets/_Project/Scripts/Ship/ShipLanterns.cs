@@ -134,7 +134,13 @@ namespace SailingGame.Ship
             if (WeatherSystem.Instance != null) OnWeather(WeatherSystem.Instance);
         }
 
-        void OnWeather(WeatherSystem w) => night = w.Snapshot.night != NightLight.None;
+        void OnWeather(WeatherSystem w)
+        {
+            night = w.Snapshot.night != NightLight.None;
+            slowly = w.Following && !w.BattleStart;
+        }
+        bool slowly;               // the night comes by the clock: they are lit and put out, not switched
+        const float LightTime = 4f;   // s
 
         void OnDestroy()
         {
@@ -160,8 +166,8 @@ namespace SailingGame.Ship
             if (!built) Build();
 
             bool sinking = damage != null && (damage.Foundering || damage.Exploded);
-            if (!night) power = 0f;
-            else power = sinking ? Mathf.MoveTowards(power, 0f, Time.deltaTime / Mathf.Max(outTime, 0.1f)) : 1f;
+            if (sinking && night) power = Mathf.MoveTowards(power, 0f, Time.deltaTime / Mathf.Max(outTime, 0.1f));
+            else power = slowly ? Mathf.MoveTowards(power, night ? 1f : 0f, Time.deltaTime / LightTime) : night ? 1f : 0f;
             if (power != shown) Show();
 
             if (recognition != null && team != null && team.team != recognitionTeam) FillRecognition();

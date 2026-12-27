@@ -22,7 +22,7 @@ namespace SailingGame.UI
     sealed class CareerMap
     {
         /// <summary>The real seconds a day takes at ×1, and how many times faster than in a battle she sails here.</summary>
-        const float DaySeconds = 120f, Faster = 10f;
+        const float DaySeconds = 360f, Faster = 10f;
         public static readonly int[] Speeds = { 1, 2, 4, 8 };
         /// <summary>The first picture, to open the map soon while the fine one is not there (<see cref="CareerChartMaker"/>).</summary>
         const int QuickSize = 2048, FineSize = CareerChartMaker.Size;
@@ -467,7 +467,7 @@ namespace SailingGame.UI
                 if (kb.digit3Key.wasPressedThisFrame) speed = 2;
                 if (kb.digit4Key.wasPressedThisFrame) speed = 3;
                 if (kb.fKey.wasPressedThisFrame) following = true;
-                WantsIsland = Near >= 0 && ((kb.nKey.wasPressedThisFrame && Time.frameCount != returned) ||   // not the N that opened the map
+                WantsIsland = ((kb.nKey.wasPressedThisFrame && Time.frameCount != returned) ||   // not the N that opened the map
                     kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame);
             }
             var pad = PadInput.UsingPad ? PadInput.Pad : null;
@@ -487,7 +487,7 @@ namespace SailingGame.UI
                 if (PadInput.Take(pad.rightStickButton)) TakeBack(!PadInput.LookHeld);   // L2 held: only the last stop
                 if (PadInput.Take(pad.buttonWest)) PauseOrGo();
                 if (PadInput.Take(pad.buttonNorth)) following = true;
-                if (PadInput.Take(pad.rightTrigger)) WantsIsland = Near >= 0;
+                if (PadInput.Take(pad.rightTrigger)) WantsIsland = true;
                 if (PadInput.Take(pad.leftShoulder)) speed = Mathf.Max(0, speed - 1);
                 if (PadInput.Take(pad.rightShoulder)) speed = Mathf.Min(Speeds.Length - 1, speed + 1);
             }
@@ -537,7 +537,7 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ the island near by (M22.9)
 
-        /// <summary>The island she can go up to; −1: none.</summary>
+        /// <summary>The island she can go up to; −1: none, the open sea.</summary>
         public int Near { get; private set; } = -1;
         public string NearName => world.islands[Near].name;
         /// <summary>The key for it was pressed this frame.</summary>
@@ -545,18 +545,21 @@ namespace SailingGame.UI
         float nextLook;
         int returned = -1;   // the frame she came back on the map
 
-        /// <summary>The square to show her that island in: the one made ahead if she is well inside it.</summary>
+        /// <summary>The square to show her in, by that island or on the open sea: the one made ahead if she is well inside it.</summary>
         public WorldPlace PlaceHere()
         {
             var st = IslandMap.Instance.settings;
             float x = (float)career.x, z = (float)career.z;
-            if (IslandMap.Instance.PlaceNext is WorldPlace made && made.island == Near)
+            if (IslandMap.Instance.PlaceNext is WorldPlace made && (Near < 0 || made.island == Near))
             {
                 float half = st.mapSize * st.worldScale * 0.5f - 1000f;
                 if (Mathf.Abs(x - WorldTerrain.X(made, st)) < half && Mathf.Abs(z - WorldTerrain.Z(made, st)) < half) return made;
             }
-            return WorldTerrain.PlaceFor(world, Near, x, z, st);
+            return PlaceFor(Near, x, z, st);
         }
+
+        WorldPlace PlaceFor(int island, float x, float z, MapGenSettings st) =>
+            island >= 0 ? WorldTerrain.PlaceFor(world, island, x, z, st) : WorldTerrain.PlaceAtSea(world, x, z, st);
 
         /// <summary>Looks for the island near by, and has the terrain made ahead where she stands or is about to come. One at a
         /// time, and only after the map's own fine picture: both take the same cores.</summary>
@@ -566,27 +569,19 @@ namespace SailingGame.UI
             nextLook = Time.unscaledTime + 0.25f;
             float x = (float)career.x, z = (float)career.z;
             Near = WorldTerrain.Nearest(world, x, z, NearCoast);
-            if (CareerVoyage.Kept)   // back there from anywhere over its terrain; no other is made meanwhile (#326)
-            {
-                if (Near < 0) Near = career.Place.island;
-                return;
-            }
+            if (CareerVoyage.Kept) return;   // back there from anywhere over its terrain; no other is made meanwhile (#326)
             CareerVoyage.Unload();
             var islands = IslandMap.Instance;
             if (fine != null || islands == null || islands.PlaceBusy || plotting != null) return;
-            int goal = Near;
             WorldPlace place;
-            if (way != null)
+            if (way != null && !Paused)
             {
                 CountDays();
                 if (daysAll * DaySeconds > PrepareFor * Speeds[speed]) return;
                 (x, z) = way[way.Count - 1];
-                goal = WorldTerrain.Nearest(world, x, z, NearCoast);
-                if (goal < 0) return;
-                place = WorldTerrain.PlaceFor(world, goal, x, z, islands.settings);
+                place = PlaceFor(WorldTerrain.Nearest(world, x, z, NearCoast), x, z, islands.settings);
             }
-            else if (goal >= 0) place = PlaceHere();
-            else return;
+            else place = PlaceHere();
             if (!Equals(islands.PlaceNext, place)) islands.StartPlace(world, place);
         }
 

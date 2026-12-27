@@ -49,7 +49,8 @@ namespace SailingGame.Weather
 
         static void OnWeather(WeatherSystem w)
         {
-            On = !Looks.Off && w.Snapshot.night != NightLight.None;
+            // by the clock a little before and after: the lanterns come on and go out in it
+            On = !Looks.Off && (w.Snapshot.night != NightLight.None || (w.Snapshot.byClock && w.Snapshot.sunElevation < 1f));
             if (On && instance == null)
             {
                 var go = new GameObject("Night Glow");

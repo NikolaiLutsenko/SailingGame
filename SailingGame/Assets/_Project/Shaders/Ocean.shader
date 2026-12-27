@@ -389,7 +389,7 @@ Shader "SailingGame/Ocean"
                 // No glint in a cloud's shade: the shadow is softened for the eye (shadowStrength), a fifth to two fifths of the
                 // sun is left in it, but through a thick cloud there is no sun to mirror (2026-12-10, the user)
                 half glintShade = min(castShade, cloudShade * smoothstep(0.1h, 0.7h, cloudShade));
-                half3 specular = lightColor * spec * fresnelSun * NdotL * glintShade * _SunSpecular * (1.0 - _RainSeaLook.x * rainHit);
+                half3 specular = (lightColor + (half3)_LowSunPath.rgb * CloudGapTint(cloudShade)) * spec * fresnelSun * NdotL * glintShade * _SunSpecular * (1.0 - _RainSeaLook.x * rainHit);
 
                 specular *= _NightSky.y > 0.0 ? _NightSky.z : 1.0;   // a low moon's path brighter; none by the northern lights
 

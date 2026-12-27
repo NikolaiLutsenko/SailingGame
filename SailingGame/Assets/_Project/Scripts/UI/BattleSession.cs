@@ -31,7 +31,7 @@ namespace SailingGame.UI
         internal static bool StartVoyage(int scene, SailingGame.Career.CareerState career, Action failed)
         {
             if (!Make(scene)) return false;
-            transition.text = "Підходимо до острова…";
+            transition.text = "Виходимо в плавання…";
             transition.percent = true;
             transition.StartCoroutine(transition.Replace(scene, float.PositiveInfinity, w => w.StartVoyage(career), _ => failed()));
             return true;

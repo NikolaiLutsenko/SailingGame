@@ -31,7 +31,8 @@ Shader "Hidden/SailingGame/SkyBake"
             float _SkyGrey;         // under thick clouds the sky's colours turn grey (WeatherSky, 0 clear … 1 overcast)
             float3 _SkyGreyTint;    // ... toward this: warm yellow under broken clouds, a cool grey under an overcast
 
-            float4 _SkyNight;       // x: night (M17.14)
+            float4 _SkyNight;       // x: how far it is night (M17.14), 0..1; y: how much of a twilight's night, 0..1
+            float4 _SkyMoonDir;     // xyz: toward the moon
             float3 _NightZenith, _NightHorizon, _NightTwilight, _NightGlow, _NightAurora, _NightWarm, _NightSunDir;
 
             static const float R = 6360e3, RA = 6420e3, HR = 8000.0, HM = 1200.0, CAM = 10.0;
@@ -147,8 +148,8 @@ Shader "Hidden/SailingGame/SkyBake"
                 // The sun is not far under the horizon: a faint light in the north at midnight, a light sky with a warm band
                 // low in it after sunset and before sunrise
                 float side = saturate(dot(d.xz, _NightSunDir.xz) / max(length(d.xz), 1e-3) * 0.5 + 0.5);
-                bool dusk = _NightWarm.x > 0.0;
-                c += _NightTwilight * (exp(-d.y * (dusk ? 3.5 : 8.0)) * pow(abs(side), dusk ? 2.5 : 4.0));
+                float dusk = _SkyNight.y;
+                c += _NightTwilight * (exp(-d.y * lerp(8.0, 3.5, dusk)) * pow(abs(side), lerp(4.0, 2.5, dusk)));
                 c += _NightWarm * (exp(-d.y * 13.0) * pow(abs(side), 7.0));
                 c += _NightGlow * (0.22 * pow(mu, 8.0) + 0.6 * pow(mu, 160.0));
                 c += _NightAurora * (smoothstep(0.0, 0.3, d.y) * (1.0 - 0.7 * smoothstep(0.7, 1.0, d.y)) * lerp(0.15, 1.0, north));
@@ -179,13 +180,52 @@ Shader "Hidden/SailingGame/SkyBake"
                     float az = i.uv.x * 2.0 * PI, el = (0.5 - i.uv.y) * PI;
                     d = float3(cos(el) * sin(az), sin(el), cos(el) * cos(az));
                 }
-                float3 c;
-                [branch] if (_SkyNight.x > 0.5) c = NightSky(d, sun);
-                else c = Sky(d, sun);
+                float3 c = 0.0;
+                [branch] if (_SkyNight.x < 1.0) c = Sky(d, sun);
+                [branch] if (_SkyNight.x > 0.0) c = lerp(c, NightSky(d, normalize(_SkyMoonDir.xyz)), _SkyNight.x);
                 // Under thick clouds: a grey glow, no red or yellow (2026-12-09, the user); the brightness kept
                 float3 tint = _SkyGreyTint / max(dot(_SkyGreyTint, float3(0.2126, 0.7152, 0.0722)), 1e-3);   // same brightness
                 c = lerp(c, dot(c, float3(0.2126, 0.7152, 0.0722)) * tint, _SkyGrey);
                 return float4(c * _SkyScale, d.y * 0.5 + 0.5);
+            }
+            ENDHLSL
+        }
+
+        // 1: the sky shown between two baked ones, a face at a time (WeatherSky, the career's moving sun)
+        Pass
+        {
+            HLSLPROGRAM
+            #pragma vertex Vert
+            #pragma fragment Frag
+            #pragma target 4.5
+            #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Common.hlsl"
+
+            TextureCube _SkyWas, _SkyNext;
+            SamplerState sampler_point_clamp;
+            float _SkyMix;
+            int _SkyFace;
+
+            struct V { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; };
+
+            V Vert(uint id : SV_VertexID)
+            {
+                float2 uv = float2((id << 1) & 2, id & 2);
+                V o;
+                o.pos = float4(uv * 2.0 - 1.0, 0.0, 1.0);
+            #if UNITY_UV_STARTS_AT_TOP
+                o.uv = float2(uv.x, 1.0 - uv.y);
+            #else
+                o.uv = uv;
+            #endif
+                return o;
+            }
+
+            float4 Frag(V i) : SV_Target
+            {
+                float s = i.uv.x * 2.0 - 1.0, t = i.uv.y * 2.0 - 1.0;   // as FaceDir above
+                float3 d = _SkyFace == 0 ? float3(1.0, -t, -s) : _SkyFace == 1 ? float3(-1.0, -t, s) : _SkyFace == 2 ? float3(s, 1.0, t)
+                         : _SkyFace == 3 ? float3(s, -1.0, -t) : _SkyFace == 4 ? float3(s, -t, 1.0) : float3(-s, -t, -1.0);
+                return lerp(_SkyWas.SampleLevel(sampler_point_clamp, d, 0), _SkyNext.SampleLevel(sampler_point_clamp, d, 0), _SkyMix);
             }
             ENDHLSL
         }

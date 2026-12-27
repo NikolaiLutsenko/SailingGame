@@ -33,6 +33,36 @@ namespace SailingGame.Weather
         [System.NonSerialized] public float force = 1f;
         public float Power => strength * force;
 
+        // One rain into another (the career, M17.19): mode is the heavier of the two, under — the lighter, share — how much of
+        // the heavier there is. Set by hand, a mode is whole
+        RainMode under;
+        float share = 1f;
+        /// <summary>One rain is going over into another: its map changes fast.</summary>
+        public bool Turning => share < 1f;
+
+        /// <summary>A step toward this rain: part — the share of the whole way.</summary>
+        public void Step(RainMode to, float toForce, float part)
+        {
+            if (part <= 0f) return;
+            force = Mathf.MoveTowards(force, toForce, part);
+            if (share >= 1f)
+            {
+                if (to == mode) return;
+                if (to > mode) { under = mode; mode = to; share = 0f; }
+                else under = to;
+            }
+            share = Mathf.MoveTowards(share, to >= mode ? 1f : 0f, part);
+            if (share <= 0f) { mode = under; share = 1f; }
+        }
+
+        /// <summary>This rain at once.</summary>
+        public void Put(RainMode to, float toForce)
+        {
+            mode = to;
+            force = toForce;
+            share = 1f;
+        }
+
         [Header("Showers")]
         [Tooltip("In dry weather: the cumulonimbus far off rain, for the view only; nearing the player they fade away")]
         public bool far = true;
@@ -108,13 +138,16 @@ namespace SailingGame.Weather
             get
             {
                 Fall(out var d, out _, out _);
-                return new Vector4(d.x, d.z, mode == RainMode.Storm ? 1f : 0f, 0f);
+                return new Vector4(d.x, d.z, Stormy, 0f);
             }
         }
 
+        /// <summary>How much of a thunderstorm it is, 0..1.</summary>
+        float Stormy => mode == RainMode.Storm ? share : 0f;
+
         /// <summary>For the map: x — how uneven; y — how far off the lee the heavy side may be, rad; z — the weakest
         /// storm's strength.</summary>
-        public Vector4 UnevenParams => mode == RainMode.Storm ? new Vector4(uneven, 0.45f, 0.7f, 0f) : new Vector4(uneven, 1.2f, 0.4f, 0f);
+        public Vector4 UnevenParams => Vector4.Lerp(new Vector4(uneven, 1.2f, 0.4f, 0f), new Vector4(uneven, 0.45f, 0.7f, 0f), Stormy);
 
         /// <summary>For the shade on the sea (WeatherClouds.compute → Shadow).</summary>
         public Vector4 ShadeParams
@@ -157,7 +190,8 @@ namespace SailingGame.Weather
 
         /// <summary>For the map: x — the noise's threshold; y, z — heavy rain from … to (shares of FullSigma); w — how
         /// broken into columns the mass is (0.9 — with gaps, 0.35 — a wall).</summary>
-        public Vector4 MapParams(float coverage)
+        public Vector4 MapParams(float coverage) => Turning ? Vector4.Lerp(MapOf(under, coverage), MapOf(mode, coverage), share) : MapOf(mode, coverage);
+        Vector4 MapOf(RainMode mode, float coverage)
         {
             float th = mode == RainMode.None ? 1.1f : Threshold(OfClouds(weakShare[(int)mode], coverage)), full = FullSigma;
             float strong = Sigma(seeStrong) / full, wall = Sigma(seeWall) / full;
@@ -177,7 +211,9 @@ namespace SailingGame.Weather
         }
 
         /// <summary>For the map: the showers' noise threshold and strength; z — dry weather.</summary>
-        public Vector4 ShowersParams(float coverage)
+        public Vector4 ShowersParams(float coverage) =>
+            Turning ? Vector4.Lerp(ShowersOf(under, coverage), ShowersOf(mode, coverage), share) : ShowersOf(mode, coverage);
+        Vector4 ShowersOf(RainMode mode, float coverage)
         {
             float share = showers[(int)mode], dry = mode == RainMode.None ? 1f : 0f;
             return share <= 0f ? new Vector4(1.1f, 0f, dry, 0f)
@@ -189,7 +225,8 @@ namespace SailingGame.Weather
         {
             get
             {
-                if (!FarOnly) return Vector4.zero;
+                bool coming = Turning && far && under == RainMode.None;
+                if (!FarOnly && !coming) return Vector4.zero;
                 if (player == null && Time.unscaledTime > nextSearch)
                 {
                     nextSearch = Time.unscaledTime + 1f;
@@ -199,8 +236,8 @@ namespace SailingGame.Weather
                 var cam = Camera.main;
                 var at = player != null ? player : cam != null ? cam.transform : null;
                 if (at == null) return Vector4.zero;
-                float from = farKm.x * 1000f;
-                return new Vector4(at.position.x, at.position.z, from, Mathf.Max(farKm.y * 1000f, from + 100f));
+                float left = coming ? 1f - share : 1f, from = farKm.x * 1000f * left;   // the rain comes on: nearer and nearer
+                return new Vector4(at.position.x, at.position.z, from, Mathf.Max(farKm.y * 1000f * left, from + 100f));
             }
         }
         Transform player;
@@ -280,7 +317,7 @@ namespace SailingGame.Weather
             for (int k = 0; k < 3; k++) dropsMoved[k] = Mathf.Repeat(dropsMoved[k], 420f);
             // 24 steps at a quarter of the resolution (RainPass.divisor); no skipping of dry stretches: it only costs
             // (snow: smooth, so fewer; and a blizzard hides all past 8 km)
-            material.SetVector(StepsId, new Vector4(Snows ? 16f : 24f, 0f, mode == RainMode.Storm ? 1f : 0f, mode == RainMode.Blizzard ? 8000f : 40000f));
+            material.SetVector(StepsId, new Vector4(Snows ? 16f : 24f, 0f, Stormy, mode == RainMode.Blizzard ? 8000f : 40000f));
             float weakSigma = Sigma(seeWeak) * Power, heavySigma = FullSigma * Power, amount = dropAmount * Power;
             // The camera's own bow: round the point opposite the sun, so it goes with the camera
             Vector3 toSun = Shader.GetGlobalVector(SunDirId);

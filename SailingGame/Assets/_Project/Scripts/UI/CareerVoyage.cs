@@ -58,7 +58,8 @@ namespace SailingGame.UI
             }
             v.career.atIsland = true;
             v.held = 0f;
-            if (v.career.time - v.weatherAt > 1.0 / 1440.0)   // time has gone on the map: its weather (#311)
+            var ws = WeatherSystem.Instance;
+            if (v.career.time - v.weatherAt > 1.0 / 1440.0 && (ws == null || !ws.Fixed))   // time has gone on the map: its weather (#311)
             {
                 Debug.Log("[Career] the weather" + SetWeather(v.career));
                 v.weatherAt = v.career.time;
@@ -255,7 +256,8 @@ namespace SailingGame.UI
             career.z = middleZ + p.z;
             if (IslandMap.Instance != null && IslandMap.Instance.PlaceNow is WorldPlace now) career.Place = now;   // the window goes with her (#347)
             career.heading = Mathf.Repeat(Mathf.Atan2(bow.x, bow.z) * Mathf.Rad2Deg, 360f);
-            weatherAt = career.time += seconds / 86400.0;
+            weatherAt = career.time += seconds / DayLasts;
+            KeepWeather(seconds);
             career.sails = sails != null ? sails.Tier : 0;
             career.speed = body != null && !body.isKinematic ? Vector3.Dot(body.linearVelocity, bow) : 0f;
         }
@@ -343,6 +345,66 @@ namespace SailingGame.UI
             return caribbean;
         }
 
+        /// <summary>A day of the career close up, s at ×1 (#328, the user: an hour; she makes as many miles a day as on the map, <see cref="CareerMap"/>).</summary>
+        internal static float DayLasts = 3600f;
+        /// <summary>One kind of rain or fog goes over into another in this long, s of the game.</summary>
+        const float FallTurns = 40f;
+        /// <summary>The weather's numbers are worked out anew this often, s; the sun moves every frame.</summary>
+        const float WeatherEvery = 0.25f;
+        float worked;
+        bool followed;
+
+        /// <summary>F11: the weather fixed by hand goes by the clock again, from what it is there now.</summary>
+        internal static void FreeWeather()
+        {
+            if (instance == null || instance.career == null) return;
+            Debug.Log("[Career] the weather let go" + SetWeather(instance.career));
+        }
+
+        /// <summary>The weather goes on with the career's clock (M17.19), a battle or not; changed in F11, it is left alone.</summary>
+        void KeepWeather(float seconds)
+        {
+            var ws = WeatherSystem.Instance;
+            if (ws == null || seconds <= 0f) return;
+            RainEffect rain = RainEffect.Instance;
+            FogEffect fog = FogEffect.Instance;
+            if (!ws.Following)
+            {
+                if (!followed) return;
+                followed = false;
+                if (rain != null) rain.Put(rain.mode, rain.force);
+                if (fog != null) fog.turn = 2f;
+                return;
+            }
+            followed = true;
+            ws.FollowSun((float)career.Hour);
+            if (Time.unscaledTime - worked >= WeatherEvery)
+            {
+                worked = Time.unscaledTime;
+                now = career.Climate;
+                ws.Follow(Numbers(career, now, ws.database, ws.Selection.biome, out var numbers), numbers);
+            }
+            if (rain != null) rain.Step(PrecipitationRules.Rain(now.fall, ws.Selection.biome), now.force, seconds / FallTurns);
+            if (fog != null)
+            {
+                fog.level = PrecipitationRules.Fog(now.fall);
+                fog.force = Mathf.MoveTowards(fog.force, now.force, seconds / FallTurns);
+                fog.turn = FallTurns / Mathf.Max(Time.timeScale, 0.1f);
+            }
+        }
+        CareerClimate now;
+
+        static WeatherSelection Numbers(CareerState career, in CareerClimate now, WeatherDatabase db, WeatherBiome biome, out WeatherSnapshot numbers)
+        {
+            var sel = WeatherResolver.Between(db, biome, now.windFrom + 180f, now.windSpeed, now.clouds, (float)career.Hour, out numbers);
+            numbers.moon = career.Moon;
+            numbers.clouds.cellSize = CloudCells;
+            return sel;
+        }
+
+        /// <summary>One for every weather of the career, m: another size lays the clouds out anew, they would slide over the sky.</summary>
+        const float CloudCells = 2200f;
+
         /// <summary>The career's weather and hour into the scene, at once (M22.11); what it is, for the log.</summary>
         internal static string SetWeather(CareerState career)
         {
@@ -351,19 +413,16 @@ namespace SailingGame.UI
             var biome = Caribbean(ws.database);
             if (biome == null) return "";
             var now = career.Climate;
-            var sel = WeatherResolver.Between(ws.database, biome, now.windFrom + 180f, now.windSpeed, now.clouds, (float)career.Hour, out var numbers);
-            numbers.moon = career.Moon;
+            var sel = Numbers(career, now, ws.database, biome, out var numbers);
             // the clouds' and the fog's own places: the same all day, so also after a load
             ws.Begin(1 + ((career.world.seed ^ career.Day * 7919) & 0x7FFFFF), sel, numbers);
-            if (RainEffect.Instance != null)
-            {
-                RainEffect.Instance.mode = PrecipitationRules.Rain(now.fall, biome);
-                RainEffect.Instance.force = now.force;
-            }
+            if (instance != null) instance.now = now;
+            if (RainEffect.Instance != null) RainEffect.Instance.Put(PrecipitationRules.Rain(now.fall, biome), now.force);
             if (FogEffect.Instance != null)
             {
                 FogEffect.Instance.level = PrecipitationRules.Fog(now.fall);
                 FogEffect.Instance.force = now.force;
+                FogEffect.Instance.Settle();
             }
             return System.FormattableString.Invariant($", career day {career.time + 1:F2}: {sel}, clouds {now.clouds:F1}, {now.fall} ×{now.force:F2}, moon {numbers.moon:F2}");
         }

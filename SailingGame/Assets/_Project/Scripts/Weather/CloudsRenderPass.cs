@@ -51,6 +51,9 @@ namespace SailingGame.Weather
         public bool pano;
         public float panoDistance = 15000f, panoTop = 0.6f;
         public int panoSlices = 64;
+        /// <summary>How bright the clouds are lit now (WeatherClouds): a slice marched under another light is shown by the share of the two.</summary>
+        public float light = 1f;
+        readonly float[] panoLight = new float[PanoMaxSlices];
         /// <summary>Set by WeatherClouds: the clouds or their light changed — drawn whole next frame.</summary>
         public bool panoRedraw;
         /// <summary>Why, for the log (WeatherClouds.PanoRedraw).</summary>
@@ -211,6 +214,7 @@ namespace SailingGame.Weather
                 {
                     panoCam[i] = cameraPosition;
                     panoDrift[i] = airDrift;
+                    panoLight[i] = light;
                 }
                 if (!all) panoSlice = (panoSlice + 1) % slices;
                 // Each slice's origin moved on with the air since, less the camera now (small numbers for the GPU)
@@ -218,7 +222,7 @@ namespace SailingGame.Weather
                 {
                     Vector3 o = panoCam[i] - cameraPosition;
                     Vector2 dd = airDrift - panoDrift[i];
-                    panoShift[i] = new Vector4(o.x + dd.x, o.y, o.z + dd.y, 0f);
+                    panoShift[i] = new Vector4(o.x + dd.x, o.y, o.z + dd.y, Mathf.Clamp(light / Mathf.Max(panoLight[i], 1e-6f), 0.5f, 2f));
                 }
                 material.SetVectorArray(PanoShiftId, panoShift);
                 material.SetVector(PanoSlicesId, new Vector4(w, slices, 0f, 0f));

@@ -56,6 +56,11 @@ namespace SailingGame.MapGen
             return new WorldPlace(island, Node(Middle(x0, x1, x), s), Node(Middle(z0, z1, z), s));
         }
 
+        /// <summary>The square for a ship far from any island: about her, by the same steps.</summary>
+        public static WorldPlace PlaceAtSea(WorldData w, float x, float z, MapGenSettings s) => new WorldPlace(
+            Math.Max(0, Nearest(w, x, z, 1e6f)),
+            Node((float)Math.Round(x / PlaceStep) * PlaceStep, s), Node((float)Math.Round(z / PlaceStep) * PlaceStep, s));
+
         /// <summary>The island whose coast is nearest to the point; −1: none within <paramref name="within"/> m.</summary>
         public static int Nearest(WorldData w, float x, float z, float within)
         {

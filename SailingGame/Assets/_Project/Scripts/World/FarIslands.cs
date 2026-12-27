@@ -251,7 +251,7 @@ namespace SailingGame.World
             Shader.SetGlobalFloat(WoodsId, (SailingGame.Core.GameSettings.Trees ? IslandFlora.TreesDrawn / 255f : 1f) / FarWoods.TileThick);
             var at = new Vector2(cam.transform.position.x, cam.transform.position.z);
             var fog = Weather.FogEffect.Instance;
-            foggy = Mathf.MoveTowards(foggy, fog == null || !fog.On ? 0f : fog.level == Weather.FogLevel.Light ? 0.6f : 1f, Time.unscaledDeltaTime * 0.5f);
+            foggy = Mathf.MoveTowards(foggy, fog == null ? 0f : fog.Veil, Time.unscaledDeltaTime * 0.5f);
             Shader.SetGlobalVector(MurkId, new Vector4(SweepOver ? 0f : MurkThick * (1f - foggy), MurkLight, 0f, 0f));
             PushHole();
             Shader.SetGlobalVector(VapourId, new Vector4(0f, 0f, 0f, SweepNoVapour ? 0f : foggy));

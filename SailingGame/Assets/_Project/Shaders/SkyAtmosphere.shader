@@ -18,8 +18,9 @@ Shader "SailingGame/Sky"
 
             TEXTURECUBE(_WeatherSkyCube);
             SAMPLER(sampler_WeatherSkyCube);
-            float4 _WeatherSunDir;      // xyz: toward the sun
+            float4 _WeatherDiscDir;     // xyz: toward the disc: the sun's, under the horizon too, or the moon's
             float4 _WeatherSunDisc;     // rgb: the disc's radiance; w: its angular radius as a sine
+            float4x4 _StarTurn;         // from the world to the stars' own sky: it turns round the pole with the hours
             float4 _MoonLight;          // xyz: toward the sun as the moon has it: right, up, to us — the phase; w: the light of its dark side
 
             struct A { float4 vertex : POSITION; UNITY_VERTEX_INPUT_INSTANCE_ID };
@@ -104,14 +105,14 @@ Shader "SailingGame/Sky"
                 float4 night = _NightSky;
                 float pixel = max(length(ddx(d)), length(ddy(d)));
                 // The disc: the sun's, by night the moon's; m — a place on it, right and up, 1 at its edge
-                float3 sun = _WeatherSunDir.xyz;
+                float3 sun = _WeatherDiscDir.xyz;
                 float r = max(_WeatherSunDisc.w, 1e-5);
                 float s = dot(d, sun) > 0.0 ? length(cross(d, sun)) / r : 2.0;   // 0 at the centre, 1 at the edge
                 float2 m = float2(dot(d, normalize(float3(sun.z, 0.0, -sun.x))), (d.y - sun.y) / max(length(sun.xz), 1e-3)) / r;
                 float edge = 1.0 - smoothstep(night.w > 0.0 ? 1.0 - clamp(2.0 * pixel / r, 0.01, 0.2) : 0.92, 1.0, s);
                 [branch] if (night.y > 0.0)
                 {
-                    c += Stars(d, pixel) * (night.y * smoothstep(0.02, 0.3, d.y)
+                    c += Stars(mul((float3x3)_StarTurn, d), pixel) * (night.y * smoothstep(0.02, 0.3, d.y)
                                             * (night.w > 0.0 ? 1.0 - edge : 1.0));   // none through the moon, its dark side too
                     [branch] if (night.x > 0.0 && d.y > 0.0) c += AuroraLight(d, 0);
                     // The dark blue has few steps on the screen: a grain of about one of them hides them, no more

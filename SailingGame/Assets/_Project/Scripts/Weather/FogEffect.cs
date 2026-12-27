@@ -61,9 +61,49 @@ namespace SailingGame.Weather
         const int MapSize = 256;
         const float FadeTime = 2f;
 
-        public bool On => show && level != FogLevel.None;
+        public bool On => show && now.thick > 0f;
         /// <summary>The fog's part of the colour grade (WeatherSky adds it to the weather's).</summary>
-        public PostGrade Grade => level switch { FogLevel.Light => thin.grade, FogLevel.Heavy => heavy.grade, _ => default };
+        public PostGrade Grade => now.look.grade;
+        /// <summary>How much of the far view it takes: light fog 0.6, heavy 1 (FarIslands).</summary>
+        public float Veil => show ? now.veil : 0f;
+
+        /// <summary>Seconds one level takes to go over into another.</summary>
+        [System.NonSerialized] public float turn = FadeTime;
+        /// <summary>As it is, at once.</summary>
+        public void Settle() { gone = level; way = 1f; now = Of(level); }
+
+        struct Air { public Look look; public float thick, veil; }
+        Air now, was;
+        FogLevel gone;    // the level gone to
+        float way = 1f;   // of the way there, 0..1
+
+        /// <summary>A level's air; none has no grade, and any shape.</summary>
+        Air Of(FogLevel l) => l switch
+        {
+            FogLevel.Light => new Air { look = thin, thick = 2.9f * force / Mathf.Max(thin.sees, 10f), veil = 0.6f },
+            FogLevel.Heavy => new Air { look = heavy, thick = 2.9f * force / Mathf.Max(heavy.sees, 10f), veil = 1f },
+            _ => default,
+        };
+
+        void Turn()
+        {
+            if (gone != level) { gone = level; was = now; way = 0f; }
+            if (way >= 1f && level == FogLevel.None) { now = default; return; }
+            way = Mathf.MoveTowards(way, 1f, Time.unscaledDeltaTime / Mathf.Max(turn, 0.01f));
+            var to = Of(level);
+            float t = Mathf.SmoothStep(0f, 1f, way);
+            // coming from nothing or going to it, it keeps its shape
+            Look a = was.thick > 0f ? was.look : to.look, b = to.thick > 0f ? to.look : was.look;
+            now = new Air
+            {
+                thick = Mathf.Lerp(was.thick, to.thick, t), veil = Mathf.Lerp(was.veil, to.veil, t),
+                look = new Look
+                {
+                    top = Vector2.Lerp(a.top, b.top, t), shares = Vector4.Lerp(a.shares, b.shares, t), thin = Mathf.Lerp(a.thin, b.thin, t),
+                    grade = PostGrade.Lerp(was.look.grade, to.look.grade, t),
+                },
+            };
+        }
 
         Transform player;   // the ship the fog is seen from
         float nextSearch;
@@ -71,8 +111,7 @@ namespace SailingGame.Weather
         FogPass pass;
         Texture2D map;
         Vector2 moved;     // how far it has drifted, m
-        float amount;      // faded in, 0..1
-        FogLevel graded;   // the level the colour grade is made for
+        float graded;      // the way there the colour grade is made for
 
         static readonly int MapId = Shader.PropertyToID("_FogMap"), MapAtId = Shader.PropertyToID("_FogMapAt"), LookId = Shader.PropertyToID("_FogLook"),
             ShapeId = Shader.PropertyToID("_FogShape"), ThinId = Shader.PropertyToID("_FogThin"), ShipId = Shader.PropertyToID("_FogShip");
@@ -110,16 +149,16 @@ namespace SailingGame.Weather
         {
             using var perfTimer = SailingGame.Core.PerfTimer.Measure("Fog");
             Core.PerfTimer.SetState("fog", show ? level.ToString() : "hidden");
-            amount = level == FogLevel.None ? 0f : Mathf.MoveTowards(amount, 1f, Time.unscaledDeltaTime / FadeTime);
+            Turn();
             var wind = WindSystem.Instance;
             if (wind != null)
             {
                 Vector3 w = WindSystem.DirToVector(wind.MeanDirection) * (wind.baseSpeed * drift * Time.deltaTime);
                 moved = new Vector2(Mathf.Repeat(moved.x + w.x, Tile), Mathf.Repeat(moved.y + w.z, Tile));
             }
-            if (graded != level)
+            if (graded != way)
             {
-                graded = level;
+                graded = way;
                 var sky = FindFirstObjectByType<WeatherSky>();
                 if (sky != null) sky.Regrade();
             }
@@ -127,18 +166,17 @@ namespace SailingGame.Weather
 
         void OnCamera(ScriptableRenderContext context, Camera cam)
         {
-            if (!On || amount <= 0f || cam != Camera.main) return;
+            if (!On || cam != Camera.main) return;
             var data = cam.GetUniversalAdditionalCameraData();
             if (data == null || data.scriptableRenderer == null) return;
             if (map == null) { map = MakeMap(); Shader.SetGlobalTexture(MapId, map); }
-            var look = level == FogLevel.Heavy ? heavy : thin;
+            var look = now.look;
             // Each battle's own place of the map
             int seed = WeatherSystem.Instance != null ? WeatherSystem.Instance.Seed : 0;
             var start = new Vector2((float)(seed * 0.6180339887 % 1.0), (float)(seed * 0.7548776662 % 1.0)) * Tile;
-            float sigma = 2.9f * force / Mathf.Max(look.sees, 10f) * Mathf.SmoothStep(0f, 1f, amount);
             // the map globally: the vapour over the land lies by it too (WeatherFog.hlsl LandVapour)
             Shader.SetGlobalVector(MapAtId, new Vector4(start.x - moved.x, start.y - moved.y, 1f / Tile, Tile / MapSize));
-            material.SetVector(LookId, new Vector4(Mathf.Max(sigma, 1e-5f), look.top.x, look.top.y, clearRound));
+            material.SetVector(LookId, new Vector4(Mathf.Max(now.thick, 1e-7f), look.top.x, look.top.y, clearRound));
             Shader.SetGlobalVector(ShapeId, look.shares);
             Shader.SetGlobalFloat(ThinId, look.thin);
             if ((player == null || !player.gameObject.activeInHierarchy) && Time.unscaledTime > nextSearch)

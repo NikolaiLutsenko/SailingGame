@@ -292,6 +292,8 @@ namespace SailingGame.Weather
         void OnWeather(WeatherSystem w)
         {
             var next = w.Snapshot.clouds;
+            follows = w.Following;
+            if (follows && !w.BattleStart) { target = next; return; }   // small steps, taken in LateUpdate
             if (next.ToString() == target.ToString()) return;   // the sun or the time of day moved, not the clouds
             target = next;
             if (w.BattleStart || w.Instant || transition <= 0f)
@@ -305,6 +307,11 @@ namespace SailingGame.Weather
             else { from = look; blend = 0f; }
             Debug.Log($"[Weather] clouds → {w.Selection}: {target}" + (blend < 1f ? $" (over {transition:F0} s)" : ""));
         }
+
+        // The career's weather (M17.19): the look goes after it in small steps, each a build of the maps in slices
+        bool follows;
+        float stepped;
+        const float StepEvery = 1f;   // s
 
         bool skyChecked, haveSky, on;
 
@@ -365,7 +372,12 @@ namespace SailingGame.Weather
             if (!on) { RainReady = false; Shader.SetGlobalVector(ShadowRectId, Vector4.zero); Shader.SetGlobalVector(ReflectId, Vector4.zero); return; }
 
             float dt = probeFreeze ? 0f : Time.deltaTime;
-            if (blend < 1f)
+            if (follows)
+            {
+                blend = 1f;
+                if (Time.unscaledTime - stepped >= StepEvery || Time.unscaledTime < stepped) { stepped = Time.unscaledTime; look = from = target; }
+            }
+            else if (blend < 1f)
             {
                 blend = Mathf.Min(1f, blend + Time.unscaledDeltaTime / Mathf.Max(transition, 0.01f));
                 look = CloudLook.Lerp(from, target, Mathf.SmoothStep(0f, 1f, blend));
@@ -412,6 +424,7 @@ namespace SailingGame.Weather
             var layer = new Vector4(look.baseHeight, Mathf.Max(look.thickness, 10f), look.extinction, edgeSharpness);
             Vector3 toSun = Shader.GetGlobalVector(WeatherSunId);   // WeatherSky
             if (toSun.sqrMagnitude < 0.5f) toSun = Vector3.up;
+            pass.light = Light();
 
             cs.SetVector(MapRectId, mapRect);
             cs.SetVector(LayerId, layer);
@@ -452,7 +465,7 @@ namespace SailingGame.Weather
             else if (nearSlice != 0 || blend < 1f || mapParams != nearCycleParams
                      || (new Vector2(c.x, c.z) - nearBuilt.CentreNow(drift)).sqrMagnitude > NearMove * NearMove)
                 NearSlice(mapRect, mapParams, gm, raining ? rain : null);
-            else if (raining && Time.time - rainBuiltAt > RainRefresh)
+            else if (raining && Time.time - rainBuiltAt > (rain.Turning ? 0.25f : RainRefresh))
             {   // the rain map alone, from the shown near map (its cycle's square and drift: no cycle is under way)
                 cs.SetVector(MapParamsId, nearCycleParams);
                 cs.SetVector(MapDriftId, nearCycleDrift);
@@ -583,10 +596,14 @@ namespace SailingGame.Weather
                 // (not while the weather blends: it changes every frame then, each new march taken whole; once it ends, here)
                 bool lit = Vector3.Angle(dirNow, panoSunDir) > 0.5f || Rel(sunNow, panoSun) > 0.03f || Rel(ambNow, panoAmb) > 0.03f;
                 bool top = Mathf.Abs(pass.panoTop - panoTopDrawn) > 0.002f;
+                // (nor for the light of a sun that moves by the clock: the slices take it, each shown by its share, unless it leapt)
+                if (follows && lit) lit = Mathf.Abs(Mathf.Log(Mathf.Max(pass.light, 1e-6f) / Mathf.Max(panoLitBy, 1e-6f))) > 0.7f && Time.unscaledTime - panoLitAt > 1.5f;
                 if (blend >= 1f && (lit || top))
                 {
                     PanoRedraw(lit ? "light changed" : "its top moved");
                     panoSunDir = dirNow; panoSun = sunNow; panoAmb = ambNow; panoTopDrawn = pass.panoTop;
+                    panoLitAt = Time.unscaledTime;
+                    panoLitBy = pass.light;
                 }
             }
 
@@ -597,6 +614,17 @@ namespace SailingGame.Weather
             if (sunLight != null) under += sunLight.color.linear * sunLight.intensity * (0.25f * Mathf.Exp(-depth * 0.06f));
             under *= Shader.GetGlobalFloat(SkyLookId) * brightness;
             Shader.SetGlobalVector(ReflectId, new Vector4(under.r, under.g, under.b, 1f / Mathf.Max(look.hazeDistance, 1f)));
+        }
+
+        float panoLitAt, panoLitBy;
+
+        /// <summary>How bright the clouds are lit, for the panorama's slices: the sky's light, the sun's through them, the sky's look.</summary>
+        float Light()
+        {
+            RenderSettings.ambientProbe.Evaluate(Up, probe);
+            Color c = probe[0] * ambient;
+            if (sunLight != null) c += sunLight.color.linear * (sunLight.intensity * 0.25f);
+            return (0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b) * Shader.GetGlobalFloat(SkyLookId);
         }
 
         /// <summary>The rain's map from the near map just built (its square and drift are set on the compute).</summary>
@@ -729,7 +757,7 @@ namespace SailingGame.Weather
         {
             if (nearSlice == 0)
             {
-                nearCycleRect = rect; nearCycleParams = mapParams; nearCycleDrift = drift; nearCycleSlices = NearSlices; nearCycleFinal = blend >= 1f;
+                nearCycleRect = rect; nearCycleParams = mapParams; nearCycleDrift = drift; nearCycleSlices = NearSlices; nearCycleFinal = blend >= 1f && !follows;
                 nearCycleGrid = BuildGrid(grid, new Vector2(rect.x, rect.y), mapParams, drift);
             }
             cs.SetVector(MapParamsId, nearCycleParams);
@@ -756,7 +784,7 @@ namespace SailingGame.Weather
         {
             if (farSlice == 0)
             {
-                farCycleRect = rect; farCycleParams = mapParams; farCycleDrift = drift; farCycleSlices = FarSlices; farCycleFinal = blend >= 1f;
+                farCycleRect = rect; farCycleParams = mapParams; farCycleDrift = drift; farCycleSlices = FarSlices; farCycleFinal = blend >= 1f && !follows;
                 farCycleGrid = BuildGrid(farGrid, new Vector2(rect.x, rect.y), mapParams, drift);
             }
             cs.SetVector(MapParamsId, farCycleParams);
