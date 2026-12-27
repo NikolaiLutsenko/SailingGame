@@ -86,8 +86,8 @@ Shader "Hidden/SailingGame/FarIsland"
                 float3 to = _WorldSpaceCameraPos - i.at;
                 float way = length(to);
                 float px = max(length(fwidth(i.at.xz)), 0.01);
-                float2 xz = i.at.xz;
-                float n1 = Lumps(xz / 45.0), n2 = Lumps(xz / 210.0 + 7.3), n3 = Lumps(xz / 620.0 + 3.1);
+                float2 xz = i.at.xz, lie = xz + _SceneWorld.xz;   // the patterns lie in the world (#354)
+                float n1 = Lumps(lie / 45.0), n2 = Lumps(lie / 210.0 + 7.3), n3 = Lumps(lie / 620.0 + 3.1);
                 half ragged = (half)(n1 * 0.6 + n2 * 0.4) - 0.5h;
 
                 // what grows where: grass between the rock and the woods, palms at the back of the beach
@@ -105,12 +105,12 @@ Shader "Hidden/SailingGame/FarIsland"
 
                 // the ground
                 half3 ground = 0.0h;
-                [branch] if (sand > 0.01h) ground += Layer((uint)_FarLayers.y, xz, 1.0) * sand;
-                [branch] if (ash * rock > 0.01h) ground += Layer(10u, xz, 0.2317) * (rock * ash);
-                [branch] if (rock * (1.0h - ash) > 0.01h) ground += (1.0h - ash) * lerp(Layer((uint)_FarLayers.x, xz, 0.2317), Layer((uint)_FarLayers.x, xz, 0.05), 0.5) * rock * (half)(0.8 + 0.4 * n2);
+                [branch] if (sand > 0.01h) ground += Layer((uint)_FarLayers.y, lie, 1.0) * sand;
+                [branch] if (ash * rock > 0.01h) ground += Layer(10u, lie, 0.2317) * (rock * ash);
+                [branch] if (rock * (1.0h - ash) > 0.01h) ground += (1.0h - ash) * lerp(Layer((uint)_FarLayers.x, lie, 0.2317), Layer((uint)_FarLayers.x, lie, 0.05), 0.5) * rock * (half)(0.8 + 0.4 * n2);
                 [branch] if (green > 0.01h)
                 {
-                    half3 grass = lerp(Layer(1u, xz, 0.2317), GrassToo(xz), 0.5h * smoothstep(0.45h, 0.65h, (half)(n3 * 0.6 + n2 * 0.4)));
+                    half3 grass = lerp(Layer(1u, lie, 0.2317), GrassToo(lie), 0.5h * smoothstep(0.45h, 0.65h, (half)(n3 * 0.6 + n2 * 0.4)));
                     // straw where it is dry, dark where it is wet: as the terrain (M19.29)
                     half wet = i.wet.x + 0.16h * (half)(n1 - 0.5);
                     half3 tone = lerp(half3(1, 1, 1), half3(1.42h, 1.12h, 0.6h), saturate((0.5h - wet) * 2.4h)) * lerp(half3(1, 1, 1), half3(0.74h, 0.9h, 0.78h), saturate((wet - 0.5h) * 2.4h));
@@ -120,7 +120,7 @@ Shader "Hidden/SailingGame/FarIsland"
                     grass = lerp(grass, dot(grass, half3(0.2126h, 0.7152h, 0.0722h)) * half3(0.78h, 0.9h, 0.36h), (half)_GrassDull);
                     // under the woods the crowns' own colour, as the terrain paints it past 900 m (IslandTerrain: canopy); grass in
                     // the glades and on the meadows
-                    half3 crown = lerp(half3(0.072h, 0.105h, 0.058h), half3(0.045h, 0.070h, 0.025h), (half)_GroundTone) * (half)(0.75 + 0.45 * Lumps(xz / 9.0));
+                    half3 crown = lerp(half3(0.072h, 0.105h, 0.058h), half3(0.045h, 0.070h, 0.025h), (half)_GroundTone) * (half)(0.75 + 0.45 * Lumps(lie / 9.0));
                     crown *= lerp(half3(1, 1, 1), half3(1.5h, 1.22h, 0.8h), dry);
                     // a glade: grass in the dry, mostly the wood's own floor in the wet (IslandMap.Glades)
                     half grassy = glade * lerp(0.9h, 0.15h, (half)saturate(i.wet.x * 2.0));

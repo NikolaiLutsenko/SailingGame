@@ -73,7 +73,7 @@ namespace SailingGame.MapGen
                     float side = isl.type == IslandArchetype.Mainland
                         ? (float)Math.Cos(isl.angle - isl.windAng)
                         : Math.Max(-1f, Math.Min(1f, ((x - isl.x) * wx[o] + (z - isl.z) * wz[o]) / Math.Max(isl.radius * 0.6f, 1f)));
-                    moist[k] = At(isl.noiseSeed, isl.exposure, top[o], m.height[k], side, Noise2D.Fbm(sN, x / 900f, z / 900f, 2));
+                    moist[k] = At(isl.noiseSeed, isl.exposure, top[o], m.height[k], side, Noise2D.Fbm(sN, (x + m.noiseX) / 900f, (z + m.noiseZ) / 900f, 2));
                 }
             });
             return moist;

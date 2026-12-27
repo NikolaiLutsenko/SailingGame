@@ -69,6 +69,14 @@ Shader "SailingGame/IslandTerrain"
         float4 _LayerAlt[TERRAIN_MAX_LAYERS];      // M19.21/23: x the layer's first other texture slice (−1 none), y how many
         float4 _AltTint[16];                       // M19.23: tint of each other texture, by slice − 16
         TEXTURE2D(_LandNrm); SAMPLER(sampler_LandNrm);
+        // #354: the land may be one Terrain or many (World/LandTiles). positionOS everywhere here is the place on the MAP, from its
+        // corner, whichever Terrain draws it. Global, from IslandMap.PlaceTerrain:
+        float4 _IslandMapOrigin;                   // the map's corner in the scene
+        float4 _LandWorld;                         // the map's corner in the career world, for the patterns; a battle map: 0
+        TEXTURE2D(_LandHeights);                   // the whole map's heights
+        float4 _LandHeightsInfo;                   // x samples a metre, y 1 / samples a side, z a height's scale, m; 0: none
+        float3 LandToWorld(float3 p) { return p + _IslandMapOrigin.xyz; }
+        float4 LandToHClip(float3 p) { return TransformWorldToHClip(LandToWorld(p)); }
 
         // M19.19 (perf sweep 2026-12-10: the terrain drawn the classic way was 880 of ~2860 draw calls, ≈ 0.6 ms a
         // frame): instanced, as URP's TerrainLit — the patch's vertices from the heightmap texture; the normal is
@@ -111,6 +119,7 @@ Shader "SailingGame/IslandTerrain"
             float h = UnpackHeightmap(_TerrainHeightmapTexture.Load(int3(sc, 0)));
             v.positionOS = float4(sc.x * _TerrainHeightmapScale.x, h * _TerrainHeightmapScale.y, sc.y * _TerrainHeightmapScale.z, 1.0);
         #endif
+            v.positionOS.xyz += float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23) - _IslandMapOrigin.xyz;
             if (_LandNrmOn > 0.5) v.normalOS = LandNormalAt(v.positionOS.xz);
         }
 
@@ -138,7 +147,7 @@ Shader "SailingGame/IslandTerrain"
         // The highest ground round the vertex, m above the sea; its own when it is out of the water
         float SeabedTop(float3 positionOS, out float3 pWS)
         {
-            pWS = TransformObjectToWorld(positionOS);
+            pWS = LandToWorld(positionOS);
         #ifdef UNITY_INSTANCING_ENABLED
             [branch] if (pWS.y < _SeabedCut.y)
             {
@@ -152,7 +161,7 @@ Shader "SailingGame/IslandTerrain"
                         int2 o = int2(k == 0 || k == 3 || k == 5 ? -1 : (k == 1 || k == 6 ? 0 : 1), k < 3 ? -1 : (k < 5 ? 0 : 1));
                         h = max(h, UnpackHeightmap(_TerrainHeightmapTexture.Load(int3(clamp(c + o * (st * r), int2(0, 0), last), 0))));
                     }
-                pWS = TransformObjectToWorld(float3(positionOS.x, h * _TerrainHeightmapScale.y, positionOS.z));
+                pWS = LandToWorld(float3(positionOS.x, h * _TerrainHeightmapScale.y, positionOS.z));
             }
         #endif
             return pWS.y - _SeabedCut.y;
@@ -182,7 +191,7 @@ Shader "SailingGame/IslandTerrain"
         float4 _TerrainCut, _TerrainLitCut, _TerrainFlatCut;
         float _TerrainOff;   // bits: the parts of the lit pass left out
         #define BENCH_OFF(bit) (((uint)_TerrainOff & (bit)) != 0u)
-        float BenchCut(float4 cut, float3 positionOS) { return cut.x * (TransformObjectToWorld(positionOS).y - cut.y) + cut.z; }
+        float BenchCut(float4 cut, float3 positionOS) { return cut.x * (LandToWorld(positionOS).y - cut.y) + cut.z; }
 
         // #116 (2026-12-13): the land's true height at a pixel, bilinear from the full heightmap — not the LOD mesh's,
         // which is metres off on a coarse patch ("islands detail" medium / low, M11.7) and jumps as the patch changes its
@@ -190,13 +199,10 @@ Shader "SailingGame/IslandTerrain"
         SamplerState sampler_hm_linear_clamp;
         float TrueHeightOS(float2 xzOS, float meshY)
         {
-        #ifdef UNITY_INSTANCING_ENABLED
-            // the vertex is at sample (sc) × _TerrainHeightmapScale.xz (TerrainVertex): back to the sample, then to its texel centre
-            float2 uv = (xzOS / _TerrainHeightmapScale.xz + 0.5) * _TerrainHeightmapRecipSize.xy;
-            return UnpackHeightmap(_TerrainHeightmapTexture.SampleLevel(sampler_hm_linear_clamp, uv, 0)) * _TerrainHeightmapScale.y;
-        #else
-            return meshY;
-        #endif
+            // sample k lies at k / (samples a metre): to its texel's centre
+            [branch] if (_LandHeightsInfo.x <= 0.0) return meshY;
+            float2 uv = (xzOS * _LandHeightsInfo.x + 0.5) * _LandHeightsInfo.y;
+            return UnpackHeightmap(_LandHeights.SampleLevel(sampler_hm_linear_clamp, uv, 0)) * _LandHeightsInfo.z;
         }
         ENDHLSL
 
@@ -234,12 +240,11 @@ Shader "SailingGame/IslandTerrain"
             {
                 Varyings o = (Varyings)0;
                 TerrainVertex(v);
-                VertexPositionInputs pos = GetVertexPositionInputs(v.positionOS.xyz);
-                o.positionCS = pos.positionCS;
-                o.positionWS = pos.positionWS;
+                o.positionWS = LandToWorld(v.positionOS.xyz);
+                o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.positionOS = v.positionOS.xyz;
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
-                o.fogFactor = ComputeFogFactor(pos.positionCS.z);
+                o.fogFactor = ComputeFogFactor(o.positionCS.z);
                 o.cut = float2(BenchCut(_TerrainCut, v.positionOS.xyz), BenchCut(_TerrainLitCut, v.positionOS.xyz));
                 if (SeabedHidden(v.positionOS.xyz)) o.positionCS = SEABED_NAN;
                 return o;
@@ -332,7 +337,7 @@ Shader "SailingGame/IslandTerrain"
                 NeedVaryings o = (NeedVaryings)0;
                 TerrainVertex(v);
                 o.positionOS = v.positionOS.xyz;
-                o.positionCS = GetVertexPositionInputs(v.positionOS.xyz).positionCS;
+                o.positionCS = LandToHClip(v.positionOS.xyz);
                 if (SeabedHidden(v.positionOS.xyz)) o.positionCS = SEABED_NAN;
                 return o;
             }
@@ -437,7 +442,7 @@ Shader "SailingGame/IslandTerrain"
                 TerrainVertex(v);
                 cut = BenchCut(_TerrainCut, v.positionOS.xyz);
                 if (SeabedNoShadow(v.positionOS.xyz)) return SEABED_NAN;
-                float3 positionWS = TransformObjectToWorld(v.positionOS.xyz);
+                float3 positionWS = LandToWorld(v.positionOS.xyz);
                 float3 normalWS = TransformObjectToWorldNormal(v.normalOS);
             #if _CASTING_PUNCTUAL_LIGHT_SHADOW
                 float3 lightDirectionWS = normalize(_LightPosition - positionWS);
@@ -470,7 +475,7 @@ Shader "SailingGame/IslandTerrain"
                 TerrainVertex(v);
                 cut = BenchCut(_TerrainCut, v.positionOS.xyz);
                 if (SeabedHidden(v.positionOS.xyz)) return SEABED_NAN;
-                return TransformObjectToHClip(v.positionOS.xyz);
+                return LandToHClip(v.positionOS.xyz);
             }
             half fragDepth(float4 positionCS : SV_POSITION) : SV_Target { return positionCS.z; }
             ENDHLSL
@@ -502,7 +507,7 @@ Shader "SailingGame/IslandTerrain"
                 TerrainVertex(v);
                 cut = BenchCut(_TerrainCut, v.positionOS.xyz);
                 if (SeabedHidden(v.positionOS.xyz)) return SEABED_NAN;
-                return GetVertexPositionInputs(v.positionOS.xyz).positionCS;
+                return LandToHClip(v.positionOS.xyz);
             }
             half4 fragPre() : SV_Target { return 0; }
             ENDHLSL
@@ -528,7 +533,7 @@ Shader "SailingGame/IslandTerrain"
                 TerrainVertex(v);
                 cut = BenchCut(_TerrainFlatCut, v.positionOS.xyz);
                 if (SeabedHidden(v.positionOS.xyz)) return SEABED_NAN;
-                return GetVertexPositionInputs(v.positionOS.xyz).positionCS;
+                return LandToHClip(v.positionOS.xyz);
             }
             half4 fragFlat() : SV_Target { return half4(0.1h, 0.14h, 0.06h, 1.0h); }
             ENDHLSL
@@ -559,7 +564,7 @@ Shader "SailingGame/IslandTerrain"
             {
                 DNVaryings o;
                 TerrainVertex(v);
-                o.positionCS = TransformObjectToHClip(v.positionOS.xyz);
+                o.positionCS = LandToHClip(v.positionOS.xyz);
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);
                 o.cut = BenchCut(_TerrainCut, v.positionOS.xyz);
                 if (SeabedHidden(v.positionOS.xyz)) o.positionCS = SEABED_NAN;

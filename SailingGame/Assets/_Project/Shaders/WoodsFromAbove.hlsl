@@ -39,9 +39,11 @@ struct Woods
 };
 
 // grow — the share of each tile's plants that stands here; dx, dy — of xz; facing — the cosine between the ground and the eye
+float4 _SceneWorld;   // #354, global: the scene's zero in the career world, m, w 1; a battle map: 0
+
 Woods WoodsAt(float2 xz, float2 dx, float2 dy, half3 grow, half facing)
 {
-    float2 p = xz / 256.0;
+    float2 p = (xz + _SceneWorld.xz) / 256.0;
     dx /= 256.0; dy /= 256.0;
     float px = max(length(abs(dx) + abs(dy)) * 256.0, 0.01);
     float flat = max(length(_MainLightPosition.xz), 1e-3), rise = _MainLightPosition.y / flat;

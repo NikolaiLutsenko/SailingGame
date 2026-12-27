@@ -84,7 +84,7 @@ namespace SailingGame.World
                         if (kind == 2 && (x < x0 || z < z0 || x > x0 + Block || z > z0 + Block)) { green |= g is MapGen.Biome.Forest or MapGen.Biome.Grass; continue; }
                         all++;
                         if (map.height[k] > 0f && (kind == 0 ? g == MapGen.Biome.Forest : kind == 1 ? g == MapGen.Biome.Grass : g == MapGen.Biome.Sand)) on++;
-                        thick += Thick(plants.seed, map.WorldX(i), map.WorldZ(j), moist != null ? moist[k] : 0.5f);
+                        thick += Thick(plants.seed, map.WorldX(i) + map.noiseX, map.WorldZ(j) + map.noiseZ, moist != null ? moist[k] : 0.5f);
                     }
                 thick /= all;
                 return on >= all * (kind == 0 ? 0.999f : 0.75f) && (kind != 0 || thick > 1.1f) && (kind != 2 || green);

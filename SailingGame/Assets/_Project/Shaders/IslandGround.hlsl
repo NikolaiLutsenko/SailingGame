@@ -375,8 +375,9 @@ float3 GroundNormal(float2 xz)
 // green: how much of the ground is not sand
 Woods GroundWoods(float2 xz, float2 worldXZ, half cover, half facing, out half green)
 {
-    float2 warp = float2(ValueNoise(xz / 45.0), ValueNoise(xz / 45.0 + 17.3)) * _BorderWarp.x
-                + float2(ValueNoise(xz / 11.0 + 5.1), ValueNoise(xz / 11.0 + 41.7)) * _BorderWarp.y;
+    float2 at = xz + _LandWorld.xz;
+    float2 warp = float2(ValueNoise(at / 45.0), ValueNoise(at / 45.0 + 17.3)) * _BorderWarp.x
+                + float2(ValueNoise(at / 11.0 + 5.1), ValueNoise(at / 11.0 + 41.7)) * _BorderWarp.y;
     float2 uv = (xz + warp) * _ControlUV.xy, dx = gPx.xz * _ControlUV.xy, dy = gPy.xz * _ControlUV.xy;
     half4 a = SAMPLE_TEXTURE2D_ARRAY_GRAD(_ControlArr, sampler_ControlArr, uv, 0, dx, dy);
     half4 c = SAMPLE_TEXTURE2D_ARRAY_GRAD(_ControlArr, sampler_ControlArr, uv, 2, dx, dy);
@@ -393,7 +394,7 @@ uint GroundNeed(float3 positionOS, float2 pixel, float turn)
 {
     float3 p; half side, alongX; int faceX, faceZ;
     GroundFaces(positionOS, p, side, alongX, faceX, faceZ);
-    float3 pWS = TransformObjectToWorld(p);
+    float3 pWS = LandToWorld(p);
     if (SeabedHiddenAt(pWS, 1.0)) return 0u;
     half easy = (half)SeabedEasy(pWS.y);
     gGroundCoarser = easy * 0.7;
@@ -440,10 +441,12 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     // The weights are read a little off the pixel, the offset a warped noise (≈ ±16 m over 45 m, ±5 m over
     // 11 m): the borders between layers run ragged instead of along the smooth contours of the 11 m weight
     // grid (first build of the shader: sharp round blobs)
+    // #354: the map's textures are read by the map's own coordinates (positionOS), every pattern by the world's (at)
     float2 pxz = i.positionOS.xz;
+    float3 at = i.positionOS + _LandWorld.xyz;
     float2 warp = 0.0;
-    [branch] if (!BENCH_OFF(1024u)) warp = float2(ValueNoise(pxz / 45.0), ValueNoise(pxz / 45.0 + 17.3)) * _BorderWarp.x
-                + float2(ValueNoise(pxz / 11.0 + 5.1), ValueNoise(pxz / 11.0 + 41.7)) * _BorderWarp.y;
+    [branch] if (!BENCH_OFF(1024u)) warp = float2(ValueNoise(at.xz / 45.0), ValueNoise(at.xz / 45.0 + 17.3)) * _BorderWarp.x
+                + float2(ValueNoise(at.xz / 11.0 + 5.1), ValueNoise(at.xz / 11.0 + 41.7)) * _BorderWarp.y;
     float2 cuv = (pxz + warp) * _ControlUV.xy;
     float2 udx = gPx.xz * _ControlUV.xy, udy = gPy.xz * _ControlUV.xy;
     float2 cdx = bake ? udx : ddx(cuv), cdy = bake ? udy : ddy(cuv);
@@ -518,7 +521,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
         [branch] if (rockW > 0.02 && y > 3.0 && !BENCH_OFF(64u))
         {
             float flat = saturate((Ng.y - _Ledge.y) / max(_Ledge.z, 1e-3));
-            float patchy = saturate(0.5 + _Ledge.w * ValueNoise(pxz / 23.0 + 7.7) + 0.35 * ValueNoise(pxz / 7.0 + 2.3));
+            float patchy = saturate(0.5 + _Ledge.w * ValueNoise(at.xz / 23.0 + 7.7) + 0.35 * ValueNoise(at.xz / 7.0 + 2.3));
             float k = flat * patchy * _Ledge.x;
             float g = rockW * k;
             w[3] *= 1.0 - k; w[6] *= 1.0 - k; w[7] *= 1.0 - k;
@@ -585,9 +588,8 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     }
     half3 albedo = 0, nWS = 0; half smooth = 0;
     // derivatives outside the branches (undefined inside them)
-    float2 zy = i.positionOS.zy, xy = i.positionOS.xy;
-    gAltXZ = xz;
-    gAltY = i.positionOS.y;
+    gAltXZ = at.xz;
+    gAltY = at.y;
     gSide = side;
     // the baked AO texture: r AO, g rock kind, b the crowns' cover, a moisture (IslandMap.AmbientOcclusion)
     half4 aoS = SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, xz * _ControlUV.xy, udx, udy);
@@ -612,14 +614,14 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     if (!bare) nWS = (half3)Ng;   // the pixels beside it take its slope too
     gForeign = 0.0;
     [branch] if (bare && _Foreign.x > 0.0 && (RockForeignSlice(i0) != 0xFFFFu || RockForeignSlice(i1) != 0xFFFFu || RockForeignSlice(i2) != 0xFFFFu))
-        gForeign = RockForeignShare(float3(xz.x, TrueHeightOS(xz, i.positionOS.y), xz.y)) * _Foreign.x * (0.45 + 0.55 * side);
+        gForeign = RockForeignShare(float3(at.x, TrueHeightOS(xz, i.positionOS.y) + _LandWorld.y, at.z)) * _Foreign.x * (0.45 + 0.55 * side);
     gPom = BENCH_OFF(32u) ? 0.0 : 1.0 - smoothstep(_Parallax.y * 0.5, _Parallax.y, viewDist);
     float2 dxT = gPx.xz, dyT = gPy.xz, dxX = gPx.zy, dyX = gPy.zy, dxZ = gPx.xy, dyZ = gPy.xy;
     [branch] if (bare && wTop > 0.02)
     {
         half3 a; half sm; half3 nt;
         gParDir = V.xz / max(dot(V, N), 0.25);
-        LayersAt(xz, dxT, dyT, i0, i1, i2, w0, w1, w2, far, near, a, sm, nt);
+        LayersAt(at.xz, dxT, dyT, i0, i1, i2, w0, w1, w2, far, near, a, sm, nt);
         float3 T = normalize(cross(N, float3(0, 0, 1)));   // u along +x, v along +z
         float3 B = cross(T, N);
         albedo += a * wTop; smooth += sm * wTop; nWS += (T * nt.x + B * nt.y + N * nt.z) * wTop;
@@ -628,7 +630,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     {
         half3 a; half sm; half3 nt;
         gParDir = V.zy / max(abs(V.x), 0.25);
-        LayersAt(zy, dxX, dyX, i0, i1, i2, w0, w1, w2, far, near, a, sm, nt);
+        LayersAt(at.zy, dxX, dyX, i0, i1, i2, w0, w1, w2, far, near, a, sm, nt);
         float3 T = normalize(float3(0, 0, 1) - N * N.z), B = normalize(float3(0, 1, 0) - N * N.y);
         albedo += a * wX; smooth += sm * wX; nWS += (T * nt.x + B * nt.y + N * nt.z) * wX;
     }
@@ -636,7 +638,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     {
         half3 a; half sm; half3 nt;
         gParDir = V.xy / max(abs(V.z), 0.25);
-        LayersAt(xy, dxZ, dyZ, i0, i1, i2, w0, w1, w2, far, near, a, sm, nt);
+        LayersAt(at.xy, dxZ, dyZ, i0, i1, i2, w0, w1, w2, far, near, a, sm, nt);
         float3 T = normalize(float3(1, 0, 0) - N * N.x), B = normalize(float3(0, 1, 0) - N * N.y);
         albedo += a * wZ; smooth += sm * wZ; nWS += (T * nt.x + B * nt.y + N * nt.z) * wZ;
     }
@@ -655,7 +657,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
         float fs = (i0 == 2u ? w0 : 0.0) + (i1 == 2u ? w1 : 0.0) + (i2 == 2u ? w2 : 0.0);
         [branch] if (fs > 0.02 && _ForestFloor.x > 0.0 && !BENCH_OFF(64u))
         {
-            float n = 0.6 * ValueNoise(xz / 13.0 + 31.7) + 0.4 * ValueNoise(xz / 4.7 + 8.9);
+            float n = 0.6 * ValueNoise(at.xz / 13.0 + 31.7) + 0.4 * ValueNoise(at.xz / 4.7 + 8.9);
             half lum = dot(albedo, half3(0.3h, 0.59h, 0.11h));
             half3 dry = lum * half3(1.55h, 1.05h, 0.6h);
             albedo = lerp(albedo, dry, (half)(fs * saturate(n * 1.6 + 0.1) * _ForestFloor.x) * openSky);
@@ -669,7 +671,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
         float sk = side * rockShare * _Streaks.x;
         [branch] if (sk > 0.002 && !BENCH_OFF(64u))
         {
-            float along = wsXZ.x * i.positionOS.z + wsXZ.y * i.positionOS.x;
+            float along = wsXZ.x * at.z + wsXZ.y * at.x;
             float st = 0.65 * ValueNoise(float2(along / 4.5, y / 32.0 + 3.1)) + 0.35 * ValueNoise(float2(along / 1.7 + 9.2, y / 11.0));
             albedo *= (half)(1.0 + sk * st);
         }
@@ -681,7 +683,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     // and a little drier (warmer) or lusher (cooler) in broad patches, so no two hillsides are the same tone
     [branch] if (!BENCH_OFF(64u))
     {
-        float m1 = ValueNoise(xz / 600.0 + 3.7), m2 = ValueNoise(xz / 170.0 + 11.1), m3 = ValueNoise(xz / 420.0 + 23.9);
+        float m1 = ValueNoise(at.xz / 600.0 + 3.7), m2 = ValueNoise(at.xz / 170.0 + 11.1), m3 = ValueNoise(at.xz / 420.0 + 23.9);
         sd.albedo *= 1.0 + _MacroVar.x * (0.65 * m1 + 0.35 * m2);
         sd.albedo *= lerp(half3(1, 1, 1), half3(1.07, 1.0, 0.86), saturate(m3) * _MacroVar.y);
         sd.albedo *= lerp(half3(1, 1, 1), half3(0.92, 1.02, 0.95), saturate(-m3) * _MacroVar.y);
@@ -693,7 +695,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     // river courses). Green ground (grass, forest floor, litter) turns to straw where it is dry and to a
     // dark lush green where it is wet; the border is broken by a 60 m noise so it is not a smooth gradient
     float ecoM = aoS.a;
-    [branch] if (!BENCH_OFF(64u)) ecoM += 0.16 * (ValueNoise(xz / 60.0 + 41.3) - 0.5) * _Eco.x;
+    [branch] if (!BENCH_OFF(64u)) ecoM += 0.16 * (ValueNoise(at.xz / 60.0 + 41.3) - 0.5) * _Eco.x;
     float ecoDry = saturate((0.5 - ecoM) * 2.4) * _Eco.x, ecoWet = saturate((ecoM - 0.5) * 2.4) * _Eco.x;
     {
         float greenW = saturate((w[1] + w[2] + w[15]) / max(wSum, 1e-4));
@@ -714,7 +716,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     if (BENCH_OFF(128u)) canopy = 0.0;
     [branch] if (canopy > 0.001)
     {
-        float2 cp = xz + 13.7;
+        float2 cp = at.xz + 13.7;
         float l1 = ValueNoise(cp / 9.0), l2 = ValueNoise(cp / 3.5 + 5.3);
         float lump = 0.6 * l1 + 0.4 * l2;
         half3 crown = lerp(half3(0.072h, 0.105h, 0.058h), half3(0.045h, 0.070h, 0.025h), (half)_GroundTone) * (half)(0.75 + 0.45 * lump);
@@ -835,7 +837,7 @@ half4 GroundBaked(Varyings i)
     float3 p; half side, alongX; int faceX, faceZ, shown = -1;
     GroundFaces(i.positionOS, p, side, alongX, faceX, faceZ);
     gLandLift = p.y - i.positionOS.y;
-    float3 pWS = TransformObjectToWorld(p);
+    float3 pWS = LandToWorld(p);
     bool hidden = SeabedHiddenAt(pWS, 1.0);
     half easy = (half)SeabedEasy(pWS.y);
     gGroundCoarser = easy * 0.7;
@@ -881,7 +883,7 @@ half4 GroundBaked(Varyings i)
     gSunShade = WoodSun(xz, saturate(aoS.b) * green, viewDist);
     float3 bumps = 0.0;
     half canopy = b.b * (half)smoothstep(250.0, 900.0, viewDist) * (1.0h - easy);
-    [branch] if (canopy > 0.01h) GroundCanopy(xz, aoS, canopy, sd, bumps);
+    [branch] if (canopy > 0.01h) GroundCanopy(xz + _LandWorld.xz, aoS, canopy, sd, bumps);
     half spotFade = (half)(_TreeSpot.x * smoothstep(0.0, 1.0, saturate((viewDist - _FloraShade.x) * _FloraShade.y))
                          * (1.0 - smoothstep(_TreeSpot.y * 0.7, _TreeSpot.y, viewDist)) * (_WoodsPicture > 0.5 ? 0.0 : 1.0));
     [branch] if (spotFade > 0.01h && easy < 0.997h && !BENCH_OFF(128u))

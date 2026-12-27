@@ -89,6 +89,11 @@ namespace SailingGame.World
             ThinSpots();
         }
 
+        void LateUpdate()
+        {
+            if (tiles != null && Camera.main != null) tiles.Tick(Camera.main.transform.position);
+        }
+
         int spotsDrawn;                 // IslandFlora.TreesDrawn the crowns' spots are made for
         Task<byte[]> spotsTask;
         MapData spotsMap;
@@ -120,9 +125,11 @@ namespace SailingGame.World
         public void ApplyPixelError()
         {
             meshErrorHeight = Screen.height;
+            tiles?.PixelError(Screen.height * (MeshErrorTry > 0f ? MeshErrorTry * 0.01f : Core.GameSettings.IslandDetail * 0.001f));
             if (terrain != null) terrain.heightmapPixelError = Screen.height * (MeshErrorTry > 0f ? MeshErrorTry * 0.01f : Core.GameSettings.IslandDetail * 0.001f);
         }
         TerrainData data;
+        LandTiles tiles;   // #354: the career's land by tiles
         TerrainLayer[] layers;
         Task<Built> pending;
         int pendingSeed;
@@ -1381,7 +1388,7 @@ namespace SailingGame.World
             MapGenTimes.Mark("alpha");
             SandByDepth(b.alpha, coarse, b.minH, b.maxH - b.minH, map, rockKind, (ulong)seed);
             MapGenTimes.Mark("sandByDepth");
-            GroundPatches(b.alpha, map.origin, size, (ulong)seed);
+            GroundPatches(b.alpha, map.origin + map.noiseX, map.origin + map.noiseZ, size, (ulong)seed);
             Glades(b.alpha, map);
             MapGenTimes.Mark("groundPatches");
             var scree = IslandFlora.ScreeMap(map);
@@ -1393,7 +1400,7 @@ namespace SailingGame.World
             MapGenTimes.Mark("volcanic");
             SoftenSeabed(b.alpha, coarse, b.minH, b.maxH - b.minH, seabedBlur);
             MapGenTimes.Mark("softenSeabed");
-            SeabedPatches(b.alpha, coarse, b.minH, b.maxH - b.minH, map.origin, size, (ulong)seed);
+            SeabedPatches(b.alpha, coarse, b.minH, b.maxH - b.minH, map.origin + map.noiseX, map.origin + map.noiseZ, size, (ulong)seed);
             // 2026-12-09 (the user, in capitals: "NEVER put a stone texture in the sand"; CLAUDE.md): no shingle, no
             // beachrock slabs on the beaches any more (BeachKinds is gone); stones on the sand are IslandFlora objects.
             // The wet band at the waterline is drawn by the shader from the pixel's own height (IslandTerrain.shader):
@@ -1557,7 +1564,7 @@ namespace SailingGame.World
         /// the user: "under the water along the shore there is nothing, it looks perfectly smooth and all the same").
         /// MECHANICS.md M19.6.
         /// </summary>
-        static void SeabedPatches(float[,,] alpha, float[,] heights, float minH, float span, float origin, float size, ulong seed)
+        static void SeabedPatches(float[,,] alpha, float[,] heights, float minH, float span, float originX, float originZ, float size, ulong seed)
         {
             int ar = alpha.GetLength(0), layers = alpha.GetLength(2), hr = heights.GetLength(0);
             ulong sWarp = seed * 0x9E3779B97F4A7C15UL + 0x5EA1UL, sPatch = seed * 0xBF58476D1CE4E5B9UL + 0x5EA2UL,
@@ -1565,13 +1572,13 @@ namespace SailingGame.World
             // rows in parallel (PLAN_Perf step 6: 1.0 s on one thread in the game's Mono); the same result
             Parallel.For(0, ar, SailingGame.MapGen.MapThreads.Options, z =>
             {
-                float wz = origin + (z + 0.5f) / ar * size;
+                float wz = originZ + (z + 0.5f) / ar * size;
                 for (int x = 0; x < ar; x++)
                 {
                     float h = heights[z * (hr - 1) / ar, x * (hr - 1) / ar] * span + minH;
                     float depth = -h;
                     if (depth < 1f) continue;
-                    float wx = origin + (x + 0.5f) / ar * size;
+                    float wx = originX + (x + 0.5f) / ar * size;
                     // warped clumps with ragged edges; fewer right by the beach, more from ~4 m down
                     float qx = Noise2D.Fbm(sWarp, wx / 260f, wz / 260f, 2) * 90f;
                     float qz = Noise2D.Fbm(sWarp + 7UL, wx / 260f, wz / 260f, 2) * 90f;
@@ -1589,13 +1596,13 @@ namespace SailingGame.World
             ulong sPeb = seed * 0xD6E8FEB86659FD93UL + 0x5EA4UL, sOut = seed * 0xA0761D6478BD642FUL + 0x5EA5UL;
             Parallel.For(0, ar, SailingGame.MapGen.MapThreads.Options, z =>
             {
-                float wz = origin + (z + 0.5f) / ar * size;
+                float wz = originZ + (z + 0.5f) / ar * size;
                 for (int x = 0; x < ar; x++)
                 {
                     float h = heights[z * (hr - 1) / ar, x * (hr - 1) / ar] * span + minH;
                     float depth = -h;
                     if (depth < 1.5f || depth > 20f) continue;
-                    float wx = origin + (x + 0.5f) / ar * size;
+                    float wx = originX + (x + 0.5f) / ar * size;
                     // 2026-12-09 (no stones in the sand or the surf, CLAUDE.md): from 1.5 m down, fully from 2.5 m (was 0.3 / 1 m)
                     float band = Mathf.Clamp01((depth - 1.5f) / 1f) * Mathf.Clamp01((9f - depth) / 5f);
                     float np = Noise2D.Fbm(sPeb, wx / 70f, wz / 70f, 3) + 0.3f * Noise2D.Fbm(sFine + 3UL, wx / 14f, wz / 14f, 2);
@@ -1961,7 +1968,7 @@ namespace SailingGame.World
                             if (h[k + dj * res + di] < h[k] - 15f) lower++;
                         }
                     if (lower < all * 0.6f) continue;
-                    ulong hh = MapHash.Hash(seed + 977, (ulong)(i / 6) * 73856093UL ^ (ulong)(j / 6) * 19349663UL);
+                    ulong hh = MapHash.Hash(seed + 977, (ulong)Mathf.FloorToInt(map.NodeX(i) / 6f) * 73856093UL ^ (ulong)Mathf.FloorToInt(map.NodeZ(j) / 6f) * 19349663UL);
                     if ((hh & 7) == 0) continue;   // one in eight stays green
                     bare.Add(k);
                 }
@@ -2119,18 +2126,18 @@ namespace SailingGame.World
         /// MECHANICS.md M19.9): a light forest floor (grass, small plants, dry leaves) takes up to 75 % of the forest's
         /// share and 55 % of the grass's in patches ≈ 40–250 m across (two noises, a ragged edge), ≈ a third of the green.
         /// </summary>
-        static void GroundPatches(float[,,] alpha, float origin, float size, ulong seed)
+        static void GroundPatches(float[,,] alpha, float originX, float originZ, float size, ulong seed)
         {
             int ar = alpha.GetLength(0);
             ulong sBig = seed * 0x9E3779B97F4A7C15UL + 0x6A7DUL, sFine = seed * 0xBF58476D1CE4E5B9UL + 0x6A7EUL;
             for (int z = 0; z < ar; z++)
             {
-                float wz = origin + (z + 0.5f) / ar * size;
+                float wz = originZ + (z + 0.5f) / ar * size;
                 for (int x = 0; x < ar; x++)
                 {
                     float green = alpha[z, x, LForest] + alpha[z, x, LGrass];
                     if (green <= 0.01f) continue;
-                    float wx = origin + (x + 0.5f) / ar * size;
+                    float wx = originX + (x + 0.5f) / ar * size;
                     float n = 0.7f * Noise2D.Fbm(sBig, wx / 240f, wz / 240f, 3) + 0.3f * Noise2D.Fbm(sFine, wx / 55f, wz / 55f, 2);
                     float p = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((n - 0.02f) / 0.22f));
                     if (p <= 0f) continue;
@@ -2165,7 +2172,7 @@ namespace SailingGame.World
                     // opens there is grass, hardly any forest litter
                     float mo = moist != null ? moist[Mathf.Clamp((int)((wz - map.origin) / map.cellSize), 0, map.resolution - 1) * map.resolution
                                                      + Mathf.Clamp((int)((wx - map.origin) / map.cellSize), 0, map.resolution - 1)] : 0.5f;
-                    float open = 1f - Mathf.Clamp01(IslandFlora.ForestCover(fs, wx, wz, mo) / 0.85f);
+                    float open = 1f - Mathf.Clamp01(IslandFlora.ForestCover(fs, wx + map.noiseX, wz + map.noiseZ, mo) / 0.85f);
                     if (open <= 0.01f) continue;
                     // #295 (the user: «undergrowth instead of the light grass»): a glade in a wet wood keeps the dark
                     // forest floor under its undergrowth — only 15 % turns to grass (was 60 %, the rest light litter: the
@@ -2253,7 +2260,7 @@ namespace SailingGame.World
                     float wx = map.WorldX(i), wz = map.WorldZ(j), h = map.height[k], b = 0f;
                     if (top[o] >= 60f && h >= 40f)
                     {
-                        float n = 0.7f * Noise2D.Fbm(sBig, wx / 90f, wz / 90f, 2) + 0.3f * Noise2D.Fbm(sFine, wx / 25f, wz / 25f, 2);
+                        float px = wx + map.noiseX, pz = wz + map.noiseZ, n = 0.7f * Noise2D.Fbm(sBig, px / 90f, pz / 90f, 2) + 0.3f * Noise2D.Fbm(sFine, px / 25f, pz / 25f, 2);
                         b = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((h / top[o] - 0.55f + 0.2f * n) / 0.17f));
                     }
                     float dr = Mathf.Sqrt((wx - isl.x) * (wx - isl.x) + (wz - isl.z) * (wz - isl.z)) / Mathf.Max(isl.radius * 0.85f, 1f);
@@ -2308,7 +2315,7 @@ namespace SailingGame.World
                     float h = heights[z * (hr - 1) / ar, x * (hr - 1) / ar] * span + minH;
                     if (h < 40f) continue;
                     float rel = h / top[o];
-                    float n = 0.7f * Noise2D.Fbm(sBig, wx / 90f, wz / 90f, 2) + 0.3f * Noise2D.Fbm(sFine, wx / 25f, wz / 25f, 2);
+                    float px = wx + map.noiseX, pz = wz + map.noiseZ, n = 0.7f * Noise2D.Fbm(sBig, px / 90f, pz / 90f, 2) + 0.3f * Noise2D.Fbm(sFine, px / 25f, pz / 25f, 2);
                     float a = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((rel - 0.55f + 0.2f * n) / 0.17f));
                     // 2026-12-10: the whole crater too (its floor can lie below where the ash starts), as VolcanoBare
                     var isl = map.islands[o];
@@ -2413,6 +2420,10 @@ namespace SailingGame.World
             terrain.drawInstanced = custom;
             terrain.drawTreesAndFoliage = false;
             terrain.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+            tiles?.Drop();
+            tiles = custom && Map.world && LandTiles.Asked ? new LandTiles(terrain, b.heights) : null;
+            terrain.drawHeightmap = tiles == null;
+            Lap("tiles");
 
             int res = b.waterRes;
             waterRes = res;
@@ -2601,7 +2612,15 @@ namespace SailingGame.World
             if (terrain == null || Map == null) return;
             // Unity Terrain can't rotate: the map keeps its axes, only its position follows the battle
             terrain.transform.position = new Vector3(Offset.x + Map.origin, terrainBaseY, Offset.z + Map.origin);
-            Shader.SetGlobalVector("_IslandMapOrigin", terrain.transform.position);   // IslandCliff.shader: the terrain's coordinates
+            Vector3 corner = terrain.transform.position;
+            Shader.SetGlobalVector("_IslandMapOrigin", corner);   // the land's shaders: the map's coordinates
+            // #354: where the patterns are taken from; on a battle map from the map's corner, as ever
+            var inWorld = new Vector3(Map.noiseX - Offset.x, 0f, Map.noiseZ - Offset.z);
+            Shader.SetGlobalVector("_SceneWorld", Map.world ? new Vector4(inWorld.x, 0f, inWorld.z, 1f) : Vector4.zero);
+            Shader.SetGlobalVector("_LandWorld", Map.world ? (Vector4)(corner + inWorld) : Vector4.zero);
+            Shader.SetGlobalTexture("_LandHeights", data.heightmapTexture);
+            int side = data.heightmapResolution;
+            Shader.SetGlobalVector("_LandHeightsInfo", new Vector4((side - 1) / Map.size, 1f / side, data.size.y * 65535f / 32766f, 0f));
             if (Flora != null) Flora.Place(Offset);
             PushWater();
         }
@@ -2677,6 +2696,8 @@ namespace SailingGame.World
         void DestroyTerrain()
         {
             ClearHarbors();
+            tiles?.Drop();
+            tiles = null;
             if (terrain != null) DestroyImmediate(terrain.gameObject);
             if (data != null) DestroyImmediate(data);
             if (waterTex != null) DestroyImmediate(waterTex);

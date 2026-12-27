@@ -28,6 +28,7 @@ Shader "SailingGame/IslandCliff"
         float4 _IslandLayerAlt[16];     // M19.21/23: as the terrain's _LayerAlt (x: first other slice, −1 none; y: how many)
         float4 _IslandAltTint[16];      // M19.23: tint of each other texture, by slice − 16
         float4 _IslandMapOrigin;        // xyz: the terrain's world position (its object-space origin)
+        float4 _LandWorld, _SceneWorld; // #354: the map's corner and the scene's zero in the career world, for the patterns
         float4 _IslandMacroVar;         // as the terrain's _MacroVar
         TEXTURE2D(_IslandAOTex); SAMPLER(sampler_IslandAOTex);   // the terrain's baked AO (IslandMap.AmbientOcclusion)
         float4 _IslandAOParams;         // x: 1 / terrain size, y: AO on the light, z: AO on the colour (as the terrain's _AOStrength)
@@ -86,7 +87,8 @@ Shader "SailingGame/IslandCliff"
                 // M19.15 (the user: "the pillars with a green top — take it away, only very rarely"): one mass in eight
                 // keeps its vegetation, the rest only a trace in the deepest hollows
                 float3 org = float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23);
-                float hsh = frac(sin(dot(org.xz, float2(12.9898, 78.233))) * 43758.5453);
+                float2 its = _SceneWorld.w > 0.5 ? frac(floor((org.xz + _SceneWorld.xz) * 2.0) / 512.0) * 512.0 : org.xz;   // the same in every piece of the world
+                float hsh = frac(sin(dot(its, float2(12.9898, 78.233))) * 43758.5453);
                 o.mossK = hsh < 0.125 ? 1.0 : 0.12;
                 return o;
             }
@@ -122,7 +124,7 @@ Shader "SailingGame/IslandCliff"
 
             half4 frag(Varyings i) : SV_Target
             {
-                float3 p = i.positionWS - _IslandMapOrigin.xyz;   // the terrain's coordinates: textures line up with it
+                float3 onMap = i.positionWS - _IslandMapOrigin.xyz, p = onMap + _LandWorld.xyz;   // the terrain's coordinates: textures line up with it
                 half3 n = normalize(i.normalWS);
                 float3 w = pow(abs(n), 4.0);
                 w /= max(1e-4, w.x + w.y + w.z);
@@ -202,7 +204,7 @@ Shader "SailingGame/IslandCliff"
                 SurfaceData sd = (SurfaceData)0;
                 // the terrain's baked AO at this spot (M19.12, the user: light blocks on a dark wall "show that you just
                 // added stones into the hills"): a mass takes the same darkening as the wall it stands on
-                half ao = _IslandAOParams.x > 0.0 ? SAMPLE_TEXTURE2D(_IslandAOTex, sampler_IslandAOTex, p.xz * _IslandAOParams.x).r : 1.0h;
+                half ao = _IslandAOParams.x > 0.0 ? SAMPLE_TEXTURE2D(_IslandAOTex, sampler_IslandAOTex, onMap.xz * _IslandAOParams.x).r : 1.0h;
                 albedo *= lerp(1.0h, ao, (half)_IslandAOParams.z);
                 sd.albedo = albedo;
                 sd.smoothness = smooth;

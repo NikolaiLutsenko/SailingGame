@@ -55,7 +55,7 @@ namespace SailingGame.MapGen
                     float forest = isl != null ? isl.forest : 0.5f;
                     float rockLine0 = isl != null ? isl.rockLine : 999f;
                     Biome b;
-                    float rockLine = rockLine0 + Math.Min(25f, rockLine0 * 0.2f) * Noise2D.Fbm(sRock, x / 300f, z / 300f, 2);
+                    float rockLine = rockLine0 + Math.Min(25f, rockLine0 * 0.2f) * Noise2D.Fbm(sRock, (x + m.noiseX) / 300f, (z + m.noiseZ) / 300f, 2);
                     // v11 (taller mountains, the user wants them green as on the references): cliff from 1.5 (≈ 56°,
                     // was 1.1 ≈ 48°), bare rock from 1.3 (≈ 52°, was 1.05) — high tropical islands keep their forest on
                     // slopes of 50–60°, the bare rock is the walls and crests
@@ -67,7 +67,7 @@ namespace SailingGame.MapGen
                     else if (hk > rockLine || slope > 1.3f) b = Biome.Rock;
                     else
                     {
-                        float v = 0.5f + 0.5f * Noise2D.Fbm(sVeg, x / 260f, z / 260f, 3) + 0.12f * Noise2D.Fbm(sVeg2, x / 55f, z / 55f, 2);
+                        float v = 0.5f + 0.5f * Noise2D.Fbm(sVeg, (x + m.noiseX) / 260f, (z + m.noiseZ) / 260f, 3) + 0.12f * Noise2D.Fbm(sVeg2, (x + m.noiseX) / 55f, (z + m.noiseZ) / 55f, 2);
                         // forest thins out toward the rock line and on steep ground
                         // v16: the thinning toward the rock line is a share of that line (the top 22 %, over 30 % of it),
                         // at most the old 50 and 60 units. Those fixed numbers began at the shore of a low island
@@ -101,8 +101,8 @@ namespace SailingGame.MapGen
             float gz = (h[ju * res + i] - h[jd * res + i]) / ((ju - jd) * cell);
             float slope = (float)Math.Sqrt(gx * gx + gz * gz);
             float depth = -hk;
-            float n1 = Noise2D.Fbm(sBed, x / 260f, z / 260f, 3);     // large patches
-            float n2 = Noise2D.Fbm(sBed2, x / 90f, z / 90f, 2);      // ragged edges
+            float n1 = Noise2D.Fbm(sBed, (x + m.noiseX) / 260f, (z + m.noiseZ) / 260f, 3);     // large patches
+            float n2 = Noise2D.Fbm(sBed2, (x + m.noiseX) / 90f, (z + m.noiseZ) / 90f, 2);      // ragged edges
 
             float rock = (seaRock != null ? seaRock[k] : 0f) + 0.25f * n2;
             if (slope > 0.45f || rock > 0.55f) return Biome.SeabedRock;

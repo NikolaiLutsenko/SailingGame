@@ -155,6 +155,8 @@ namespace SailingGame.World
             public List<Vector4> reefObstacles = new List<Vector4>();
             /// <summary>The plants' seed (FloraSeed): the grass near the camera takes the same density mask.</summary>
             public ulong seed;
+            /// <summary>Added to a map point for the patterns (MapData.noiseX).</summary>
+            public float noiseX, noiseZ;
             /// <summary>How bare of plants each map cell of a volcano is (IslandMap.VolcanoBare; null: no volcano).</summary>
             public float[] bare;
             public int bareRes;
@@ -463,7 +465,8 @@ namespace SailingGame.World
             ulong seed = FloraSeed(m);
             ulong sClump = MapHash.Hash(seed, 1);
             ulong sGrove = MapHash.Hash(seed, 2);   // M19.18: palm groves on the beaches
-            var d = new Data { seed = seed, bare = volcanoBare, bareRes = res, bareOrigin = m.origin, bareCell = cell };
+            float nx = m.noiseX, nz = m.noiseZ;   // the patterns lie in the world (#354)
+            var d = new Data { seed = seed, noiseX = nx, noiseZ = nz, bare = volcanoBare, bareRes = res, bareOrigin = m.origin, bareCell = cell };
             // 2026-12-10 (PLAN_Perf, the user: "yes"): the rows on all cores. Every cell has its own random numbers
             // (MapHash of the cell) and every row its own list and counts, joined in row order afterwards: the same
             // plants, in the same order, as one thread made them (was ≈ 1.4 s on one core)
@@ -475,7 +478,7 @@ namespace SailingGame.World
                 for (int i = 0; i < res; i++)
                 {
                     int k = j * res + i;
-                    wood[k] = h[k] > 0f && (Biome)m.biome[k] == Biome.Forest && ForestCover(seed, m.WorldX(i), m.WorldZ(j), moist != null ? moist[k] : 0.5f) > 0.35f;
+                    wood[k] = h[k] > 0f && (Biome)m.biome[k] == Biome.Forest && ForestCover(seed, m.WorldX(i) + nx, m.WorldZ(j) + nz, moist != null ? moist[k] : 0.5f) > 0.35f;
                 }
             });
             var border = new float[res * res];
@@ -532,7 +535,7 @@ namespace SailingGame.World
                 int ii = Mathf.Clamp((int)fx, 0, res - 2), jj = Mathf.Clamp((int)fz, 0, res - 2), q = jj * res + ii;
                 float tx = Mathf.Clamp01(fx - ii), tz = Mathf.Clamp01(fz - jj);
                 float v = (border[q] * (1f - tx) + border[q + 1] * tx) * (1f - tz) + (border[q + res] * (1f - tx) + border[q + res + 1] * tx) * tz;
-                return Mathf.Abs(v) > 80f ? v : v + 9f * Noise2D.Fbm(sFringe, x / 30f, z / 30f, 2);
+                return Mathf.Abs(v) > 80f ? v : v + 9f * Noise2D.Fbm(sFringe, (x + nx) / 30f, (z + nz) / 30f, 2);
             }
             var rowItems = new List<Instance>[res];
             var rowData = new Data[res];
@@ -553,10 +556,10 @@ namespace SailingGame.World
                     float slope = (float)System.Math.Sqrt(gx * gx + gz * gz);
                     float shore = toWater[k] * cell;          // m to the water (land cells)
                     float x0 = m.WorldX(i), z0 = m.WorldZ(j);
-                    var rng = new MapRandom(MapHash.Hash(seed, (ulong)k));
+                    var rng = new MapRandom(MapHash.Hash(seed, m.CellKey(i, j)));
                     int kind = rockKind != null ? rockKind[k] : 0;
                     // clumps: woods and glades, not an even carpet
-                    float clump = 0.5f + 0.5f * Noise2D.Fbm(sClump, x0 / 140f, z0 / 140f, 2);
+                    float clump = 0.5f + 0.5f * Noise2D.Fbm(sClump, (x0 + nx) / 140f, (z0 + nz) / 140f, 2);
 
                     // v18 (GitHub #76, M19.30): nothing on a needle or a pointed top of the rock detail — over the ground
                     // ≈ r round it by more than 0.6 r (≈ 31° down on every side); a stone stood on the tip of one
@@ -626,9 +629,9 @@ namespace SailingGame.World
                     float rel = top > 5f ? Mathf.Clamp01(hk / top) : 0f;
                     // the tree may land up to half a cell nearer the water than the cell's centre: the setback counts that
                     bool landHere = hk > 0f;
-                    float setback = landHere ? PalmSetback(seed, x0, z0) + 0.5f * cell : 0f;
+                    float setback = landHere ? PalmSetback(seed, x0 + nx, z0 + nz) + 0.5f * cell : 0f;
                     bool sandHere = b == Biome.Sand;
-                    float cover = landHere && (b == Biome.Forest || b == Biome.Grass) ? ForestCover(seed, x0, z0, mo) * (1f + 0.35f * wet) * (1f - 0.35f * dry) : 1f;
+                    float cover = landHere && (b == Biome.Forest || b == Biome.Grass) ? ForestCover(seed, x0 + nx, z0 + nz, mo) * (1f + 0.35f * wet) * (1f - 0.35f * dry) : 1f;
                     bool kindsReady = false;
                     float kindSum = 0f;
                     // #333: which kind a tree at (x, z) is — the ruler of its patch (≈ 270 m; ≈ 15 % of the ground small
@@ -642,21 +645,21 @@ namespace SailingGame.World
                             for (int q = 0; q < KindCount; q++)
                                 kindSum += kindW[q] = Niche(q, shore, hk, rel, wet, dry, slope, sandHere, setback);
                         }
-                        patch = Patch(sPatch, x, z, 270f, 80f, out ulong other, out float edge);
+                        patch = Patch(sPatch, x + nx, z + nz, 270f, 80f, out ulong other, out float edge);
                         if (kindSum <= 1e-5f) return -1;
                         if (rng.Chance(0.04f))
                         {
                             float r = rng.Range(0f, kindSum);
                             for (int q = 0; q < KindCount; q++) if (kindW[q] > 0f && (r -= kindW[q]) <= 0f) return q;
                         }
-                        ulong small = Patch(sSmall, x, z, 75f, 25f, out _, out float smallEdge);
+                        ulong small = Patch(sSmall, x + nx, z + nz, 75f, 25f, out _, out float smallEdge);
                         if (Hash01(small, 20) < 0.17f && smallEdge > rng.Range(0f, 8f)) return Ruler(small, kindW);
                         return Ruler(rng.Chance(0.5f * Mathf.Clamp01(1f - edge / 20f)) ? other : patch, kindW);
                     }
                     // a volcano's ash and crater (IslandMap.VolcanoBare): no trees; a few shrubs only on the ash's ragged edge
                     float alive = volcanoBare != null ? 1f - volcanoBare[k] : 1f;
                     // #333: 0 at a rock on a top … 1 from 25 m off it, ragged
-                    float offRock = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((toTop[k] - 4f + 14f * Noise2D.Fbm(sFringe + 5, x0 / 40f, z0 / 40f, 2)) / 25f));
+                    float offRock = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((toTop[k] - 4f + 14f * Noise2D.Fbm(sFringe + 5, (x0 + nx) / 40f, (z0 + nz) / 40f, 2)) / 25f));
                     void Tree(float chance, bool young = false, bool steep = false)
                     {
                         if (!steep) chance *= Mathf.Lerp(0.15f, 1f, offRock);
@@ -713,7 +716,7 @@ namespace SailingGame.World
                     {
                         if (slope <= 1.3f || slope > SteepTo || hk < 3f) return;
                         float fold = Mathf.Clamp(0.6f + hollow / 14f, 0.15f, 1.3f), up = 1f - Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((slope - 1.55f) / (SteepTo - 1.55f)));
-                        float here = fold * up * Mathf.Clamp(ForestCover(seed, x0, z0, mo), 0.25f, 1.2f);
+                        float here = fold * up * Mathf.Clamp(ForestCover(seed, x0 + nx, z0 + nz, mo), 0.25f, 1.2f);
                         for (int rep = 0; rep < ForestDraws; rep++) Tree(0.45f * here * s.forest, true, true);
                         for (int rep = 0; rep < 4; rep++) Bush(0.6f * here);
                     }
@@ -734,7 +737,7 @@ namespace SailingGame.World
                             float e = Border(x, z);
                             if (e < -5f || e > 25f) continue;
                             float far = Mathf.Clamp01(e / 25f);
-                            float gap = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Noise2D.Fbm(sFringe + 3, x / 45f, z / 45f, 1) + 0.45f) / 0.3f));
+                            float gap = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Noise2D.Fbm(sFringe + 3, (x + nx) / 45f, (z + nz) / 45f, 1) + 0.45f) / 0.3f));
                             if (!rng.Chance((1f - far) * gap * share * s.bush * alive)) continue;
                             if (PutAt(BushBase + BushShape(), x, z, Mathf.Lerp(1.9f, 0.6f, far) * rng.Range(0.75f, 1.25f), 0.2f, 6f) != null) { rd.bushes++; rd.fringe++; }
                         }
@@ -984,8 +987,8 @@ namespace SailingGame.World
                             // M19.24 (10.1): not nearer the water than the palms' setback (≈ 30 m ± 8, was 12 m)
                             if (hk > 0.6f && shore > setback * 0.8f)
                             {
-                                float grove = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Noise2D.Fbm(sGrove, x0 / 110f, z0 / 110f, 2) + 0.05f) / 0.35f));
-                                float tight = 0.35f + 0.65f * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Noise2D.Fbm(sGrove + 1, x0 / 25f, z0 / 25f, 2) + 0.15f) / 0.4f));
+                                float grove = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Noise2D.Fbm(sGrove, (x0 + nx) / 110f, (z0 + nz) / 110f, 2) + 0.05f) / 0.35f));
+                                float tight = 0.35f + 0.65f * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((Noise2D.Fbm(sGrove + 1, (x0 + nx) / 25f, (z0 + nz) / 25f, 2) + 0.15f) / 0.4f));
                                 float back = Mathf.Clamp01((shore - setback) / 30f);
                                 Tree(0.03f + 0.75f * grove * grove * tight * (0.5f + 0.5f * back));
                             }
@@ -1795,8 +1798,8 @@ namespace SailingGame.World
                     if (!map.SurfaceAt(w, out float y, out Vector3 nrm, out Biome b)) continue;
                     if (y < 1.5f || nrm.y < 0.82f) continue;
                     float mx = x - off.x, mz = z - off.z;   // map coordinates: the same tufts wherever the battle puts the map
-                    float keep = b == Biome.Grass ? 1f : b == Biome.Forest ? 0.25f + 0.6f * Mathf.Clamp01(1f - ForestCover(data.seed, mx, mz, moist != null ? moist[Mathf.Clamp(Mathf.RoundToInt((mz - map.Map.origin) / map.Map.cellSize), 0, map.Map.resolution - 1) * map.Map.resolution + Mathf.Clamp(Mathf.RoundToInt((mx - map.Map.origin) / map.Map.cellSize), 0, map.Map.resolution - 1)] : 0.5f)) : 0f;
-                    keep *= Mathf.Clamp01(0.55f + 1.6f * Noise2D.Fbm(data.seed + 77, mx / 14f, mz / 14f, 2));
+                    float keep = b == Biome.Grass ? 1f : b == Biome.Forest ? 0.25f + 0.6f * Mathf.Clamp01(1f - ForestCover(data.seed, mx + data.noiseX, mz + data.noiseZ, moist != null ? moist[Mathf.Clamp(Mathf.RoundToInt((mz - map.Map.origin) / map.Map.cellSize), 0, map.Map.resolution - 1) * map.Map.resolution + Mathf.Clamp(Mathf.RoundToInt((mx - map.Map.origin) / map.Map.cellSize), 0, map.Map.resolution - 1)] : 0.5f)) : 0f;
+                    keep *= Mathf.Clamp01(0.55f + 1.6f * Noise2D.Fbm(data.seed + 77, (mx + data.noiseX) / 14f, (mz + data.noiseZ) / 14f, 2));
                     keep *= 1f - data.BareAt(mx, mz);   // no grass in a volcano's ash and crater
                     if (keep <= 0f || !rng.Chance(keep)) continue;
                     tufts.Add(new Tuft

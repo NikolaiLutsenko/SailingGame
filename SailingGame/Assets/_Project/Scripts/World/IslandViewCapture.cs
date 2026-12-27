@@ -377,6 +377,11 @@ namespace SailingGame.World
                     at = new[] { middle.x + away.x, off0[1], middle.z + away.y };
                     turn[1] += land;
                 }
+                else if (f[1].Trim().StartsWith("w"))   // #354: "w x y z", the world's place: the same from any square that holds it
+                {
+                    at = N(f[1].Trim().Substring(1).Trim());
+                    at[0] -= IslandMap.Instance.Map.noiseX; at[2] -= IslandMap.Instance.Map.noiseZ;
+                }
                 else at = N(f[1].Replace("+", ""));
                 if (there) { at[0] += ship.x; at[2] += ship.z; turn[1] += land; }
                 var sel = weather.Selection;
@@ -427,7 +432,8 @@ namespace SailingGame.World
                     land2.drawHeightmap = true;
                     IslandFlora.SweepHidden = FarIslands.SweepOver = false;
                 }
-                Debug.Log("[Capture] " + f[0].Trim());
+                var piece = IslandMap.Instance.Map;
+                Debug.Log(System.FormattableString.Invariant($"[Capture] {f[0].Trim()}: world {at[0] + piece.noiseX:F2} {at[1]:F2} {at[2] + piece.noiseZ:F2}, turned {turn[0]:F2} {turn[1]:F2}"));
             }
         }
 
@@ -463,6 +469,8 @@ namespace SailingGame.World
                 var p = world.islands[island];
                 career.x = p.x - p.radius * 0.8f;
                 career.z = p.z - p.radius * 0.8f;
+                // #354: -voyageShift <m>: another square of the same island
+                if (float.TryParse(Arg("-voyageShift", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float shift)) career.x += shift;
             }
             // -voyageAt group: the square with the most islands
             if (!own && Arg("-voyageAt", "") == "group")

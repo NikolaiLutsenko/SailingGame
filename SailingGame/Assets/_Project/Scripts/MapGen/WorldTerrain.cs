@@ -158,7 +158,7 @@ namespace SailingGame.MapGen
             var map = new MapData
             {
                 seed = SeedOf(w), theme = main.theme, style = MapStyle.MainIsland, windAng = w.windAng,
-                resolution = res, cellSize = Cell(s), noiseX = X(place, s), noiseZ = Z(place, s),
+                resolution = res, cellSize = Cell(s), noiseX = X(place, s), noiseZ = Z(place, s), world = true,
             };
             map.size = (res - 1) * map.cellSize;
             map.origin = -mid * map.cellSize;

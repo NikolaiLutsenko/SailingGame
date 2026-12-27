@@ -171,7 +171,8 @@ namespace SailingGame.World
                             hollows = FarLand.Hollows(hole, near, terrain);
                             landTop = Mathf.Max(landTop, top2);
                             ulong plants = terrain != null ? IslandFlora.FloraSeed(terrain) : 0;
-                            mine.Result.Thicken(hole, (x, z, moist) => FarWoods.Thick(plants, x, z, moist), (x, z) => IslandFlora.ForestNoise(plants, x, z));
+                            float nx = terrain != null ? terrain.noiseX : 0f, nz = terrain != null ? terrain.noiseZ : 0f;
+                            mine.Result.Thicken(hole, (x, z, moist) => FarWoods.Thick(plants, x + nx, z + nz, moist), (x, z) => IslandFlora.ForestNoise(plants, x + nx, z + nz));
                             var trees = mine.Result.Fringe(hole);
                             // in a glade none, in a thin wood few: as on the terrain
                             trees.RemoveAll(t => t.on == 0 && ((t.dice * 2654435761u) >> 16) / 65536f > t.thick);

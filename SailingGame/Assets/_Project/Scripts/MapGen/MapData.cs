@@ -37,6 +37,13 @@ namespace SailingGame.MapGen
         /// <summary>Added to a point (m) before the rock detail's noise: a piece of the career world (M22.8) lies there in
         /// the world, so the same rock looks the same on every piece that holds it. 0 on a battle map.</summary>
         public float noiseX, noiseZ;
+        /// <summary>#354: a piece of the career world: every pattern (woods, ground, sea floor) is taken by the world's coordinates.</summary>
+        public bool world;
+        /// <summary>The cell's place on the world's lattice; on a battle map its own.</summary>
+        public int NodeX(int i) => world ? (int)Math.Round(noiseX / cellSize) + i - (resolution - 1) / 2 : i;
+        public int NodeZ(int j) => world ? (int)Math.Round(noiseZ / cellSize) + j - (resolution - 1) / 2 : j;
+        /// <summary>What a cell's random numbers start from: in the world the same in every piece that holds the cell.</summary>
+        public ulong CellKey(int i, int j) => world ? (ulong)(uint)NodeX(i) << 32 | (uint)NodeZ(j) : (ulong)(j * resolution + i);
         /// <summary>v16: extra open water wanted round a battle start on this map, m (see <see cref="StartScore"/>).</summary>
         public float startNear = StartNearIslands;
         /// <summary>v16, for the logs: drowned river valleys, sand necks to islets, bars across bays on this map.</summary>

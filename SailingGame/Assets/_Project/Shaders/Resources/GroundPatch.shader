@@ -41,7 +41,7 @@ Shader "SailingGame/GroundPatch"
             TEXTURE2D_ARRAY(_IslandNormalArr); SAMPLER(sampler_IslandNormalArr);
             float4 _IslandLayerST[16];
             float4 _IslandLayerTint[16];
-            float4 _IslandMapOrigin;
+            float4 _IslandMapOrigin, _LandWorld, _SceneWorld;
             TEXTURE2D(_IslandAOTex); SAMPLER(sampler_IslandAOTex);
             float4 _IslandAOParams;
             CBUFFER_START(UnityPerMaterial)
@@ -90,13 +90,14 @@ Shader "SailingGame/GroundPatch"
                 o.edge = (half)v.color.a;
                 o.fogFactor = ComputeFogFactor(pos.positionCS.z);
                 float2 org = float2(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m23);
+                if (_SceneWorld.w > 0.5) org = floor((org + _SceneWorld.xz) * 2.0) * 0.5;   // the same in every piece of the world (#354)
                 o.rnd = float4(Hash21(org * 0.37), Hash21(org * 0.71 + 5.3), Hash21(org * 1.13 + 9.1), Hash21(org * 0.53 + 2.7));
                 return o;
             }
 
             half4 frag(Varyings i) : SV_Target
             {
-                float3 p = i.positionWS - _IslandMapOrigin.xyz;
+                float3 onMap = i.positionWS - _IslandMapOrigin.xyz, p = onMap + _LandWorld.xyz;
                 float dist = distance(_WorldSpaceCameraPos, i.positionWS);
                 uint ll = (uint)_LitterLayer, dl = (uint)_DarkLayer;
                 half4 litter = SAMPLE_TEXTURE2D_ARRAY(_IslandAlbedoArr, sampler_IslandAlbedoArr, p.xz * _IslandLayerST[ll].x, ll);
@@ -131,7 +132,7 @@ Shader "SailingGame/GroundPatch"
                 alpha *= (half)(1.0 - smoothstep(450.0, 650.0, dist));   // gone before IslandFlora stops drawing it
 
                 SurfaceData sd = (SurfaceData)0;
-                half ao = _IslandAOParams.x > 0.0 ? SAMPLE_TEXTURE2D(_IslandAOTex, sampler_IslandAOTex, p.xz * _IslandAOParams.x).r : 1.0h;
+                half ao = _IslandAOParams.x > 0.0 ? SAMPLE_TEXTURE2D(_IslandAOTex, sampler_IslandAOTex, onMap.xz * _IslandAOParams.x).r : 1.0h;
                 albedo *= lerp(1.0h, ao, (half)_IslandAOParams.z);
                 sd.albedo = albedo;
                 sd.smoothness = 0.05h;
