@@ -30,6 +30,7 @@ struct Varyings
 #endif
 #include "WoodsFromAbove.hlsl"
 float _WoodsPicture;       // global: 1 — no trees by the player's settings, their picture instead (IslandMap)
+float _WoodsThin;          // global: the share of the trees left out by the player's settings (IslandFlora): the crowns' cover is of them all
 
 // Value noise −1…1 (no texture): bilinear over hashed lattice corners, smooth-stepped
 float Hash21(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x) * 2.0 - 1.0; }
@@ -425,7 +426,7 @@ half WoodSun(float2 xz, half own, float viewDist)
     float2 gx = float2(wide, 0.0), gy = float2(0.0, wide);
     half cover = (SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, (xz + off * 8.0) * _ControlUV.xy, gx, gy).b
                 + SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, (xz + off * 18.0) * _ControlUV.xy, gx, gy).b
-                + SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, (xz + off * 28.0) * _ControlUV.xy, gx, gy).b) / 3.0h;
+                + SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, (xz + off * 28.0) * _ControlUV.xy, gx, gy).b) / 3.0h * (1.0h - (half)_WoodsThin);
     half beyond = (half)smoothstep(90.0, 130.0, viewDist) * (1.0h - smoothstep(0.1h, 0.75h, own)), shade = smoothstep(0.1h, 0.75h, cover);
     gWoodCast = 1.0h - shade * beyond * 0.8h;
     return 1.0h - shade * (half)_FloraShade.w * (1.0h - beyond);
@@ -590,6 +591,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     gSide = side;
     // the baked AO texture: r AO, g rock kind, b the crowns' cover, a moisture (IslandMap.AmbientOcclusion)
     half4 aoS = SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, xz * _ControlUV.xy, udx, udy);
+    aoS.b *= 1.0h - (half)_WoodsThin;
     // The forest density "none" (the user: "a texture where there is no wood, not a bare island"): the crowns' picture
     // where the trees would stand, by the map of their crowns. The ground they hide is not worked out: it is the
     // dearest thing in the frame. The shrubs of the glades are drawn as ever
@@ -843,6 +845,7 @@ half4 GroundBaked(Varyings i)
     // (nested: && works out both its sides in HLSL)
     if (BENCH_OFF(2u)) { side = 0.0h; got = 1.0h; a = half4(0.3h, 0.3h, 0.2h, 0.1h); b = half4(1.0h, 0.5h, 0.0h, 0.5h); }
     half4 aoS = SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, xz * _ControlUV.xy, dx * _ControlUV.xy, dy * _ControlUV.xy);
+    aoS.b *= 1.0h - (half)_WoodsThin;
     Woods woods = (Woods)0;
     half green = 1.0h, facing = 1.0h;
     float3 V = normalize(GetCameraPositionWS() - i.positionWS), N = float3(0, 1, 0);

@@ -16,6 +16,7 @@ namespace SailingGame.UI
 
         static SettingsWindow instance;
         static readonly string[] OnOff = { "Вимк", "Увімк" };
+        static readonly string[] TreeNames = { "Вимк", "Мало", "Середньо", "Густо" };   // GameSettings.TreeDensity
         static readonly string[] FrameRateNames = { "30 FPS", "60 FPS", "90 FPS", "120 FPS", "Без обмеження" };
         static readonly int[] QualityPresets = { GraphicsPresets.Low, GraphicsPresets.Medium, GraphicsPresets.AboveMedium, GraphicsPresets.High };
         static readonly string[] QualityNames = System.Array.ConvertAll(QualityPresets, preset => GraphicsPresets.Get(preset).Name);
@@ -253,9 +254,9 @@ namespace SailingGame.UI
 
             int buildQuality = GameSettings.BuildQuality;
             row.y += step;
-            at = GameSettings.Trees ? 1 : 0;
-            pick = Choice(row, "Дерева", OnOff, at);   // in every build, apart from the preset (#333)
-            if (pick != at) GameSettings.Trees = pick == 1;
+            at = GameSettings.TreeDensity;
+            pick = Choice(row, "Дерева", TreeNames, at);   // in every build, apart from the preset (#333)
+            if (pick != at) GameSettings.TreeDensity = pick;
 
             row.y += step;
             if (GraphicsPresets.IsPreset(buildQuality))

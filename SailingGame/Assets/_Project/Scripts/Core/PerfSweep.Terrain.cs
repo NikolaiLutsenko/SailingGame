@@ -60,7 +60,7 @@ namespace SailingGame.Core
             liveEnd = Time.realtimeSinceStartup + 8f;
             yield return Wait(8f);   // the sky and the textures settle
             var w = Weather.WeatherSystem.Instance;
-            monitor.Note(FormattableString.Invariant($"=== terrain bench {tag}: {SystemInfo.graphicsDeviceType}, {Screen.width}x{Screen.height}, preset aa {QualitySettings.antiAliasing}, pixel error {land.heightmapPixelError:F0}, trees {GameSettings.Trees}, sun {(w != null ? w.Snapshot.sunElevation : 0f):F0} deg, clouds {(w != null && w.Selection.cloudiness != null ? w.Selection.cloudiness.name : "?")}, shore {shore.x:F0},{shore.z:F0}, inland {inland.x:F2},{inland.z:F2} ==="));
+            monitor.Note(FormattableString.Invariant($"=== terrain bench {tag}: {SystemInfo.graphicsDeviceType}, {Screen.width}x{Screen.height}, preset aa {QualitySettings.antiAliasing}, pixel error {land.heightmapPixelError:F0}, trees {GameSettings.TreeDensity}, sun {(w != null ? w.Snapshot.sunElevation : 0f):F0} deg, clouds {(w != null && w.Selection.cloudiness != null ? w.Selection.cloudiness.name : "?")}, shore {shore.x:F0},{shore.z:F0}, inland {inland.x:F2},{inland.z:F2} ==="));
 
             if (only == "turn")
             {

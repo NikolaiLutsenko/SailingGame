@@ -179,8 +179,10 @@ namespace SailingGame.World
         }
 
         /// <summary>#333 (the user: "2 is dense enough, let us keep only it"): of the whole forest a map holds, these trees are
-        /// drawn (Instance.share, 1…255): two thirds, ≈ 110–130 a hectare.</summary>
-        internal const int TreesDrawn = 170;
+        /// drawn (Instance.share, 1…255): two thirds, ≈ 110–130 a hectare. #351 (the user): three quarters and half of those are
+        /// the lower levels (GameSettings.TreeDensity).</summary>
+        internal static int TreesDrawn => Core.GameSettings.TreeDensity switch { 1 => 85, 2 => 128, _ => MostDrawn };
+        const int MostDrawn = 170;
 
         /// <summary>Always the whole forest; what of it is drawn is chosen at once, in the battle too (GameSettings.Trees).</summary>
         public Settings Capture()
@@ -1675,6 +1677,7 @@ namespace SailingGame.World
             if (protos == null) Build();
             Shader.SetGlobalVector(ReachId, new Vector4(MidReach, Reach, (MidFrom - MidHalf + FarFrom - FarHalf) * 0.5f, 0f));
             Shader.SetGlobalFloat(WoodsPictureId, Core.GameSettings.Trees ? 0f : 1f);   // IslandTerrain.shader: the woods' picture for the trees
+            Shader.SetGlobalFloat(WoodsThinId, 1f - TreesDrawn / (float)MostDrawn);   // the shade and the soil under them
             if (SweepBareLand && !SweepRocks) return;   // not gathered either: its hitches (#342) are not the land's
             if (FarWoods.Asked && !farBaked)
             {
@@ -1686,11 +1689,11 @@ namespace SailingGame.World
             Vector3 cp = cam.transform.position;
             Vector3 cf = cam.transform.forward;
             // the worker's horizon is ready and the camera stands: gather once more, with the hills
-            bool stale = gatheredFor != data || !hills && horizonTask != null && horizonTask.IsCompleted || gatherTrees != Core.GameSettings.Trees || (cp - gatherPos).sqrMagnitude > regatherMove * regatherMove ||
+            bool stale = gatheredFor != data || !hills && horizonTask != null && horizonTask.IsCompleted || gatherTrees != Core.GameSettings.TreeDensity || (cp - gatherPos).sqrMagnitude > regatherMove * regatherMove ||
                          Vector3.Angle(cf, gatherFwd) > regatherTurn || Mathf.Abs(cam.fieldOfView - gatherFov) > 1f;
             if (stale)
             {
-                gatheredFor = data; gatherTrees = Core.GameSettings.Trees; gatherPos = cp; gatherFwd = cf; gatherFov = cam.fieldOfView;
+                gatheredFor = data; gatherTrees = Core.GameSettings.TreeDensity; gatherPos = cp; gatherFwd = cf; gatherFov = cam.fieldOfView;
                 Gather(cam, cp);
             }
             PushWind();
@@ -1871,8 +1874,8 @@ namespace SailingGame.World
         public bool Ready => data == null || data.items.Length == 0 || gatheredFor == data;
         Vector3 gatherPos, gatherFwd;
         float gatherFov;
-        bool gatherTrees;
-        static readonly int WoodsPictureId = Shader.PropertyToID("_WoodsPicture");
+        int gatherTrees;
+        static readonly int WoodsPictureId = Shader.PropertyToID("_WoodsPicture"), WoodsThinId = Shader.PropertyToID("_WoodsThin");
 
         /// <summary>What is in view (widened by the re-gather turn) at which level of detail, into the draw buffers.</summary>
         void Gather(Camera cam, Vector3 cp)
@@ -1895,6 +1898,7 @@ namespace SailingGame.World
             Vector3 toSun = sunLight != null ? -sunLight.transform.forward : Vector3.up;
             float castTo = ShadowEnd + regatherMove;
             bool trees = Core.GameSettings.Trees;
+            int drawn = TreesDrawn;
             float far = Mathf.Max(treeLod.z, Mathf.Max(bigRockLod.z, cliffLod.z));
             int cx = data.chunksX;
             int lastChunk = -1;
@@ -1932,7 +1936,7 @@ namespace SailingGame.World
                     for (int q = run.start, e = run.start + run.count; q < e; q++)
                     {
                         var it = items[q];
-                        if (it.share > TreesDrawn) continue;
+                        if (it.share > drawn) continue;
                         float dx = it.x + offset.x - cp.x, dy = it.y - cp.y, dz = it.z + offset.z - cp.z;
                         float d = Mathf.Sqrt(dx * dx + dy * dy + dz * dz);
                         if (plant)
@@ -1979,7 +1983,7 @@ namespace SailingGame.World
                         for (int q = run.start, e = run.start + run.count; q < e; q++)
                         {
                             var it = items[q];
-                            if (it.share > TreesDrawn || bush && inner[q]) continue;
+                            if (it.share > drawn || bush && inner[q]) continue;
                             float dx = it.x + offset.x - cp.x, dz = it.z + offset.z - cp.z;
                             if (!FarKeep(q, Mathf.Sqrt(dx * dx + dz * dz), run.proto, out float seen)) continue;
                             float size = it.scale * SizeOf(q, run.proto);
@@ -2007,7 +2011,7 @@ namespace SailingGame.World
                 for (int q = 0; q < Beyond.Length; q++)
                 {
                     ref var it = ref Beyond[q];
-                    if (it.share > TreesDrawn) continue;
+                    if (it.share > drawn) continue;
                     float dx = it.x - cp.x, dy = it.y - cp.y, dz = it.z - cp.z, d2 = dx * dx + dy * dy + dz * dz;
                     if (d2 > treeLod.z * treeLod.z) continue;
                     var at = new Vector3(it.x, it.y + 6f, it.z);
@@ -2112,7 +2116,7 @@ namespace SailingGame.World
         int[] bareCounts;
         bool[] inner = System.Array.Empty<bool>();
         Data innerData;
-        bool innerTrees;
+        int innerTrees;
         /// <summary>#333: from here, m, the bushes and the trunks deep in the wood are not drawn (a large number: all are).</summary>
         const float InnerFrom = 100f;
 
@@ -2121,8 +2125,9 @@ namespace SailingGame.World
         void MarkInner()
         {
             bool trees = Core.GameSettings.Trees;
-            if (innerData == data && innerTrees == trees) return;
-            innerData = data; innerTrees = trees;
+            int density = Core.GameSettings.TreeDensity, drawn = TreesDrawn;
+            if (innerData == data && innerTrees == density) return;
+            innerData = data; innerTrees = density;
             var time = System.Diagnostics.Stopwatch.StartNew();
             const float Cell = 8f, Closed = 0.9f;
             const int Off = 2;
@@ -2140,7 +2145,7 @@ namespace SailingGame.World
             {
                 ref var it = ref items[q];
                 int at;
-                if (!trees || it.proto >= BushBase || it.share > TreesDrawn || (at = At(it)) < 0) continue;
+                if (!trees || it.proto >= BushBase || it.share > drawn || (at = At(it)) < 0) continue;
                 float s = it.scale * SizeOf(q, it.proto), r = CrownRadius(it.proto) * s, a = Mathf.PI * r * r;
                 area[at] += a; top[at] += a * (it.y + high[it.proto] * s);
             }

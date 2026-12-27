@@ -86,6 +86,34 @@ namespace SailingGame.World
         void Update()
         {
             if (Screen.height != meshErrorHeight) ApplyPixelError();   // the error is a share of the screen
+            ThinSpots();
+        }
+
+        int spotsDrawn;                 // IslandFlora.TreesDrawn the crowns' spots are made for
+        Task<byte[]> spotsTask;
+        MapData spotsMap;
+        int spotsAsked;
+
+        /// <summary>#351: the player chose another density of the trees: the spots under them are made anew on a worker.</summary>
+        void ThinSpots()
+        {
+            if (spotsTask != null)
+            {
+                if (!spotsTask.IsCompleted) return;
+                if (spotsTask.IsFaulted) Debug.LogException(spotsTask.Exception);
+                else if (spotsMap == Map && spotTex != null && spotsTask.Result != null)
+                {
+                    spotTex.SetPixelData(spotsTask.Result, 0);
+                    spotTex.Apply(true, false);
+                }
+                if (spotsMap == Map) spotsDrawn = spotsAsked;   // a failed one too: not again every frame
+                spotsTask = null; spotsMap = null;
+            }
+            int drawn = IslandFlora.TreesDrawn;
+            if (drawn == spotsDrawn || spotTex == null || Map == null || Flora == null || Flora.Current == null) return;
+            var map = Map; var flora = Flora.Current;
+            spotsMap = map; spotsAsked = drawn;
+            spotsTask = Task.Run(() => CrownSpots(map, flora, drawn));
         }
 
         /// <summary>The terrain's LOD error by the player's islands detail (M11.7, #86).</summary>
@@ -162,6 +190,7 @@ namespace SailingGame.World
             public byte[] ao;
             public int aoRes;
             public byte[] spots;   // #333: a spot at every tree's crown (CrownSpots)
+            public int spotsDrawn;
             /// <summary>M19.18: the land's normals from the full heightmap, RG8 (x, z; 0.5 = level), <see cref="nrmRes"/>²,
             /// one per heightmap cell; IslandTerrain.shader lights by these, not by the LOD mesh's vertex normals.</summary>
             public byte[] nrm;
@@ -1397,7 +1426,8 @@ namespace SailingGame.World
             b.exposure = Exposure(map);
             MapGenTimes.Mark("exposure");
             p.Step("Тіні в западинах", 0.98f);
-            b.spots = CrownSpots(map, b.flora);
+            b.spotsDrawn = IslandFlora.TreesDrawn;
+            b.spots = CrownSpots(map, b.flora, b.spotsDrawn);
             b.ao = AmbientOcclusion(coarse, b.minH, b.maxH - b.minH, map, rockKind, b.flora, channel, out b.aoRes);
             MapGenTimes.Mark("ao");
             b.nrm = Normals(heights, b.maxH - b.minH, map.size, out b.nrmRes);
@@ -1802,7 +1832,7 @@ namespace SailingGame.World
         /// <summary>#333 (the user: "a second, rough cascade of the trees' shadows — spots under them — to 500 m"): from above,
         /// a soft round spot at each crown, ≈ 2.5 m a texel. The ground reads it shifted from the sun, past where the trees
         /// cast real shadows (IslandTerrain.shader).</summary>
-        static byte[] CrownSpots(MapData map, IslandFlora.Data flora)
+        static byte[] CrownSpots(MapData map, IslandFlora.Data flora, int drawn)
         {
             if (flora == null || SailingGame.Core.Looks.Off) return null;
             var o = new byte[SpotRes * SpotRes];
@@ -1810,7 +1840,7 @@ namespace SailingGame.World
             for (int q = 0; q < flora.items.Length; q++)
             {
                 var it = flora.items[q];
-                if (it.proto >= IslandFlora.BushBase || it.share > IslandFlora.TreesDrawn) continue;
+                if (it.proto >= IslandFlora.BushBase || it.share > drawn) continue;
                 float r = IslandFlora.CrownRadius(it.proto) * it.scale * IslandFlora.SizeOf(q, it.proto) / texel;
                 float cx = (it.x - map.origin) / texel - 0.5f, cz = (it.z - map.origin) / texel - 0.5f;
                 int x0 = Mathf.Max(0, Mathf.CeilToInt(cx - r - 0.5f)), x1 = Mathf.Min(SpotRes - 1, Mathf.FloorToInt(cx + r + 0.5f));
@@ -2499,6 +2529,7 @@ namespace SailingGame.World
                     spotTex = new Texture2D(SpotRes, SpotRes, TextureFormat.R8, true, true) { name = "Tree spots", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, hideFlags = HideFlags.DontSave };
                 spotTex.SetPixelData(b.spots, 0);
                 spotTex.Apply(true, false);
+                spotsDrawn = b.spotsDrawn;
             }
             if (b.ao != null)
             {

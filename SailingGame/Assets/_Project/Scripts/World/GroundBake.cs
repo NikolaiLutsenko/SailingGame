@@ -55,14 +55,14 @@ namespace SailingGame.World
         /// <summary>For the bench: pages baked since the start; those in sight, there or not.</summary>
         internal static int Baked, Sight;
         internal static float CoarserBy => instance != null ? instance.coarser : 0f;
-        float busy, pictured;
+        float busy, pictured, thinned;
         /// <summary>How far the ground's textures are filtered along a slanting view, and the levels picked for it.</summary>
         internal static int Aniso = 8;
         /// <summary>What is spared under water (IslandTerrain.shader, _SeabedEasy): 1 the floor the slanting view hides, 2 its full light, 4 its shadows.</summary>
         internal static int SeabedEasy = 7;
 
         static readonly int InfoId = Shader.PropertyToID("_GroundInfo"), AId = Shader.PropertyToID("_GroundA"), BId = Shader.PropertyToID("_GroundB"),
-            PagesId = Shader.PropertyToID("_GroundPages"), NeedId = Shader.PropertyToID("_GroundNeed"), AnisoId = Shader.PropertyToID("_GroundAniso"), SeabedId = Shader.PropertyToID("_SeabedCut"), WoodsPictureId = Shader.PropertyToID("_WoodsPicture"), BusyId = Shader.PropertyToID("_GroundBusy"), TallId = Shader.PropertyToID("_GroundTall"), NowId = Shader.PropertyToID("_GroundNow"), EasyId = Shader.PropertyToID("_SeabedEasy"),
+            PagesId = Shader.PropertyToID("_GroundPages"), NeedId = Shader.PropertyToID("_GroundNeed"), AnisoId = Shader.PropertyToID("_GroundAniso"), SeabedId = Shader.PropertyToID("_SeabedCut"), WoodsPictureId = Shader.PropertyToID("_WoodsPicture"), WoodsThinId = Shader.PropertyToID("_WoodsThin"), BusyId = Shader.PropertyToID("_GroundBusy"), TallId = Shader.PropertyToID("_GroundTall"), NowId = Shader.PropertyToID("_GroundNow"), EasyId = Shader.PropertyToID("_SeabedEasy"),
             SrcId = Shader.PropertyToID("_Src"), SrcMipId = Shader.PropertyToID("_SrcMip"), SrcSizeId = Shader.PropertyToID("_SrcSize"), DstId = Shader.PropertyToID("_Dst"),
             ShiftId = Shader.PropertyToID("_BakeShift"), PlaceId = Shader.PropertyToID("_BakePlace"), HeightsId = Shader.PropertyToID("_BakeHeights"),
             CubeId = Shader.PropertyToID("_BakeCube"), GridId = Shader.PropertyToID("_BakeGrid"), FaceId = Shader.PropertyToID("_BakeFace");
@@ -148,7 +148,8 @@ namespace SailingGame.World
             if (!wasOn) stale = true;   // the ground's knobs may have been turned meanwhile
             wasOn = true;
             float picture = Shader.GetGlobalFloat(WoodsPictureId);   // the ground under it is another (no palms' shade on the sand)
-            if (picture != pictured) { pictured = picture; stale = true; }
+            float thin = Shader.GetGlobalFloat(WoodsThinId);   // the soil under the crowns, by the trees' density
+            if (picture != pictured || thin != thinned) { pictured = picture; thinned = thin; stale = true; }
             Make();
             if (!squareA.IsCreated()) stale = true;   // lost with the device
             float size = land.terrainData.size.x;

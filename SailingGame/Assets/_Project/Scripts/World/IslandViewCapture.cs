@@ -678,7 +678,7 @@ namespace SailingGame.World
                 weather.TuneClouds(weather.Snapshot.clouds);
                 if (FogEffect.Instance != null) FogEffect.Instance.level = FogLevel.None;
                 for (float until = Time.realtimeSinceStartup + 3f; Time.realtimeSinceStartup < until;) yield return null;
-                Debug.Log($"[Capture] hour {setHour}, sun {weather.Snapshot.sunElevation:F0}° up, preset {GameSettings.CurrentGraphicsPreset}, trees {GameSettings.Trees}");
+                Debug.Log($"[Capture] hour {setHour}, sun {weather.Snapshot.sunElevation:F0}° up, preset {GameSettings.CurrentGraphicsPreset}, trees {GameSettings.TreeDensity}");
             }
             // -captureRain Weak|Heavy|Storm (2026-12-11): rain for the views (it needs clouds: -captureClouds Overcast),
             // the ships soaked at once (M14.7, M17.9)

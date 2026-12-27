@@ -130,6 +130,7 @@ Shader "SailingGame/Foliage"
             #include "../SunShadow.hlsl"
 
             TEXTURE2D(_IslandAOTex); SAMPLER(sampler_IslandAOTex);
+            float _WoodsThin;   // IslandGround.hlsl
             float4 _IslandAOParams;
             float4 _IslandMapOrigin;
 
@@ -174,7 +175,7 @@ Shader "SailingGame/Foliage"
                 if (_IslandAOParams.x > 0.0)
                 {
                     float2 foot = float2(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m23) - _IslandMapOrigin.xz;
-                    cover = SAMPLE_TEXTURE2D_LOD(_IslandAOTex, sampler_IslandAOTex, foot * _IslandAOParams.x, 0).b;
+                    cover = SAMPLE_TEXTURE2D_LOD(_IslandAOTex, sampler_IslandAOTex, foot * _IslandAOParams.x, 0).b * (1.0h - (half)_WoodsThin);
                 }
                 half low = 1.0h - saturate((half)v.color.g);
                 o.shade = (half)v.color.r * (1.0h - (half)_FoliageParams.y * saturate(cover * 1.5h) * low * low);
