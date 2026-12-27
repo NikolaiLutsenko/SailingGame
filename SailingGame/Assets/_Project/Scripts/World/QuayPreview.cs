@@ -25,7 +25,7 @@ namespace SailingGame.World
             public string shipClass;
         }
 
-        internal static Transform PlaceDistrict(IslandMap island, Terrain terrain, HarborDistrict plan, float mx, float mz)
+        internal static Transform PlaceDistrict(IslandMap island, LandGround terrain, HarborDistrict plan, float mx, float mz)
         {
             if (terrain == null || island.stoneQuaySegment == null || island.timberPierSegment == null || island.harborFittings == null)
             {
@@ -128,11 +128,11 @@ namespace SailingGame.World
                 var plot = MeasurePlot(terrain, front, rotation * Vector3.right, sea, Mathf.RoundToInt(town.width), Mathf.RoundToInt(town.length));
                 Debug.Log("[Harbor] town ground " + plot.Description);
             }
-            group.transform.SetParent(terrain.transform, true);
+            group.transform.SetParent(island.transform, true);
             return main != null ? main : firstTimber;
         }
 
-        internal static Transform Place(GameObject model, Terrain terrain, Vector3 center, Site site)
+        internal static Transform Place(GameObject model, LandGround terrain, Vector3 center, Site site)
         {
             if (model == null || terrain == null)
             {
@@ -196,7 +196,7 @@ namespace SailingGame.World
             return root;
         }
 
-        static float Ground(Terrain terrain, Vector3 at) => terrain.SampleHeight(at) + terrain.transform.position.y;
+        static float Ground(LandGround terrain, Vector3 at) => terrain.At(at);
 
         readonly struct Plot
         {
@@ -217,7 +217,7 @@ namespace SailingGame.World
                 $"{width} x {depth} m: {low:F1}–{high:F1} m above the sea, max sampled grade {grade:P1}");
         }
 
-        static Plot MeasurePlot(Terrain terrain, Vector3 front, Vector3 right, Vector3 sea, int width, int depth)
+        static Plot MeasurePlot(LandGround terrain, Vector3 front, Vector3 right, Vector3 sea, int width, int depth)
         {
             const int step = 12;
             int halfWidth = width / 2;
@@ -235,7 +235,7 @@ namespace SailingGame.World
             return new Plot(width, depth, low, high, grade);
         }
 
-        static void FindTownPlot(Terrain terrain, Vector3 center, Vector3 right, Vector3 sea, Site site)
+        static void FindTownPlot(LandGround terrain, Vector3 center, Vector3 right, Vector3 sea, Site site)
         {
             // Try the larger footprints first and keep the nearest suitable plot within each footprint.
             foreach (var size in new[] { new Vector2Int(288, 132), new Vector2Int(300, 120), new Vector2Int(240, 120) })
@@ -264,12 +264,11 @@ namespace SailingGame.World
 
         // A cell that touches the rotated rectangle has all its corners within this expanded rectangle.
         // Bounding those samples also bounds every interpolated point on the actual terrain triangles.
-        static float MinimumDepth(Terrain terrain, Vector3 center, Vector3 right, Vector3 sea,
+        static float MinimumDepth(LandGround terrain, Vector3 center, Vector3 right, Vector3 sea,
             float left, float rightEdge, float near, float far, float exitOffset = 0f)
         {
-            var data = terrain.terrainData;
-            var origin = terrain.transform.position;
-            var step = data.heightmapScale;
+            var origin = terrain.Place;
+            var step = new Vector3(terrain.Step, 0f, terrain.Step);
             float boundLeft = left + Mathf.Min(0f, exitOffset), boundRight = rightEdge + Mathf.Max(0f, exitOffset);
             var corners = new[]
             {
@@ -287,24 +286,23 @@ namespace SailingGame.World
             int lowZ = Mathf.FloorToInt((zMin - origin.z) / step.z);
             int highX = Mathf.CeilToInt((xMax - origin.x) / step.x);
             int highZ = Mathf.CeilToInt((zMax - origin.z) / step.z);
-            if (lowX < 0 || lowZ < 0 || highX >= data.heightmapResolution || highZ >= data.heightmapResolution)
+            if (lowX < 0 || lowZ < 0 || highX >= terrain.Samples || highZ >= terrain.Samples)
                 return float.NegativeInfinity;
 
             float marginX = Mathf.Abs(right.x) * step.x + Mathf.Abs(right.z) * step.z;
             float marginZ = Mathf.Abs(sea.x) * step.x + Mathf.Abs(sea.z) * step.z;
             marginX += marginZ * HarborChannel.MaxCenterSlope(exitOffset);
-            float[,] heights = data.GetHeights(lowX, lowZ, highX - lowX + 1, highZ - lowZ + 1);
             float highest = float.NegativeInfinity;
-            for (int z = 0; z < heights.GetLength(0); z++)
-                for (int x = 0; x < heights.GetLength(1); x++)
+            for (int z = 0; z <= highZ - lowZ; z++)
+                for (int x = 0; x <= highX - lowX; x++)
                 {
                     var delta = origin + new Vector3((lowX + x) * step.x, 0, (lowZ + z) * step.z) - center;
                     float along = Vector3.Dot(delta, sea);
                     float across = Vector3.Dot(delta, right) - HarborChannel.CenterOffset(along, exitOffset);
                     if (across >= left - marginX && across <= rightEdge + marginX && along >= near - marginZ && along <= far + marginZ)
-                        highest = Mathf.Max(highest, heights[z, x]);
+                        highest = Mathf.Max(highest, terrain.Sample(lowX + x, lowZ + z));
                 }
-            return float.IsNegativeInfinity(highest) ? float.NegativeInfinity : -(highest * data.size.y + origin.y);
+            return float.IsNegativeInfinity(highest) ? float.NegativeInfinity : -(highest + origin.y);
         }
 
         static void BuildApron(Transform root, Vector3[] shore, Material stone)

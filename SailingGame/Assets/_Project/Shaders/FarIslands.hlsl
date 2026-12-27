@@ -18,6 +18,8 @@ half3 FarSH(half3 n)
 Texture2D<float2> _FarLand;   // the land that has models: height, distance to it, m (FarLand.LandMap); it stands in the world
 float4 _FarLandRect; // xy: its corner, world xz; z: 1 / side; w: the highest, m
 float4 _FarHole;     // the terrain: xy its middle, world xz; z: half the side
+float4 _FarHoleWas;  // the one before it, while the models on the land between them melt away: w how much is left, 1 … 0
+float PastRim(float2 xz, float4 hole) { float2 rim = abs(xz - hole.xy); return max(rim.x, rim.y) - hole.z; }
 float4 _FarInfo;     // x: 1 in use; y: the new one's share; z: the highest slope; w: 1 mirrored in the sea
 
 // How far a layer of the horizon is, about, m (FarLand.Layers)

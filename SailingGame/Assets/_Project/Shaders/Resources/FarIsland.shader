@@ -33,8 +33,11 @@ Shader "Hidden/SailingGame/FarIsland"
             V2F o;
             o.at = TransformObjectToWorld(v.pos);
             // at the terrain's edge down to its ground (the woods' height off), and on under it: no gap to look into
-            float2 rim = abs(o.at.xz - _FarHole.xy);
-            float past = max(rim.x, rim.y) - _FarHole.z;
+            float past = PastRim(o.at.xz, _FarHole);
+            // the window over the world has just moved (_FarHoleWas): whole on both the old land and the new till it has melted
+            float before = _FarHoleWas.w > 0.0 ? PastRim(o.at.xz, _FarHoleWas) : past;
+            bool melts = past < 0.0 && before > 0.0;
+            past = max(past, before);
             if (_FarFlip < 0.5) o.at.y -= 9.0 * (1.0 - max(v.cover.r, max(v.cover.g, v.cover.b))) * saturate(1.0 - past / 100.0) + 0.3 * clamp(-past, 0.0, 100.0);
             float2 off = o.at.xz - _WorldSpaceCameraPos.xz;
             float drop = dot(off, off) / (2.0 * 6360000.0);   // the Earth's curve
@@ -47,12 +50,20 @@ Shader "Hidden/SailingGame/FarIsland"
             o.wet = (half2)v.wet.xz;
             o.pos = TransformWorldToHClip(_FarFlip > 0.5 ? float3(o.at.x, -o.at.y, o.at.z) : o.at);
             o.pos.z = FarDepth(o.pos.z, o.pos.w);
+#if UNITY_REVERSED_Z
+            if (melts) o.pos.z *= 1.02;   // over the terrain that has come there: it melts off it
+#endif
             return o;
         }
 
-        void Cut(float3 at, float under)
+        void Cut(float3 at, float under, float2 pixel)
         {
             float2 off = abs(at.xz - _FarHole.xy);
+            [branch] if (_FarHoleWas.w > 0.0 && _FarFlip < 0.5 && max(off.x, off.y) < _FarHole.z && PastRim(at.xz, _FarHoleWas) > -60.0)
+            {
+                clip(min(at.y + under, _FarHoleWas.w - InterleavedGradientNoise(pixel, 0)));
+                return;
+            }
             // upside down with the terrain's part too
             clip(_FarFlip < 0.5 && max(off.x, off.y) < _FarHole.z - 60.0 ? -1.0 : at.y + under);
         }
@@ -82,7 +93,7 @@ Shader "Hidden/SailingGame/FarIsland"
 
             half4 Lit(V2F i) : SV_Target
             {
-                Cut(i.at, i.under);
+                Cut(i.at, i.under, i.pos.xy);
                 float3 to = _WorldSpaceCameraPos - i.at;
                 float way = length(to);
                 float px = max(length(fwidth(i.at.xz)), 0.01);
@@ -187,7 +198,7 @@ Shader "Hidden/SailingGame/FarIsland"
             }
             half4 Frag(V2F i) : SV_Target
             {
-                Cut(i.at, i.under);
+                Cut(i.at, i.under, i.pos.xy);
                 i.cover = saturate(i.cover);
                 i.wet.x = saturate(i.wet.x);
                 float way = distance(i.at, _WorldSpaceCameraPos);
@@ -225,7 +236,7 @@ Shader "Hidden/SailingGame/FarIsland"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            half Frag(V2F i) : SV_Target { Cut(i.at, i.under); return i.pos.z; }
+            half Frag(V2F i) : SV_Target { Cut(i.at, i.under, i.pos.xy); return i.pos.z; }
             ENDHLSL
         }
         Pass
@@ -234,7 +245,7 @@ Shader "Hidden/SailingGame/FarIsland"
             HLSLPROGRAM
             #pragma vertex Vert
             #pragma fragment Frag
-            half4 Frag(V2F i) : SV_Target { Cut(i.at, i.under); return half4(NormalizeNormalPerPixel(i.n), 0.0h); }
+            half4 Frag(V2F i) : SV_Target { Cut(i.at, i.under, i.pos.xy); return half4(NormalizeNormalPerPixel(i.n), 0.0h); }
             ENDHLSL
         }
     }

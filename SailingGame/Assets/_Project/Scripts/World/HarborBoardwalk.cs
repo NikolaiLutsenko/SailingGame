@@ -10,7 +10,7 @@ namespace SailingGame.World
     {
         const float Step = 4f, Width = 3.2f;
 
-        internal static void Place(Transform parent, Terrain terrain, HarborDistrict plan, float mx, float mz,
+        internal static void Place(Transform parent, LandGround terrain, HarborDistrict plan, float mx, float mz,
                                    GameObject platform, GameObject pile)
         {
             var piers = plan.piers;
@@ -19,7 +19,7 @@ namespace SailingGame.World
             var waiting = new List<int>();
             var water = new List<HarborDistrict.Area>(plan.navigation);
             water.AddRange(plan.Berths());
-            float Ground(Vector3 p) => terrain.SampleHeight(p) + terrain.transform.position.y;
+            float Ground(Vector3 p) => terrain.At(p);
             for (int i = 0; i < piers.Length; i++)
             {
                 var pier = piers[i];

@@ -21,7 +21,7 @@ namespace SailingGame.World
         public const long PlacesLimit = 2L << 30;   // the user's: 2 GB, about 28 places
 
         /// <summary>The files' folder, one for all the copies of the game on the machine. First asked on the main thread (StartPlace).</summary>
-        static string PlacesDir => placesDir ??= Path.Combine(Application.persistentDataPath, "Career", "Places");
+        static string PlacesDir => placesDir ??= Path.GetFullPath(Path.Combine(Application.persistentDataPath, "Career", "Places"));   // whole: compared with the files' own (PlaceUsed)
         static string placesDir;
 
         /// <summary>The next battle takes this square of the world: read from the disk or made, in the background.</summary>
@@ -41,6 +41,7 @@ namespace SailingGame.World
             pending = file != null ? RunAhead(() => BuildGameCached(file, s, Make, p)) : RunAhead(Make);
             takeNext = true;
             placeNext = place;
+            voyageNext = new Voyage { world = world, place = place, st = st, hr = hr, ar = ar, blur = blur, fs = fs, key = key, dir = dir };
             FarIslands.Prepare(world, place, st, pending, i => IslandOf(world, i, st, key, dir));
             Built Make() => BuildPlace(world, place, st, hr, ar, blur, fs, p, key, dir, channel, district, ports);
         }
@@ -80,9 +81,10 @@ namespace SailingGame.World
                 var visible = new List<HarborDistrict>();
                 foreach (var district in b.harbors)
                 {
-                    var quay = QuayPreview.PlaceDistrict(this, terrain, district, mx, mz);
+                    var quay = QuayPreview.PlaceDistrict(this, Land, district, mx, mz);
                     if (quay == null) continue;
                     harborModels.Add(district.portId, quay);
+                    harborPlans[district.portId] = district;
                     visible.Add(district);
                 }
                 if (visible.Count > 0) SetHarborSurf(visible, mx, mz);
@@ -105,6 +107,7 @@ namespace SailingGame.World
                     Destroy(group);
                 }
             harborModels.Clear();
+            harborPlans.Clear();
             ClearHarborSurf();
         }
 
@@ -133,6 +136,8 @@ namespace SailingGame.World
         {
             var m = Map;
             if (m == null) return false;
+            x -= Offset.x;
+            z -= Offset.z;
             float h = m.size * 0.5f - SeaFromRim;
             x = Mathf.Clamp(x, -h, h);
             z = Mathf.Clamp(z, -h, h);
@@ -165,8 +170,8 @@ namespace SailingGame.World
                         at = k;
                     }
                 if (at < 0) continue;
-                x = m.WorldX(at % n);
-                z = m.WorldZ(at / n);
+                x = m.WorldX(at % n) + Offset.x;
+                z = m.WorldZ(at / n) + Offset.z;
                 return true;
             }
             return false;
@@ -182,7 +187,7 @@ namespace SailingGame.World
 
         static Built BuildPlace(WorldData world, WorldPlace place, MapGenSettings st, int hr, int ar, int blur, IslandFlora.Settings? fs,
                                 BuildProgress p, string key, string dir, HarborChannel? channel = null, HarborDistrict district = null,
-                                List<Port> ports = null)
+                                List<Port> ports = null, Dictionary<int, HarborDistrict> known = null)
         {
             float done = 0f, all = WorldTerrain.IslandsIn(world, place, st).Count;
             float mx = WorldTerrain.X(place, st), mz = WorldTerrain.Z(place, st);
@@ -206,6 +211,12 @@ namespace SailingGame.World
                     bool Safe(HarborDistrict plan) => plan.CanGrade(mx, mz, map.origin, step, res, Grid);
                     foreach (var port in ports)
                     {
+                        if (known != null && known.TryGetValue(port.id, out var stands))   // built already in the window she comes from
+                        {
+                            stands.GradeTerrain(map, heights, min, span, mx, mz);
+                            districts.Add(stands);
+                            continue;
+                        }
                         var plan = HarborPlanner.WantsLarge(world, port) ? HarborPlanner.Fit(map, mx, mz, port, true, Ground, Safe) : null;
                         plan ??= HarborPlanner.Fit(map, mx, mz, port, false, Ground, Safe);
                         plan ??= HarborPlanner.Fit(map, mx, mz, port, false, Ground, Safe, landingOnly: true);
@@ -236,11 +247,19 @@ namespace SailingGame.World
             return built;
         }
 
+        static string IslandFile(WorldData world, int index, string key, string dir) =>
+            key != null ? Path.Combine(dir, $"island_{HashOf(key, world, new List<int> { index }, ""):x16}.map") : null;
+
         /// <summary>Worker thread: one island from its file, or made and written.</summary>
         static MapData IslandOf(WorldData world, int index, MapGenSettings st, string key, string dir)
         {
+            lock (gates.GetOrAdd(index, _ => new object())) return IslandAlone(world, index, st, key, dir);
+        }
+
+        static MapData IslandAlone(WorldData world, int index, MapGenSettings st, string key, string dir)
+        {
             var t = Stopwatch.StartNew();
-            string file = key != null ? Path.Combine(dir, $"island_{HashOf(key, world, new List<int> { index }, ""):x16}.map") : null;
+            string file = IslandFile(world, index, key, dir);
             int seed = WorldTerrain.SeedOf(world);
             if (file != null && File.Exists(file))
             {

@@ -303,7 +303,7 @@ namespace SailingGame.MapGen
         {
             foreach (var isle in isles.Values)
             {
-                if (isle.Inside(hole) || isle.From(hole) >= ModelReach) continue;
+                if (isle.noise != null || isle.Inside(hole) || isle.From(hole) >= ModelReach) continue;   // it stands in the world: once is enough
                 var t = new float[isle.res * isle.res]; var noise = new float[isle.res * isle.res];
                 Parallel.For(0, isle.res, MapThreads.Options, j =>
                 {

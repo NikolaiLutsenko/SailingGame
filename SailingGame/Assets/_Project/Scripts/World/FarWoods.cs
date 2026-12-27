@@ -162,7 +162,7 @@ namespace SailingGame.World
                             // the bushes of a wood lie under it: last, seen only where no tree covers them
                             float place = it.share > 0 ? it.share / 256f : bush && s == 0 ? 0.985f : (float)rnd.NextDouble() * 0.95f;
                             Put(it.proto, it.x - map.origin - b % side * Block + bi * Block, it.z - map.origin - b / side * Block + bj * Block, 0.4f,
-                                it.scale * IslandFlora.SizeOf(q, it.proto), Quaternion.Euler(it.tiltX, it.yaw, it.tiltZ), place);
+                                it.scale * IslandFlora.SizeOf(it.id, it.proto), Quaternion.Euler(it.tiltX, it.yaw, it.tiltZ), place);
                         }
                     }
                 cmd.GenerateMips(age);

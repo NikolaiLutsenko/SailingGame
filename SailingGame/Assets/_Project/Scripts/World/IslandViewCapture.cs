@@ -274,7 +274,7 @@ namespace SailingGame.World
                 // #336: -terrainBench - the land alone, in flight from 2 km off to over it and part by part (PerfSweep.Terrain.cs)
                 else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-terrainBench") >= 0)
                 {
-                    var land = FindFirstObjectByType<Terrain>();
+                    var land = IslandMap.Instance != null ? IslandMap.Instance.Land : null;
                     if (land != null && FindIsland(land, out Vector3 centre, out _, out Vector3 shore, out _))
                         yield return sweep.TerrainBench(land, shore, centre, Arg("-captureTag", "terrain"));
                 }
@@ -283,7 +283,7 @@ namespace SailingGame.World
                 // N m off the shore and 0.6 N up
                 else if (sweep != null && Arg("-sweepIsland", "") != "")
                 {
-                    var land = FindFirstObjectByType<Terrain>();
+                    var land = IslandMap.Instance != null ? IslandMap.Instance.Land : null;
                     if (land != null && FindIsland(land, out Vector3 centre, out float radius, out Vector3 shore, out Vector3 outward))
                     {
                         var views = new List<(string, SailingGame.CameraControl.CameraPose)>();
@@ -292,7 +292,7 @@ namespace SailingGame.World
                             bool air = text.StartsWith("a");
                             if (!float.TryParse(air ? text.Substring(1) : text, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float far)) continue;
                             Vector3 at = shore + outward * far;
-                            float ground = Mathf.Max(0f, land.SampleHeight(at) + land.transform.position.y);
+                            float ground = Mathf.Max(0f, land.At(at));
                             at.y = ground + (air ? far * 0.6f : 8f);
                             Vector3 look = new Vector3(centre.x, air ? centre.y : Mathf.Max(centre.y, 15f), centre.z);
                             views.Add((air ? $"air{far:F0}m" : $"deck{far:F0}m", new SailingGame.CameraControl.CameraPose(at, Quaternion.LookRotation(look - at, Vector3.up), 60f)));
@@ -306,7 +306,7 @@ namespace SailingGame.World
                             yield return sweep.IslandFlight(off =>
                             {
                                 Vector3 at = shore + outward * off;
-                                at.y = Mathf.Max(0f, land.SampleHeight(at) + land.transform.position.y) + 8f;
+                                at.y = Mathf.Max(0f, land.At(at)) + 8f;
                                 return new SailingGame.CameraControl.CameraPose(at, Quaternion.LookRotation(new Vector3(centre.x, Mathf.Max(centre.y, 15f), centre.z) - at, Vector3.up), 60f);
                             }, shots);
                     }
@@ -380,7 +380,7 @@ namespace SailingGame.World
                 else if (f[1].Trim().StartsWith("w"))   // #354: "w x y z", the world's place: the same from any square that holds it
                 {
                     at = N(f[1].Trim().Substring(1).Trim());
-                    at[0] -= IslandMap.Instance.Map.noiseX; at[2] -= IslandMap.Instance.Map.noiseZ;
+                    at[0] -= IslandMap.Instance.Map.noiseX - IslandMap.Instance.Offset.x; at[2] -= IslandMap.Instance.Map.noiseZ - IslandMap.Instance.Offset.z;
                 }
                 else at = N(f[1].Replace("+", ""));
                 if (there) { at[0] += ship.x; at[2] += ship.z; turn[1] += land; }
@@ -424,16 +424,17 @@ namespace SailingGame.World
                 // -voyageFarOver (#333): once more with the far islands' models on the terrain's place
                 if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyageFarOver") >= 0)
                 {
-                    var land2 = FindFirstObjectByType<Terrain>();
-                    land2.drawHeightmap = false;
+                    var land2 = IslandMap.Instance.Land;
+                    land2.Drawn = false;
                     IslandFlora.SweepHidden = FarIslands.SweepOver = true;
                     yield return Stay(Vector3.zero, 0.5f, 3);
                     Write(f[0].Trim() + "_far");
-                    land2.drawHeightmap = true;
+                    land2.Drawn = true;
                     IslandFlora.SweepHidden = FarIslands.SweepOver = false;
                 }
                 var piece = IslandMap.Instance.Map;
-                Debug.Log(System.FormattableString.Invariant($"[Capture] {f[0].Trim()}: world {at[0] + piece.noiseX:F2} {at[1]:F2} {at[2] + piece.noiseZ:F2}, turned {turn[0]:F2} {turn[1]:F2}"));
+                Vector3 lies = IslandMap.Instance.Offset;
+                Debug.Log(System.FormattableString.Invariant($"[Capture] {f[0].Trim()}: world {at[0] - lies.x + piece.noiseX:F2} {at[1]:F2} {at[2] - lies.z + piece.noiseZ:F2}, turned {turn[0]:F2} {turn[1]:F2}"));
             }
         }
 
@@ -519,13 +520,6 @@ namespace SailingGame.World
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyagePlay") >= 0) yield break;
             GameTime.Hold(this);
             Debug.Log("[Capture] runs without the focus");
-            // #353: -tileBench - the land by tiles, sailed past (PerfSweep.Tiles.cs)
-            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-tileBench") >= 0)
-            {
-                yield return sweep.TileBench(IslandMap.Instance.Land, IslandMap.Instance.Map, Arg("-voyageAt", "") == "group");
-                GameTime.Release(this);
-                yield break;
-            }
             // -voyageFog Light|Heavy: the sea's fog and the land's vapour
             if (FogEffect.Instance != null && System.Enum.TryParse(Arg("-voyageFog", ""), out FogLevel thick)) FogEffect.Instance.level = thick;
             Vector3 at = ship.position;
@@ -533,7 +527,7 @@ namespace SailingGame.World
             if (quaySite != null)
             {
                 var islandMap = IslandMap.Instance;
-                var terrain = FindFirstObjectByType<Terrain>();
+                var terrain = islandMap.Land;
                 var quay = quaySite.district == null
                     ? QuayPreview.Place(islandMap.quayPreviewModel, terrain, new Vector3(quaySite.x - mx, 0f, quaySite.z - mz), quaySite)
                     : QuayPreview.PlaceDistrict(islandMap, terrain, quaySite.district, mx, mz);
@@ -672,7 +666,7 @@ namespace SailingGame.World
 
         IEnumerator Run()
         {
-            var terrain = FindFirstObjectByType<Terrain>();
+            var terrain = IslandMap.Instance != null ? IslandMap.Instance.Land : null;
             var main = Camera.main;
             if (terrain == null || main == null) { Say("Фото островів: немає терену або камери"); yield break; }
             if (!FindIsland(terrain, out Vector3 centre, out float radius, out Vector3 shore, out Vector3 outward))
@@ -734,7 +728,7 @@ namespace SailingGame.World
                     for (float r = 0f; r <= radius + 400f; r += 8f)
                     {
                         var p = centre + dirA * r;
-                        sb.Append(' ').Append((terrain.SampleHeight(p) + terrain.transform.position.y).ToString("F1"));
+                        sb.Append(' ').Append((terrain.At(p)).ToString("F1"));
                     }
                     Debug.Log(sb.ToString());
                 }
@@ -764,7 +758,7 @@ namespace SailingGame.World
             go.tag = "MainCamera";
 
             Vector3 side = Vector3.Cross(Vector3.up, outward);
-            float Ground(Vector3 p) => Mathf.Max(0f, terrain.SampleHeight(p) + terrain.transform.position.y);
+            float Ground(Vector3 p) => Mathf.Max(0f, terrain.At(p));
             Vector3 At(Vector3 p, float above) { p.y = Ground(p) + above; return p; }
             Vector3 inland = centre - outward * radius * 0.25f;
             var sunLight = RenderSettings.sun;
@@ -903,15 +897,15 @@ namespace SailingGame.World
                 }
             }
             // -captureNoInstancing: the terrain drawn the classic way (diagnostics of its normals)
-            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoInstancing") >= 0) terrain.drawInstanced = false;
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoInstancing") >= 0 && terrain.Whole != null) terrain.Whole.drawInstanced = false;
             // -captureNoLand: the terrain hidden (to tell what draws over the land)
-            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoLand") >= 0) terrain.drawHeightmap = false;
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureNoLand") >= 0) terrain.Drawn = false;
             // -captureFlatLand: the terrain layers without their normal maps (diagnostics)
-            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureFlatLand") >= 0)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureFlatLand") >= 0 && terrain.Whole != null)
             {
-                var ls = terrain.terrainData.terrainLayers;
+                var ls = terrain.Whole.terrainData.terrainLayers;
                 for (int i = 0; i < ls.Length; i++) { var c = Instantiate(ls[i]); c.normalMapTexture = null; ls[i] = c; }
-                terrain.terrainData.terrainLayers = ls;
+                terrain.Whole.terrainData.terrainLayers = ls;
             }
             int n = 0;
             foreach (var (name, eye0, at) in views)
@@ -1159,11 +1153,10 @@ namespace SailingGame.World
         /// The biggest land on the terrain (its land cells nearest to the heaviest one), its centre and radius, and a
         /// shore point: from the centre along the longest open way out (where the island ends nearest).
         /// </summary>
-        static bool FindIsland(Terrain t, out Vector3 centre, out float radius, out Vector3 shore, out Vector3 outward)
+        static bool FindIsland(LandGround t, out Vector3 centre, out float radius, out Vector3 shore, out Vector3 outward)
         {
             const int N = 160;
-            var pos = t.transform.position;
-            var size = t.terrainData.size;
+            Vector3 pos = t.Place, size = t.Size;
             float step = size.x / N;
             var land = new bool[N * N];
             int count = 0;
@@ -1171,7 +1164,7 @@ namespace SailingGame.World
                 for (int i = 0; i < N; i++)
                 {
                     var p = new Vector3(pos.x + (i + 0.5f) * step, 0f, pos.z + (j + 0.5f) * size.z / N);
-                    if (t.SampleHeight(p) + pos.y > 1f) { land[j * N + i] = true; count++; }
+                    if (t.At(p) > 1f) { land[j * N + i] = true; count++; }
                 }
             centre = shore = outward = Vector3.zero; radius = 0f;
             if (count == 0) return false;
@@ -1215,7 +1208,7 @@ namespace SailingGame.World
             float cx = (float)(sx / bestSize), cz = (float)(sz2 / bestSize);
             centre = new Vector3(pos.x + (cx + 0.5f) * step, 0f, pos.z + (cz + 0.5f) * size.z / N);
             radius = Mathf.Max(400f, Mathf.Sqrt(bestSize / Mathf.PI) * step);
-            centre.y = Mathf.Max(0f, t.SampleHeight(centre) + pos.y) * 0.5f;
+            centre.y = Mathf.Max(0f, t.At(centre)) * 0.5f;
 
             // the shore: the direction where the land ends soonest (a facing coast), walked out from the centre
             float bestD = float.MaxValue;
@@ -1226,7 +1219,7 @@ namespace SailingGame.World
                 for (float d = 50f; d < radius * 3f; d += 25f)
                 {
                     var p = new Vector3(centre.x, 0f, centre.z) + dir * d;
-                    if (t.SampleHeight(p) + pos.y > 0.5f) continue;
+                    if (t.At(p) > 0.5f) continue;
                     if (d < bestD) { bestD = d; outward = dir; shore = p; }
                     break;
                 }

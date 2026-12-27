@@ -100,6 +100,11 @@ namespace SailingGame.UI
                 v => { World.IslandMap.MeshErrorTry = v; World.IslandMap.Instance?.ApplyPixelError(); }),
             new Binding("woods.from", "Ліс: перші дерева з, м", "slider", 4500f, 9000f, () => World.IslandFlora.WoodsFrom, v => World.IslandFlora.WoodsFrom = v),
             new Binding("woods.full", "Ліс: повний до, м", "slider", 1500f, 4500f, () => World.IslandFlora.WoodsFull, v => World.IslandFlora.WoodsFull = v),
+            new Binding("stream.on", "Світ довантажується на ходу", "toggle", 0f, 1f, () => World.IslandMap.Streaming ? 1f : 0f, v => World.IslandMap.Streaming = v > 0.5f),
+            new Binding("stream.limit", "Довантаження: межа на кадр, мс", "slider", 0.5f, 10f, () => World.IslandMap.FrameLimit, v => World.IslandMap.FrameLimit = v),
+            new Binding("stream.edge", "Довантаження: без межі ближче до краю ніж, м", "slider", 0f, 3500f, () => World.IslandMap.NoLimitUnder, v => World.IslandMap.NoLimitUnder = v),
+            new Binding("stream.melt", "Модель острова тане в терен, с", "slider", 0f, 10f, () => World.FarIslands.MeltFor, v => World.FarIslands.MeltFor = v),
+            new Binding("stream.grow", "Ліс на новій землі виростає за, с", "slider", 0f, 60f, () => World.IslandFlora.GrowFor, v => World.IslandFlora.GrowFor = v),
             new Binding("ground.distance", "Відстань біля курсора", "toggle", 0f, 1f, () => World.GroundBake.ShowDistance ? 1f : 0f, v => World.GroundBake.ShowDistance = v > 0.5f),
             new Binding("wind.speed", "Швидкість вітру, м/с", "slider", 0f, 25f, ReadWindSpeed, ApplyWindSpeed)
         }.ToArray();

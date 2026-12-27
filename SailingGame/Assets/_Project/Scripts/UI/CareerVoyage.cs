@@ -27,7 +27,18 @@ namespace SailingGame.UI
 
         /// <summary>The island's terrain is there and the career's ship is over it: she goes between it and the map with nothing loaded.</summary>
         internal static bool Kept => instance != null && instance.ship != null && instance.ship.Fighting &&
-            Mathf.Max(Mathf.Abs(instance.PlaceX), Mathf.Abs(instance.PlaceZ)) < instance.half;
+            instance.OffMiddle(instance.PlaceX, instance.PlaceZ) < instance.half && Mathf.Max(Mathf.Abs(instance.PlaceX), Mathf.Abs(instance.PlaceZ)) < SceneReach;
+
+        /// <summary>Farther than this from the scene's zero the numbers get coarse (≈ 2 mm there): from the map she comes back into a
+        /// scene made anew about her, m.</summary>
+        const float SceneReach = 20000f;
+
+        /// <summary>From the middle of the window over the world to a place in the scene, along the farther axis, m.</summary>
+        float OffMiddle(float x, float z)
+        {
+            Vector3 middle = IslandMap.Instance != null ? IslandMap.Instance.Offset : Vector3.zero;
+            return Mathf.Max(Mathf.Abs(x - middle.x), Mathf.Abs(z - middle.z));
+        }
 
         // the career's place in the scene, m
         float PlaceX => (float)(career.x - middleX);
@@ -149,6 +160,7 @@ namespace SailingGame.UI
             v.middleZ = WorldTerrain.Z(career.Place, st);
             v.half = IslandMap.Instance.Map.size * 0.5f;
             v.resumed = resumed;
+            IslandMap.Instance.Follow(ship.transform);
             v.weatherAt = career.time;
             FarIslands.Begin(career.Place, st);
         }
@@ -188,7 +200,7 @@ namespace SailingGame.UI
         }
 
         /// <summary>From the rim of the terrain, m.</summary>
-        float ToEdge => half - Mathf.Max(Mathf.Abs(ship.transform.position.x), Mathf.Abs(ship.transform.position.z));
+        float ToEdge => half - OffMiddle(ship.transform.position.x, ship.transform.position.z);
 
         static bool WindowOver => GameMenu.IsOpen || SettingsWindow.IsOpen || StatsWindow.IsOpen || WeatherOverlay.Typing;
 
@@ -235,6 +247,7 @@ namespace SailingGame.UI
             Vector3 p = ship.transform.position, bow = Bow;
             career.x = middleX + p.x;
             career.z = middleZ + p.z;
+            if (IslandMap.Instance != null && IslandMap.Instance.PlaceNow is WorldPlace now) career.Place = now;   // the window goes with her (#347)
             career.heading = Mathf.Repeat(Mathf.Atan2(bow.x, bow.z) * Mathf.Rad2Deg, 360f);
             weatherAt = career.time += seconds / 86400.0;
             career.sails = sails != null ? sails.Tier : 0;

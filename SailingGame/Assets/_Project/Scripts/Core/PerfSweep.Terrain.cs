@@ -25,7 +25,7 @@ namespace SailingGame.Core
         static readonly int CutId = Shader.PropertyToID("_TerrainCut"), LitCutId = Shader.PropertyToID("_TerrainLitCut"),
             FlatCutId = Shader.PropertyToID("_TerrainFlatCut"), OffId = Shader.PropertyToID("_TerrainOff");
 
-        public IEnumerator TerrainBench(Terrain land, Vector3 shore, Vector3 centre, string tag)
+        internal IEnumerator TerrainBench(LandGround land, Vector3 shore, Vector3 centre, string tag)
         {
             var cam = FindFirstObjectByType<CameraControl.ShipCamera>();
             if (cam == null) { Debug.Log("[Perf] terrain bench: no camera"); yield break; }
@@ -60,7 +60,7 @@ namespace SailingGame.Core
             liveEnd = Time.realtimeSinceStartup + 8f;
             yield return Wait(8f);   // the sky and the textures settle
             var w = Weather.WeatherSystem.Instance;
-            monitor.Note(FormattableString.Invariant($"=== terrain bench {tag}: {SystemInfo.graphicsDeviceType}, {Screen.width}x{Screen.height}, preset aa {QualitySettings.antiAliasing}, pixel error {land.heightmapPixelError:F0}, trees {GameSettings.TreeDensity}, sun {(w != null ? w.Snapshot.sunElevation : 0f):F0} deg, clouds {(w != null && w.Selection.cloudiness != null ? w.Selection.cloudiness.name : "?")}, shore {shore.x:F0},{shore.z:F0}, inland {inland.x:F2},{inland.z:F2} ==="));
+            monitor.Note(FormattableString.Invariant($"=== terrain bench {tag}: {SystemInfo.graphicsDeviceType}, {Screen.width}x{Screen.height}, preset aa {QualitySettings.antiAliasing}, pixel error {land.PixelError:F0}, trees {GameSettings.TreeDensity}, sun {(w != null ? w.Snapshot.sunElevation : 0f):F0} deg, clouds {(w != null && w.Selection.cloudiness != null ? w.Selection.cloudiness.name : "?")}, shore {shore.x:F0},{shore.z:F0}, inland {inland.x:F2},{inland.z:F2} ==="));
 
             if (only == "turn")
             {
@@ -245,13 +245,13 @@ namespace SailingGame.Core
         }
 
         /// <summary>The camera's height at each metre of the way: over the highest ground within 60 m, smoothed.</summary>
-        static float[] Heights(Terrain land, Vector3 shore, Vector3 inland, float sea)
+        static float[] Heights(LandGround land, Vector3 shore, Vector3 inland, float sea)
         {
             const int Reach = 60;
             int n = (int)(WayMarks[WayMarks.Length - 1] - WayMarks[0]) + 2;
             var ground = new float[n + 4 * Reach];
             for (int i = 0; i < ground.Length; i++)
-                ground[i] = Mathf.Max(sea, land.SampleHeight(shore + inland * (WayMarks[0] + i - 2 * Reach)) + land.transform.position.y);
+                ground[i] = Mathf.Max(sea, land.At(shore + inland * (WayMarks[0] + i - 2 * Reach)));
             var top = new float[n + 2 * Reach];
             for (int i = 0; i < top.Length; i++)
                 for (int k = 0; k <= 2 * Reach; k++) top[i] = Mathf.Max(k == 0 ? float.MinValue : top[i], ground[i + k]);
@@ -271,25 +271,25 @@ namespace SailingGame.Core
 
         Action MakeLandFlat()
         {
-            var land = Terrain.activeTerrain;
+            var land = IslandMap.Instance != null ? IslandMap.Instance.Land : null;
             if (!FlatLandAsked || land == null) return null;
             bool bake = GroundBake.On;
-            var cast = land.shadowCastingMode;
+            bool cast = land.Casts;
             GroundBake.On = false;
-            land.shadowCastingMode = ShadowCastingMode.Off;
+            land.Casts = false;
             Shader.SetGlobalVector(LitCutId, new Vector4(0f, 0f, -1f));
             FlatLand.On = true;
             monitor.Note($"=== flat land: one colour, no baking, casts no shadow (before: {cast}) ===");
             return () =>
             {
                 GroundBake.On = bake;
-                land.shadowCastingMode = cast;
+                land.Casts = cast;
                 Shader.SetGlobalVector(LitCutId, Vector4.zero);
                 FlatLand.On = false;
             };
         }
 
-        static List<Step> Whole(Terrain land, float sea)
+        static List<Step> Whole(LandGround land, float sea)
         {
             // which part is cut from a pass: x × (height − sea) + z under zero is not drawn
             Vector4 above = new Vector4(1f, sea), below = new Vector4(-1f, sea), none = new Vector4(0f, 0f, -1f);
@@ -298,7 +298,7 @@ namespace SailingGame.Core
                 foreach (int id in new[] { CutId, LitCutId, FlatCutId }) Shader.SetGlobalVector(id, Vector4.zero);
                 Shader.SetGlobalFloat(OffId, 0f);
                 FlatLand.On = false;
-                land.drawHeightmap = true;
+                land.Drawn = true;
             }
             Step Flat(string name, Vector4 lit, Vector4 flat) => new Step
             {
@@ -310,7 +310,7 @@ namespace SailingGame.Core
             return new List<Step>
             {
                 full,
-                new Step { name = "noLand", off = () => land.drawHeightmap = false, on = Back },
+                new Step { name = "noLand", off = () => land.Drawn = false, on = Back },
                 new Step { name = "noAbove", off = () => Shader.SetGlobalVector(CutId, below), on = Back },
                 new Step { name = "noBelow", off = () => Shader.SetGlobalVector(CutId, above), on = Back },
                 Flat("flatAbove", below, above),
@@ -321,7 +321,7 @@ namespace SailingGame.Core
             };
         }
 
-        static List<Step> BakedParts(Terrain land, float sea)
+        static List<Step> BakedParts(LandGround land, float sea)
         {
             var list = Whole(land, sea);
             list.RemoveAll(v => v.name == "baked" || v.name.StartsWith("full"));
@@ -343,17 +343,17 @@ namespace SailingGame.Core
             // measured once already, under 0.5 ms each (or, as the prepass, a gain): the run stays short
             var known = new[] { "noAbove", "wallCheck", "treeSpots", "fog", "needPass", "prepass", "mesh3xCoarser", "islandMirror", "noBelow", "flatAbove", "flatBelow", "flatAll", "pagesRead", "lightFog", "aniso4", "aniso2", "seabedCut", "castShadows" };
             list.RemoveAll(v => Array.IndexOf(known, v.name) >= 0);
-            var m = land.materialTemplate;
+            var m = land.Material;
             foreach (var pass in new string[0])
                 list.Add(new Step { name = pass, off = () => m.SetShaderPassEnabled(pass, false), on = () => m.SetShaderPassEnabled(pass, true) });
             return list;
         }
 
-        static List<Step> Parts(Terrain land)
+        static List<Step> Parts(LandGround land)
         {
             var list = new List<Step>();
             void Bit(string name, int bits) => list.Add(new Step { name = name, off = () => Shader.SetGlobalFloat(OffId, bits), on = () => Shader.SetGlobalFloat(OffId, 0f) });
-            var m = land.materialTemplate;
+            var m = land.Material;
             Bit("sideProjections", 1);
             Bit("thirdLayer", 2);
             Bit("tileVariants", 4);
@@ -371,12 +371,12 @@ namespace SailingGame.Core
                 Vector4 was = m.GetVector("_Foreign");
                 list.Add(new Step { name = "foreignRock", off = () => m.SetVector("_Foreign", Vector4.zero), on = () => m.SetVector("_Foreign", was) });
             }
-            list.Add(new Step { name = "land", off = () => land.drawHeightmap = false, on = () => land.drawHeightmap = true });
+            list.Add(new Step { name = "land", off = () => land.Drawn = false, on = () => land.Drawn = true });
             list.Add(new Step { name = "prepass", off = () => TerrainPrepass.On = false, on = () => TerrainPrepass.On = true });
-            var cast = land.shadowCastingMode;
-            list.Add(new Step { name = "castShadows", off = () => land.shadowCastingMode = ShadowCastingMode.Off, on = () => land.shadowCastingMode = cast });
-            float error = land.heightmapPixelError;
-            list.Add(new Step { name = "mesh3xCoarser", off = () => land.heightmapPixelError = error * 3f, on = () => land.heightmapPixelError = error });
+            bool cast = land.Casts;
+            list.Add(new Step { name = "castShadows", off = () => land.Casts = false, on = () => land.Casts = cast });
+            float error = land.PixelError;
+            list.Add(new Step { name = "mesh3xCoarser", off = () => land.PixelError = error * 3f, on = () => land.PixelError = error });
             Vector4 seabed = Shader.GetGlobalVector("_SeabedCut");
             list.Add(new Step { name = "seabedCut", off = () => Shader.SetGlobalVector("_SeabedCut", new Vector4(seabed.x, seabed.y, 0f, 0f)), on = () => Shader.SetGlobalVector("_SeabedCut", seabed) });
             list.Add(new Step { name = "islandMirror", off = () => GameSettings.ApplyIslandMirror(0), on = () => GameSettings.ApplyIslandMirror(GameSettings.IslandMirror) });

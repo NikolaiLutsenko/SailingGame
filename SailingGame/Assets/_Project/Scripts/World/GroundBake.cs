@@ -28,8 +28,6 @@ namespace SailingGame.World
         const int PerFrameAtFirst = 32, NeedShrink = 8, NeedEvery = 2;
         /// <summary>A page left out by so many answers is out of sight, however seldom the dice name it (Gone).</summary>
         const int MissesAtMost = 24;
-        /// <summary>The Terrain keeps its heights as 0…32766 of 65535.</summary>
-        const float HeightUnit = 65535f / 32766f;
 
         /// <summary>
         /// The pages held, by the player's setting: 1024 (160 MB), or twice as many (the user, 2026-12-26: by the shore a frame asks for
@@ -135,10 +133,10 @@ namespace SailingGame.World
         {
             Shader.SetGlobalFloat(EasyId, SeabedEasy);
             var map = IslandMap.Instance;
-            var land = map != null && map.Map != null && map.Map.ice == null ? map.Land : null;
+            var land = map != null ? map.Land : null;
             var cam = Camera.main;
             // a material without the pass: the plain URP terrain (-terrainLegacy)
-            bool on = On && land != null && cam != null && land.gameObject.activeInHierarchy && land.materialTemplate != null && land.materialTemplate.FindPass("GroundBake") >= 0;
+            bool on = On && land != null && cam != null && land.Active && land.Material != null && land.Material.FindPass("GroundBake") >= 0;
             if (!on)
             {
                 if (wasOn) Shader.SetGlobalVector(InfoId, Vector4.zero);
@@ -152,13 +150,13 @@ namespace SailingGame.World
             if (picture != pictured || thin != thinned) { pictured = picture; thinned = thin; stale = true; }
             Make();
             if (!squareA.IsCreated()) stale = true;   // lost with the device
-            float size = land.terrainData.size.x;
-            if (stale) Clear(size);
+            if (stale) Clear(land.Size.x, map.Corner);
             // a frame held back by the limit has time to spare
             int cap = QualitySettings.vSyncCount > 0 ? 0 : Application.targetFrameRate;
             bool idle = cap > 0 && cap < 60 && Time.unscaledDeltaTime < 1.1f / cap;
             busy = lacking.Count > 0 && shortOf > 0.02f ? 1f : Mathf.Max(0f, busy - Time.unscaledDeltaTime * 2f);
-            Bake(land, roots > 0 ? PerFrameAtFirst : idle ? Pace * 60 / cap : Pace);
+            Bake(land, roots > 0 ? moved ? roots : PerFrameAtFirst : idle ? Pace * 60 / cap : Pace);
+            if (roots == 0) moved = false;
             Lacking = lacking.Count;
             if (changed) WriteTable();
             if (a.anisoLevel != Aniso) a.anisoLevel = b.anisoLevel = Aniso;
@@ -166,6 +164,7 @@ namespace SailingGame.World
             Shader.SetGlobalFloat(NowId, Clock);
             Shader.SetGlobalVector(TallId, new Vector2(1f / AtlasSide, (float)Across / (Pages * Square)));
             Shader.SetGlobalFloat(BusyId, HardEdges ? 0f : busy);
+            Shader.SetGlobalVectorArray(FromId, from);
             Shader.SetGlobalTexture(AId, a);
             Shader.SetGlobalTexture(BId, b);
             Shader.SetGlobalVector(InfoId, new Vector4(roots == 0 ? 1f : 0f, Finest, coarser, ShowLive ? 1f : 0f));
@@ -216,8 +215,9 @@ namespace SailingGame.World
         }
 
         /// <summary>Nothing baked; first the coarsest level from above, all of the map: it is always held, so there is something to show everywhere.</summary>
-        void Clear(float size)
+        void Clear(float size, (double x, double z) corner)
         {
+            Anchor(corner);
             stale = false;
             where.Clear();
             lacking.Clear();
@@ -226,19 +226,88 @@ namespace SailingGame.World
             coarser = 0f;
             crowded = roomy = refused = 0;
             changed = true;
-            int across = Mathf.CeilToInt(size / (Texel(Levels - 1) * Square));
-            for (int z = 0; z < across; z++)
-                for (int x = 0; x < across; x++) lacking[Key(Levels - 1, Top, x, 0, z)] = int.MaxValue;
-            roots = lacking.Count;
+            WantRoots(size);
             Debug.Log($"[Ground] baked anew: {Pages} pages of {Square}², {Finest}…{Texel(Levels - 1)} m a texel, {2L * Pages * Square * Square * 5 / 4 >> 20} MB");
         }
+
+        /// <summary>The coarsest level from above, wherever it is not there yet.</summary>
+        void WantRoots(float size)
+        {
+            Vector4 o = from[Levels - 1];
+            float cube = Texel(Levels - 1) * Square;
+            int x1 = Mathf.CeilToInt((size + o.x) / cube), z1 = Mathf.CeilToInt((size + o.y) / cube);
+            roots = 0;
+            for (int z = 0; z < z1; z++)
+                for (int x = 0; x < x1; x++)
+                {
+                    uint key = KeyAt(Levels - 1, Top, x, 0, z);
+                    if (where.ContainsKey(key)) continue;
+                    lacking[key] = int.MaxValue;
+                    roots++;
+                }
+        }
+
+        // ---- the pages lie in the world, not on the window over it (#347): the window's corner within its first page, m, and that
+        // page's number, by levels. A battle map: 0
+        readonly Vector4[] from = new Vector4[Levels];
+        static readonly int FromId = Shader.PropertyToID("_GroundFrom");
+
+        void Anchor((double x, double z) corner)
+        {
+            for (int l = 0; l < Levels; l++)
+            {
+                double cube = Texel(l) * Square, x = Math.Floor(corner.x / cube), z = Math.Floor(corner.z / cube);
+                from[l] = new Vector4((float)(corner.x - x * cube), (float)(corner.z - z * cube), (long)x & 1023, (long)z & 1023);
+            }
+        }
+
+        /// <summary>The window over the world has moved: what it still shows stays baked.</summary>
+        /// <param name="changed">parts of the new window with other ground than before, m from its corner</param>
+        internal static void Moved(float size, (double x, double z) corner, List<Rect> changed)
+        {
+            var g = instance;
+            if (g == null || g.stale || !g.wasOn) return;
+            g.Anchor(corner);
+            int gone = 0;
+            for (int p = 0; p < g.Pages; p++)
+            {
+                uint key = g.holds[p];
+                if (key == 0u) continue;
+                float cube = Texel(LevelOf(key)) * Square, rim = cube * Rim / Square;
+                Vector3 c = g.CornerOf(key);
+                var on = new Rect(c.x - rim, c.z - rim, cube + 2f * rim, cube + 2f * rim);
+                bool stays = on.xMax > 0f && on.yMax > 0f && on.xMin < size && on.yMin < size;
+                for (int k = 0; k < changed.Count && stays; k++) stays = !changed[k].Overlaps(on);
+                if (stays) continue;
+                g.where.Remove(key);
+                g.holds[p] = 0u;
+                g.wanted[p] = -1;
+                gone++;
+            }
+            g.lacking.Clear();
+            g.asking = false;
+            g.WantRoots(size);
+            g.moved = true;
+            g.changed = true;
+            Debug.Log($"[Ground] the window moved: {gone} of {g.Pages} pages let go, {g.roots} coarse ones to bake");
+        }
+        bool moved;
 
         // ---- the keys, as GroundKey (IslandGround.hlsl): + 1, 0 is none
 
         static uint Key(int level, int face, int x, int y, int z) => ((uint)level | (uint)face << 3 | (uint)x << 6 | (uint)z << 16 | (uint)y << 26) + 1u;
         static int LevelOf(uint key) => (int)(key - 1u & 7u);
         static int FaceOf(uint key) => (int)(key - 1u >> 3 & 7u);
-        static Vector3Int CubeOf(uint key) => new Vector3Int((int)(key - 1u >> 6 & 1023u), (int)(key - 1u >> 26), (int)(key - 1u >> 16 & 1023u));
+        /// <summary>The key of the page so many from the window's first.</summary>
+        uint KeyAt(int level, int face, int x, int y, int z) => Key(level, face, x + (int)from[level].z & 1023, y, z + (int)from[level].w & 1023);
+        /// <summary>The page's corner, m from the window's.</summary>
+        Vector3 CornerOf(uint key)
+        {
+            Vector4 o = from[LevelOf(key)];
+            float cube = Texel(LevelOf(key)) * Square;
+            int x = (int)(key - 1u >> 6 & 1023u) - (int)o.z & 1023, z = (int)(key - 1u >> 16 & 1023u) - (int)o.w & 1023;
+            return new Vector3(x * cube - o.x, (key - 1u >> 26) * cube, z * cube - o.y);
+        }
         bool Root(uint key) => LevelOf(key) == Levels - 1 && FaceOf(key) == Top;
 
         /// <summary>1/64 s, 21 bits of it: as the table keeps it, and a float holds it whole.</summary>
@@ -375,36 +444,37 @@ namespace SailingGame.World
             var map = IslandMap.Instance;
             var land = map != null ? map.Land : null;
             if (cam == null || land == null) return;
-            Vector3 eye = cam.transform.position - land.transform.position;
-            float size = land.terrainData.size.x, high = Mathf.Max(0f, eye.y - land.terrainData.GetInterpolatedHeight(eye.x / size, eye.z / size));
+            Vector3 eye = cam.transform.position - land.Place;
+            float size = land.Size.x, high = Mathf.Max(0f, cam.transform.position.y - land.At(cam.transform.position));
             for (int l = 2; l < Levels - 1; l++)
             {
                 // seen from there on the level two finer
                 float from = l == 2 ? 0f : Texel(l - 2) / PixelAt1M, to = Texel(l - 1) / PixelAt1M, cube = Texel(l) * Square;
                 if (high > to) continue;
-                int x0 = Mathf.Max(0, Mathf.FloorToInt((eye.x - to) / cube)), x1 = Mathf.FloorToInt(Mathf.Min(eye.x + to, size - 1f) / cube);
-                int z0 = Mathf.Max(0, Mathf.FloorToInt((eye.z - to) / cube)), z1 = Mathf.FloorToInt(Mathf.Min(eye.z + to, size - 1f) / cube);
+                Vector4 o = this.from[l];
+                int x0 = Mathf.Max(0, Mathf.FloorToInt((eye.x + o.x - to) / cube)), x1 = Mathf.FloorToInt((Mathf.Min(eye.x + to, size - 1f) + o.x) / cube);
+                int z0 = Mathf.Max(0, Mathf.FloorToInt((eye.z + o.y - to) / cube)), z1 = Mathf.FloorToInt((Mathf.Min(eye.z + to, size - 1f) + o.y) / cube);
                 for (int z = z0; z <= z1; z++)
                     for (int x = x0; x <= x1; x++)
                     {
                         // the page's nearest and farthest point from the eye, along the ground
-                        float ax = Mathf.Abs(eye.x - (x + 0.5f) * cube), az = Mathf.Abs(eye.z - (z + 0.5f) * cube), half = cube * 0.5f;
+                        float ax = Mathf.Abs(eye.x + o.x - (x + 0.5f) * cube), az = Mathf.Abs(eye.z + o.y - (z + 0.5f) * cube), half = cube * 0.5f;
                         float near = new Vector3(Mathf.Max(0f, ax - half), high, Mathf.Max(0f, az - half)).magnitude, far = new Vector3(ax + half, high, az + half).magnitude;
                         if (near > to || far < from) continue;
-                        if (Sunk(land, x, z, cube)) continue;
-                        Want(Key(l, Top, x, 0, z));
+                        if (Sunk(land, x * cube - o.x, z * cube - o.y, cube)) continue;
+                        Want(KeyAt(l, Top, x, 0, z));
                     }
             }
         }
 
         /// <summary>The page's land is all deep under the sea: nine points of it.</summary>
-        static bool Sunk(Terrain land, int x, int z, float cube)
+        static bool Sunk(LandGround land, float x, float z, float cube)
         {
-            float size = land.terrainData.size.x, sea = Shader.GetGlobalVector(SeabedId).y - 12f - land.transform.position.y;
+            float sea = Shader.GetGlobalVector(SeabedId).y - 12f;
+            Vector3 corner = land.Place;
             for (int k = 0; k < 9; k++)
             {
-                float px = (x + k % 3 * 0.5f) * cube / size, pz = (z + k / 3 * 0.5f) * cube / size;
-                if (land.terrainData.GetInterpolatedHeight(px, pz) > sea) return false;
+                if (land.At(new Vector3(corner.x + x + k % 3 * 0.5f * cube, 0f, corner.z + z + k / 3 * 0.5f * cube)) > sea) return false;
             }
             return true;
         }
@@ -420,19 +490,18 @@ namespace SailingGame.World
 
         // ---- the baking
 
-        void Bake(Terrain land, int room)
+        void Bake(LandGround land, int room)
         {
             if (lacking.Count == 0) return;
             order.Clear();
             order.AddRange(lacking.Keys);
             // what covers more of the frame first; those round the camera are not in it, and come last
             order.Sort((p, q) => lacking[q].CompareTo(lacking[p]));
-            var data = land.terrainData;
-            var place = land.transform.position;
-            int above = land.materialTemplate.FindPass("GroundBake"), beside = land.materialTemplate.FindPass("GroundBakeSide");
+            var place = land.Place;
+            int above = land.Material.FindPass("GroundBake"), beside = land.Material.FindPass("GroundBakeSide");
             cmd.Clear();
-            block.SetTexture(HeightsId, data.heightmapTexture);
-            block.SetVector(PlaceId, new Vector4(place.x, place.y, place.z, data.size.y * HeightUnit));
+            block.SetTexture(HeightsId, land.Heights);
+            block.SetVector(PlaceId, new Vector4(place.x, place.y, place.z, land.Size.y * LandGround.HeightUnit));
             int now = Time.frameCount;
             for (int n = 0; n < order.Count && n < room; n++)
             {
@@ -463,22 +532,22 @@ namespace SailingGame.World
             Graphics.ExecuteCommandBuffer(cmd);
         }
 
-        void Draw(Terrain land, uint key, int page, int above, int beside)
+        void Draw(LandGround land, uint key, int page, int above, int beside)
         {
             int l = LevelOf(key), f = FaceOf(key);
             float cube = Texel(l) * Square;
-            Vector3 corner = (Vector3)CubeOf(key) * cube;
-            var from = new Vector4(corner.x, corner.z, Texel(l), Texel(l) / PixelAt1M);
+            Vector3 corner = CornerOf(key);
+            var lie = new Vector4(corner.x, corner.z, Texel(l), Texel(l) / PixelAt1M);
             // never None for the depth: that is the screen's, and cuts the picture to its size
             if (f == Top)
             {
                 cmd.SetRenderTarget(targets, squareA);
-                block.SetVector(ShiftId, from);
-                cmd.DrawProcedural(Matrix4x4.identity, land.materialTemplate, above, MeshTopology.Triangles, 6, 1, block);
+                block.SetVector(ShiftId, lie);
+                cmd.DrawProcedural(Matrix4x4.identity, land.Material, above, MeshTopology.Triangles, 6, 1, block);
             }
             else
             {
-                float sample = land.terrainData.heightmapScale.x, rim = cube * Rim / (Square - 2 * Rim);
+                float sample = land.Step, rim = cube * Rim / (Square - 2 * Rim);
                 // the grid of the cube's heights, a sample or more a step
                 int step = Mathf.Max(1, Mathf.CeilToInt(cube / sample / 128f));
                 int fromX = Mathf.FloorToInt((corner.x - rim) / sample), fromZ = Mathf.FloorToInt((corner.z - rim) / sample);
@@ -493,8 +562,8 @@ namespace SailingGame.World
                 block.SetVector(CubeId, new Vector4(corner.x, corner.y, corner.z, cube));
                 block.SetVector(GridId, new Vector4(fromX, fromZ, step, cells));
                 block.SetVector(FaceId, new Vector4(n.x, 0f, n.z, sample));
-                block.SetVector(ShiftId, from);
-                cmd.DrawProcedural(Matrix4x4.identity, land.materialTemplate, beside, MeshTopology.Triangles, cells * cells * 6, 1, block);
+                block.SetVector(ShiftId, lie);
+                cmd.DrawProcedural(Matrix4x4.identity, land.Material, beside, MeshTopology.Triangles, cells * cells * 6, 1, block);
             }
             Pack(squareA, a, page);
             Pack(squareB, b, page);
@@ -545,22 +614,22 @@ namespace SailingGame.World
             float seaY = sea != null ? sea.transform.position.y : 0f;
             if (ray.direction.y < -1e-5f && ray.origin.y > seaY) best = Mathf.Min(best, (seaY - ray.origin.y) / ray.direction.y);
             var land = IslandMap.Instance != null ? IslandMap.Instance.Land : null;
-            if (land != null && land.gameObject.activeInHierarchy)
+            if (land != null && land.Active)
             {
-                Vector3 place = land.transform.position, size = land.terrainData.size;
+                Vector3 place = land.Place, size = land.Size;
                 float was = 0f;
                 for (float t = 0f; t < best;)
                 {
                     Vector3 p = ray.GetPoint(t);
                     bool over = p.x > place.x && p.z > place.z && p.x < place.x + size.x && p.z < place.z + size.z;
-                    float above = over ? p.y - place.y - land.SampleHeight(p) : 100f;
+                    float above = over ? p.y - land.At(p) : 100f;
                     if (above <= 0f)
                     {
                         for (int k = 0; k < 12; k++)
                         {
                             float mid = (was + t) * 0.5f;
                             Vector3 q = ray.GetPoint(mid);
-                            if (q.y - place.y - land.SampleHeight(q) <= 0f) t = mid; else was = mid;
+                            if (q.y - land.At(q) <= 0f) t = mid; else was = mid;
                         }
                         best = Mathf.Min(best, t);
                         break;

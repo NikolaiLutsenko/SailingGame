@@ -30,8 +30,15 @@ struct Varyings
 #endif
 #include "WoodsFromAbove.hlsl"
 float _WoodsPicture;       // global: 1 — no trees by the player's settings, their picture instead (IslandMap)
-float4 _WoodsFar;          // global (IslandFlora): the picture under the far woods too, from x m, whole 1 / y further
-half WoodsPictured(float viewDist) { return max((half)_WoodsPicture, (half)smoothstep(0.0, 1.0, saturate((viewDist - _WoodsFar.x) * _WoodsFar.y))); }
+float4 _WoodsFar;          // global (IslandFlora): the picture under the far woods too, from x m, whole 1 / y further; zw: the ship, world xz
+float4 _WoodsNew;          // global: on the land that has just come the picture till its trees are up: xy the middle of the land before, z half its side (0: none has come), w how far past it they are, m
+float _WoodsNewSoft;
+half WoodsPictured(float2 xzWS)
+{
+    float2 off = abs(xzWS - _WoodsNew.xy);
+    half bare = _WoodsNew.z > 0.0 ? (half)saturate(1.0 - (_WoodsNew.w - (max(off.x, off.y) - _WoodsNew.z)) * _WoodsNewSoft) : 0.0h;
+    return max(max((half)_WoodsPicture, bare), (half)smoothstep(0.0, 1.0, saturate((distance(xzWS, _WoodsFar.zw) - _WoodsFar.x) * _WoodsFar.y)));
+}
 float _WoodsThin;          // global: the share of the trees left out by the player's settings (IslandFlora): the crowns' cover is of them all
 
 // Value noise −1…1 (no texture): bilinear over hashed lattice corners, smooth-stepped
@@ -241,6 +248,7 @@ float _GroundNow;                       // the same clock
 float _GroundBusy;                      // 1 while pages come, then down to 0: their edges are soft
 float4 _GroundInfo;                     // x on, y the finest texel, m, z every level coarser by, w the pages shown in colours
 #define GROUND_LEVELS 8
+float4 _GroundFrom[GROUND_LEVELS];       // xy: the map's corner within its first page, m, zw: that page's number: the pages lie in the world (GroundBake.Anchor)
 #define GROUND_TOP 4
 
 float GroundTexel(int level) { return _GroundInfo.y * exp2(level); }
@@ -262,10 +270,11 @@ float GroundWant(int face)
 // 0: outside the map
 uint GroundKey(int level, int face, float3 p)
 {
-    float3 c = floor(p / (GroundTexel(level) * 256.0));
+    float3 c = floor((p + float3(_GroundFrom[level].x, 0.0, _GroundFrom[level].y)) / (GroundTexel(level) * 256.0));
     if (face == GROUND_TOP) c.y = 0.0;
-    if (any(c < 0.0) || c.x > 1023.0 || c.z > 1023.0 || c.y > 62.0) return 0u;
-    return ((uint)level | ((uint)face << 3) | ((uint)c.x << 6) | ((uint)c.z << 16) | ((uint)c.y << 26)) + 1u;
+    if (any(p.xz < 0.0) || c.y < 0.0 || c.x > 1023.0 || c.z > 1023.0 || c.y > 62.0) return 0u;
+    uint2 lie = ((uint2)c.xz + (uint2)_GroundFrom[level].zw) & 1023u;
+    return ((uint)level | ((uint)face << 3) | (lie.x << 6) | (lie.y << 16) | ((uint)c.y << 26)) + 1u;
 }
 
 bool GroundPage(int level, int face, float3 p, out float2 uv, out float age)
@@ -280,7 +289,7 @@ bool GroundPage(int level, int face, float3 p, out float2 uv, out float age)
         if (e.x == 0u) return false;
         if (e.x == key)
         {
-            float2 q = frac(GroundPlane(face, p) / (GroundTexel(level) * 256.0));
+            float2 q = frac(GroundPlane(face, p + float3(_GroundFrom[level].x, 0.0, _GroundFrom[level].y)) / (GroundTexel(level) * 256.0));
             uint page = e.y & 2047u;
             age = saturate((float)(((uint)_GroundNow - (e.y >> 11)) & 0x1FFFFFu) / 16.0);   // a quarter of a second
             uv = (float2(page & 31u, page >> 5) * 256.0 + 4.0 + q * 248.0) * _GroundTall;
@@ -401,7 +410,7 @@ uint GroundNeed(float3 positionOS, float2 pixel, float turn)
     half easy = (half)SeabedEasy(pWS.y);
     gGroundCoarser = easy * 0.7;
     side *= 1.0h - easy;
-    half pictured = WoodsPictured(distance(pWS, _WorldSpaceCameraPos));
+    half pictured = WoodsPictured(pWS.xz);
     [branch] if (pictured > 0.97h)   // under the woods' picture no page is read
     {
         half cover = SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, p.xz * _ControlUV.xy, gPx.xz * _ControlUV.xy, gPy.xz * _ControlUV.xy).b, green;
@@ -604,7 +613,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     float2 woodDx = gPx.xz, woodDy = gPy.xz;
     Woods woods = (Woods)0;
     half woodFacing = (half)saturate(dot(Ng, V));
-    half pictured = bake ? 0.0h : WoodsPictured(viewDist);
+    half pictured = bake ? 0.0h : WoodsPictured(i.positionWS.xz);
     [branch] if (pictured > 0.004h && aoS.b > 0.01h)
     {
         float all = 1e-4;
@@ -856,7 +865,7 @@ half4 GroundBaked(Varyings i)
     half green = 1.0h, facing = 1.0h;
     float3 V = normalize(GetCameraPositionWS() - i.positionWS), N = float3(0, 1, 0);
     float viewDist = distance(i.positionWS, GetCameraPositionWS());
-    half pictured = WoodsPictured(viewDist);
+    half pictured = WoodsPictured(i.positionWS.xz);
     [branch] if (pictured > 0.004h && aoS.b > 0.01h && !hidden)
     {
         N = GroundNormal(xz);

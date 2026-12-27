@@ -124,8 +124,9 @@ namespace SailingGame.UI
 
         /// <summary>The sea past an island map's edge: the median colour of the map texture's edge pixels (mostly deep
         /// water; a shoal or an island near the edge does not shift it), <see cref="DeepSea"/> if it cannot be read.</summary>
-        static Color EdgeSea(Texture2D t)
+        static Color EdgeSea(Texture picture)
         {
+            var t = picture as Texture2D;
             if (t == null || !t.isReadable) return DeepSea;
             int w = t.width, hh = t.height, step = Mathf.Max(1, w / 256);
             var rs = new List<float>(); var gs = new List<float>(); var bs = new List<float>();

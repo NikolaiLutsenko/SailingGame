@@ -19,9 +19,6 @@ namespace SailingGame.World
     {
         const int Side = 2048, PassesAFrame = 3;
         const float Step = 0.25f, Leap = 5f;   // degrees: a new picture; not a slow sun but another hour
-        /// <summary>The Terrain keeps its heights as 0…32766 of 65535.</summary>
-        const float HeightUnit = 65535f / 32766f;
-
         /// <summary>The flat shade is shown, and the terrain casts none.</summary>
         public static bool On;
         /// <summary>How much of the sun a hill shuts out. The light's own strength (0.9, for the shadow map) let a tenth of a low red
@@ -67,11 +64,11 @@ namespace SailingGame.World
         void LateUpdate()
         {
             var map = IslandMap.Instance;
-            var land = map != null && map.Map != null && map.Map.ice == null ? map.Land : null;
+            var land = map != null ? map.Land : null;
             if (sky == null) sky = FindFirstObjectByType<WeatherSky>();
             var sun = sky != null ? sky.sun : null;
-            bool on = On && land != null && sun != null && land.gameObject.activeInHierarchy;
-            if (on != wasOn && land != null) land.shadowCastingMode = on ? ShadowCastingMode.Off : ShadowCastingMode.On;
+            bool on = On && land != null && sun != null && land.Active;
+            if (on != wasOn && land != null) land.Casts = !on;
             if (!on)
             {
                 if (wasOn) Shader.SetGlobalVector(InfoId, Vector4.zero);
@@ -82,14 +79,19 @@ namespace SailingGame.World
             wasOn = true;
             Make();
             if (!shown.IsCreated()) stale = true;   // lost with the device
-            var data = land.terrainData;
             Vector3 toSun = -sun.transform.forward;
             if (stale)
             {
                 stale = false;
-                land.shadowCastingMode = ShadowCastingMode.Off;   // a new map's terrain
-                Begin(data, toSun);
-                while (making) Pass(data);
+                land.Casts = false;   // a new map's terrain
+                // the window over the career's world has moved: its shade was made ahead (IslandMap.Stream.cs)
+                if (ahead != land || making || !ready)
+                {
+                    Begin(toSun);
+                    while (making) Pass(land);
+                }
+                ahead = null;
+                ready = false;
                 Swap();
                 Graphics.CopyTexture(next, shown);
                 shownSun = nextSun;
@@ -100,12 +102,12 @@ namespace SailingGame.World
             blend = Mathf.Min(1f, blend + Time.unscaledDeltaTime / over);
             if (making)
             {
-                for (int k = 0; k < PassesAFrame && making; k++) Pass(data);
+                for (int k = 0; k < PassesAFrame && making; k++) Pass(ahead ?? land);
                 if (!making) ready = true;
             }
             // the last way walked to its end, then the next
-            else if (!ready && Vector3.Angle(nextSun, toSun) > Step) Begin(data, toSun);
-            if (ready && blend >= 1f)
+            else if (!ready && (ahead != null || Vector3.Angle(nextSun, toSun) > Step)) Begin(toSun);
+            if (ready && ahead == null && blend >= 1f)
             {
                 ready = false;
                 over = Vector3.Angle(nextSun, workSun) > Leap ? 1f : Mathf.Clamp(Time.unscaledTime - lastSwap, 0.3f, 60f);
@@ -113,17 +115,30 @@ namespace SailingGame.World
                 Swap();
                 blend = 0f;
             }
-            Vector3 at = land.transform.position;
+            Vector3 at = land.Place;
             Shader.SetGlobalTexture(AId, shown);
             Shader.SetGlobalTexture(BId, next);
-            Shader.SetGlobalVector(RectId, new Vector4(at.x, at.z, 1f / data.size.x, blend));
+            Shader.SetGlobalVector(RectId, new Vector4(at.x, at.z, 1f / land.Size.x, blend));
             // under the horizon the sky evens out: no bright side for the hill to hide
             float height = WeatherSystem.Instance != null ? WeatherSystem.Instance.Snapshot.sunElevation : 60f;
             float low = height > 0f ? 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(5f, 60f, height)) : Mathf.InverseLerp(-8f, 0f, height);
             HideSky(toSun, SkyHidden * low);
-            Shader.SetGlobalVector(InfoId, new Vector4(1f, at.y, data.size.y, sun.shadows == LightShadows.None ? 0f : Depth));
+            Shader.SetGlobalVector(InfoId, new Vector4(1f, at.y, land.Size.y, sun.shadows == LightShadows.None ? 0f : Depth));
         }
         bool ready;
+        LandGround ahead;
+
+        /// <summary>The land soon to be shown: its shade is made over the next frames and kept till it is (null: none any more).</summary>
+        internal static void Ahead(LandGround next)
+        {
+            if (instance == null) return;
+            instance.ahead = next;
+            instance.making = instance.ready = false;
+        }
+        /// <summary>It is there, or there is none to make.</summary>
+        internal static bool AheadReady => instance == null || !instance.wasOn || instance.ahead == null || instance.ready;
+        /// <summary>The land made ahead is shown from this frame on.</summary>
+        internal static void Moved() { if (instance != null) instance.stale = true; }
 
         static readonly int[] SkyA = { Shader.PropertyToID("_LandSkyAr"), Shader.PropertyToID("_LandSkyAg"), Shader.PropertyToID("_LandSkyAb") },
             SkyB = { Shader.PropertyToID("_LandSkyBr"), Shader.PropertyToID("_LandSkyBg"), Shader.PropertyToID("_LandSkyBb") };
@@ -176,7 +191,7 @@ namespace SailingGame.World
             maker = Resources.Load<ComputeShader>("LandShade");
         }
 
-        void Begin(TerrainData data, Vector3 toSun)
+        void Begin(Vector3 toSun)
         {
             workSun = toSun;
             reach = 0f;
@@ -184,22 +199,22 @@ namespace SailingGame.World
             ready = false;
         }
 
-        void Pass(TerrainData data)
+        void Pass(LandGround land)
         {
             var flat = new Vector2(workSun.x, workSun.z);
             float across = Mathf.Max(flat.magnitude, 1e-3f), rise = Mathf.Max(workSun.y, 0.01f) / across;   // up a metre
             flat /= across;
-            float texel = data.size.x / Side, first = 1.5f, step = reach == 0f ? first : reach;
+            float texel = land.Size.x / Side, first = 1.5f, step = reach == 0f ? first : reach;
             int kernel = reach == 0f ? 0 : 1;
-            maker.SetVector(WayId, new Vector4(flat.x * step, flat.y * step, rise * step * texel / data.size.y, Side));
-            maker.SetVector(LandId, new Vector4(HeightUnit, data.heightmapResolution, 0f, 0f));
-            maker.SetTexture(kernel, kernel == 0 ? HeightsId : FromId, kernel == 0 ? data.heightmapTexture : (Texture)work);
+            maker.SetVector(WayId, new Vector4(flat.x * step, flat.y * step, rise * step * texel / land.Size.y, Side));
+            maker.SetVector(LandId, new Vector4(LandGround.HeightUnit, land.Samples, 0f, 0f));
+            maker.SetTexture(kernel, kernel == 0 ? HeightsId : FromId, kernel == 0 ? land.Heights : (Texture)work);
             maker.SetTexture(kernel, ToId, spare);
             maker.Dispatch(kernel, Side / 8, Side / 8, 1);
             (work, spare) = (spare, work);
             // the first pass looked at one point, 1.5 texels off; from there the way looked over doubles: 1, 2, 4 …
             reach = reach == 0f ? 1f : reach * 2f;
-            making = reach < Side && reach * texel * rise < data.size.y;
+            making = reach < Side && reach * texel * rise < land.Size.y;
         }
 
         /// <summary>What was made is now the one gone to.</summary>

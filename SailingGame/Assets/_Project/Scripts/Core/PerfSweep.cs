@@ -206,7 +206,8 @@ namespace SailingGame.Core
             bool shots = Array.IndexOf(Environment.GetCommandLineArgs(), "-oceanShots") >= 0;
             if (shots) { yield return OceanShots(views); yield break; }
 
-            foreach (var t in FindObjectsByType<Terrain>(FindObjectsSortMode.None)) { t.drawHeightmap = false; t.drawTreesAndFoliage = false; }
+            var bare = SailingGame.World.IslandMap.Instance != null ? SailingGame.World.IslandMap.Instance.Land : null;
+            if (bare != null) bare.Drawn = false;
             SailingGame.World.IslandFlora.SweepHidden = true;
             SailingGame.World.IslandFlora.SweepImpostorsHidden = true;
             CannonInstancer.SweepHidden = true;
@@ -1414,16 +1415,16 @@ namespace SailingGame.Core
             }
 
             // The islands (2026-12-10: the 4097 heightmap, M19.17, and the flora — their share was not measured)
-            var terrain = FindFirstObjectByType<Terrain>();
-            if (terrain != null)
+            var land = SailingGame.World.IslandMap.Instance != null ? SailingGame.World.IslandMap.Instance.Land : null;
+            if (land != null)
             {
-                list.Add(new Step { name = "terrain", off = () => terrain.drawHeightmap = false, on = () => terrain.drawHeightmap = true });
-                bool inst = terrain.drawInstanced;
-                if (inst) list.Add(new Step { name = "terrainClassic", off = () => terrain.drawInstanced = false, on = () => terrain.drawInstanced = true });
-                var sc = terrain.shadowCastingMode;
-                list.Add(new Step { name = "terrainShadows", off = () => terrain.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off, on = () => terrain.shadowCastingMode = sc });
+                list.Add(new Step { name = "terrain", off = () => land.Drawn = false, on = () => land.Drawn = true });
+                var whole = land.Whole;
+                if (whole != null && whole.drawInstanced) list.Add(new Step { name = "terrainClassic", off = () => whole.drawInstanced = false, on = () => whole.drawInstanced = true });
+                bool casts = land.Casts;
+                list.Add(new Step { name = "terrainShadows", off = () => land.Casts = false, on = () => land.Casts = casts });
                 // M19.24 (2026-12-10): the terrain shader's new parts, each behind a branch on its material value
-                var tm = terrain.materialTemplate;
+                var tm = land.Material;
                 void Prop(string step, string prop, Vector4 offValue)
                 {
                     if (tm == null || !tm.HasProperty(prop)) return;

@@ -76,8 +76,9 @@ namespace SailingGame.World
         public static event System.Action<IslandMap> Changed;
 
         Terrain terrain;
-        /// <summary>The islands' terrain; null with none (GroundBake).</summary>
-        internal Terrain Land => terrain;
+        LandGround land;
+        /// <summary>The islands' ground, whatever draws it; null with none.</summary>
+        internal LandGround Land => Map != null && Map.ice == null ? land : null;
 
         /// <summary>#336, for the check panel: the mesh's error instead of the player's setting, % of the screen's height; 0: none.</summary>
         internal static float MeshErrorTry;
@@ -87,6 +88,7 @@ namespace SailingGame.World
         {
             if (Screen.height != meshErrorHeight) ApplyPixelError();   // the error is a share of the screen
             ThinSpots();
+            Sail();
         }
 
         void LateUpdate()
@@ -106,6 +108,7 @@ namespace SailingGame.World
             {
                 if (!spotsTask.IsCompleted) return;
                 if (spotsTask.IsFaulted) Debug.LogException(spotsTask.Exception);
+                else if (spotsMap == Map && skin != null && spotsTask.Result != null) skin.PutSpots(spotsTask.Result);
                 else if (spotsMap == Map && spotTex != null && spotsTask.Result != null)
                 {
                     spotTex.SetPixelData(spotsTask.Result, 0);
@@ -115,7 +118,7 @@ namespace SailingGame.World
                 spotsTask = null; spotsMap = null;
             }
             int drawn = IslandFlora.TreesDrawn;
-            if (drawn == spotsDrawn || spotTex == null || Map == null || Flora == null || Flora.Current == null) return;
+            if (drawn == spotsDrawn || (spotTex == null && skin == null) || Map == null || Flora == null || Flora.Current == null) return;
             var map = Map; var flora = Flora.Current;
             spotsMap = map; spotsAsked = drawn;
             spotsTask = Task.Run(() => CrownSpots(map, flora, drawn));
@@ -125,8 +128,9 @@ namespace SailingGame.World
         public void ApplyPixelError()
         {
             meshErrorHeight = Screen.height;
-            tiles?.PixelError(Screen.height * (MeshErrorTry > 0f ? MeshErrorTry * 0.01f : Core.GameSettings.IslandDetail * 0.001f));
-            if (terrain != null) terrain.heightmapPixelError = Screen.height * (MeshErrorTry > 0f ? MeshErrorTry * 0.01f : Core.GameSettings.IslandDetail * 0.001f);
+            float error = Screen.height * (MeshErrorTry > 0f ? MeshErrorTry * 0.01f : Core.GameSettings.IslandDetail * 0.001f);
+            if (tiles != null) tiles.PixelError = error;
+            if (terrain != null) terrain.heightmapPixelError = error;
         }
         TerrainData data;
         LandTiles tiles;   // #354: the career's land by tiles
@@ -162,7 +166,7 @@ namespace SailingGame.World
         public const int HudMinimapSize = 1024;
 
         /// <summary>The map now in the world as a picture for the battle HUD (north up, row 0 = south); null before the first map.</summary>
-        public Texture2D HudMinimap => hudMinimapTex;
+        public Texture HudMinimap => skin != null ? skin.chart : hudMinimapTex;
         Texture2D hudMinimapTex;
 
         /// <summary>What the worker thread prepares: the map and the arrays the Terrain takes.</summary>
@@ -301,6 +305,7 @@ namespace SailingGame.World
         void OnDestroy()
         {
             if (!Application.isPlaying) return;
+            StopSailing();
             Destroy(data);
             Destroy(waterTex);
             Destroy(iceMirrorTex);
@@ -493,7 +498,7 @@ namespace SailingGame.World
         // ------------------------------------------------------------------ the ground without a Terrain (the arena, M20.8)
 
         /// <summary>Unity's Terrain keeps a height as 0…32766; the arena's grid keeps the same number, so both give the same ground.</summary>
-        const float FineMax = 32766f;
+        internal const float FineMax = 32766f;
         static ushort Pack(float height01) => (ushort)(int)(height01 * FineMax + 0.5f);
 
         ushort[] fine;
@@ -503,17 +508,18 @@ namespace SailingGame.World
         /// <summary>-arenaMapCheck: the Terrain is made as in the game and the grid is kept beside it, to compare the two.</summary>
         public static bool KeepFine;
 
-        float FineAt(int x, int z)
+        static float FineAt(ushort[] fine, int res, float span, int x, int z)
         {
-            int r = fineRes - 1;
-            return fine[(z < 0 ? 0 : z > r ? r : z) * fineRes + (x < 0 ? 0 : x > r ? r : x)] * (fineSpan / FineMax);
+            int r = res - 1;
+            return fine[(z < 0 ? 0 : z > r ? r : z) * res + (x < 0 ? 0 : x > r ? r : x)] * (span / FineMax);
         }
 
         /// <summary>The ground's normal at a grid point: the Sobel filter over its eight neighbours, as Unity's Terrain works its own out.</summary>
-        Vector3 FineNormal(int x, int z, float cell)
+        static Vector3 FineNormal(ushort[] fine, int res, float span, int x, int z, float cell)
         {
-            float dz = -FineAt(x - 1, z - 1) - 2f * FineAt(x, z - 1) - FineAt(x + 1, z - 1) + FineAt(x - 1, z + 1) + 2f * FineAt(x, z + 1) + FineAt(x + 1, z + 1);
-            float dx = -FineAt(x - 1, z - 1) - 2f * FineAt(x - 1, z) - FineAt(x - 1, z + 1) + FineAt(x + 1, z - 1) + 2f * FineAt(x + 1, z) + FineAt(x + 1, z + 1);
+            float At(int i, int j) => FineAt(fine, res, span, i, j);
+            float dz = -At(x - 1, z - 1) - 2f * At(x, z - 1) - At(x + 1, z - 1) + At(x - 1, z + 1) + 2f * At(x, z + 1) + At(x + 1, z + 1);
+            float dx = -At(x - 1, z - 1) - 2f * At(x - 1, z) - At(x - 1, z + 1) + At(x + 1, z - 1) + 2f * At(x + 1, z) + At(x + 1, z + 1);
             return new Vector3(-dx / cell, 8f, -dz / cell).normalized;
         }
 
@@ -527,20 +533,25 @@ namespace SailingGame.World
             float size = Map.size;
             float u = (world.x - Offset.x - Map.origin) / size, v = (world.z - Offset.z - Map.origin) / size;
             if (u < 0f || v < 0f || u > 1f || v > 1f) return false;
-            int r = fineRes - 1;
+            FineSurface(fine, fineRes, size, fineSpan, u, v, out y, out normal);
+            y += fineBase;
+            return true;
+        }
+
+        /// <param name="u">0…1 across the grid; the height comes over its lowest</param>
+        internal static void FineSurface(ushort[] fine, int res, float size, float span, float u, float v, out float y, out Vector3 normal)
+        {
+            int r = res - 1;
             float fx = u * r, fz = v * r;
             int x = Mathf.Min((int)fx, r - 1), z = Mathf.Min((int)fz, r - 1);
             float tx = fx - x, tz = fz - z;
-            float h00 = FineAt(x, z), h11 = FineAt(x + 1, z + 1);
-            float h;
-            if (tx > tz) { float h10 = FineAt(x + 1, z); h = h00 + (h10 - h00) * tx + (h11 - h10) * tz; }
-            else { float h01 = FineAt(x, z + 1); h = h00 + (h11 - h01) * tx + (h01 - h00) * tz; }
-            y = h + fineBase;
+            float h00 = FineAt(fine, res, span, x, z), h11 = FineAt(fine, res, span, x + 1, z + 1);
+            if (tx > tz) { float h10 = FineAt(fine, res, span, x + 1, z); y = h00 + (h10 - h00) * tx + (h11 - h10) * tz; }
+            else { float h01 = FineAt(fine, res, span, x, z + 1); y = h00 + (h11 - h01) * tx + (h01 - h00) * tz; }
             float cell = size / r;
-            Vector3 n0 = Vector3.Lerp(FineNormal(x, z, cell), FineNormal(x + 1, z, cell), tx);
-            Vector3 n1 = Vector3.Lerp(FineNormal(x, z + 1, cell), FineNormal(x + 1, z + 1, cell), tx);
+            Vector3 n0 = Vector3.Lerp(FineNormal(fine, res, span, x, z, cell), FineNormal(fine, res, span, x + 1, z, cell), tx);
+            Vector3 n1 = Vector3.Lerp(FineNormal(fine, res, span, x, z + 1, cell), FineNormal(fine, res, span, x + 1, z + 1, cell), tx);
             normal = Vector3.Lerp(n0, n1, tz).normalized;
-            return true;
         }
 
         /// <summary>-arenaMapCheck: the grid's ground against the Terrain's own at random points near the shores (both made from one map).</summary>
@@ -597,7 +608,12 @@ namespace SailingGame.World
         void BuildNavBlocks()
         {
             navBlocksOf = nav;
-            int nb = navBlocks = (navRes + NavBlock - 1) / NavBlock;
+            (navNear, navFar, navBlocks) = NavBlocks(nav, navRes);
+        }
+
+        static (float[] near, float[] far, int side) NavBlocks(float[] nav, int navRes)
+        {
+            int nb = (navRes + NavBlock - 1) / NavBlock;
             var top = new float[nb * nb];
             for (int k = 0; k < top.Length; k++) top[k] = float.NegativeInfinity;
             for (int j = 0; j < navRes; j++)
@@ -621,8 +637,7 @@ namespace SailingGame.World
                     }
                 return o;
             }
-            navNear = Spread(1);
-            navFar = Spread(2);
+            return (Spread(1), Spread(2), nb);
         }
 
         /// <summary>
@@ -681,13 +696,7 @@ namespace SailingGame.World
                 biome = BiomeAt(world);
                 return true;
             }
-            if (terrain == null || terrain.terrainData == null || Map == null || Map.ice != null) return false;
-            Vector3 tp = terrain.transform.position;
-            var td = terrain.terrainData;
-            float u = (world.x - tp.x) / td.size.x, v = (world.z - tp.z) / td.size.z;
-            if (u < 0f || v < 0f || u > 1f || v > 1f) return false;
-            y = terrain.SampleHeight(world) + tp.y;
-            normal = td.GetInterpolatedNormal(u, v);
+            if (Land == null || !land.Surface(world, out y, out normal)) return false;
             biome = BiomeAt(world);
             return true;
         }
@@ -790,6 +799,7 @@ namespace SailingGame.World
             float scaleTop = 1f;   // #250: the most the zones raise the waves, for OceanFFT.CrestTop
             for (int i = 0; i < n; i++) scaleTop = Mathf.Max(scaleTop, Mathf.Max(zoneLong[i], zoneShort[i]));
             OceanFFT.WaveScaleTop = scaleTop;
+            if (skin != null) { skin.PutZones(rgba); Shader.SetGlobalFloat("_OceanShoalFoam", SailingGame.Ocean.SeaTune.ShoalFoam); return; }
             if (exposureTex == null || exposureTex.width != res)
             {
                 if (exposureTex != null) DestroyImmediate(exposureTex);
@@ -915,6 +925,7 @@ namespace SailingGame.World
             var build = nextOpen ? null : pending;
             var file = nextOpen ? null : pendingGameFile;
             var progress = nextOpen ? null : pendingProgress;
+            var sailing = voyageNext;
             int mapSeed = nextOpen ? 0 : pendingSeed;
             bool open = nextOpen, ice = !open && nextIce;
             pending = null;
@@ -928,6 +939,7 @@ namespace SailingGame.World
                 map.pendingSeed = mapSeed;
                 map.pendingProgress = progress;
                 map.pendingGameFile = file;
+                map.voyageNext = sailing;
                 map.takeNext = true;
             };
         }
@@ -1271,10 +1283,11 @@ namespace SailingGame.World
         /// ShipCollisions.deepDraft or more) and not for one that sails over them. Cheap to call every frame.</summary>
         public void ShowShoals(bool deepDraft)
         {
-            if (deepDraft == hudShowsDeep || hudMinimapTex == null) return;
+            if (deepDraft == hudShowsDeep || HudMinimap == null) return;
             var px = deepDraft ? hudDeep : hudPlain;
             if (px == null) return;
             hudShowsDeep = deepDraft;
+            if (skin != null) { skin.PutChart(px); return; }
             hudMinimapTex.SetPixels32(px);
             hudMinimapTex.Apply(true, false);
         }
@@ -1318,6 +1331,11 @@ namespace SailingGame.World
             float minH = float.MaxValue, maxH = float.MinValue;
             foreach (var h in map.height) { if (h < minH) minH = h; if (h > maxH) maxH = h; }
             minH -= 1f; maxH += 20f;   // room for the rock detail over the highest grid point (M19.17: sharp crests and tiers reach ≈ +15 m; at +8 they were clipped flat)
+            if (map.world)   // one range for the whole world: the same land gives the same numbers in every window over it (#347)
+            {
+                if (minH < WorldLow || maxH > WorldHigh) Debug.LogWarning($"[Map] heights {minH:F0}…{maxH:F0} m do not fit the world's {WorldLow}…{WorldHigh} m");
+                minH = WorldLow; maxH = WorldHigh;
+            }
             b.minH = minH; b.maxH = maxH;
             float span = maxH - minH, size = map.size;
 
@@ -1784,7 +1802,7 @@ namespace SailingGame.World
                 {
                     var it = flora.items[q];
                     if (it.proto >= IslandFlora.RockBase) continue;
-                    float hh = IslandFlora.ProtoHeight(it.proto) * it.scale * IslandFlora.SizeOf(q, it.proto);   // #333   // M19.24: every kind its own height
+                    float hh = IslandFlora.ProtoHeight(it.proto) * it.scale * IslandFlora.SizeOf(it.id, it.proto);   // #333   // M19.24: every kind its own height
                     int i = Mathf.Clamp(Mathf.RoundToInt((it.x - map.origin) / map.cellSize), 0, res - 1);
                     int j = Mathf.Clamp(Mathf.RoundToInt((it.z - map.origin) / map.cellSize), 0, res - 1);
                     int k = j * res + i;
@@ -1848,7 +1866,7 @@ namespace SailingGame.World
             {
                 var it = flora.items[q];
                 if (it.proto >= IslandFlora.BushBase || it.share > drawn) continue;
-                float r = IslandFlora.CrownRadius(it.proto) * it.scale * IslandFlora.SizeOf(q, it.proto) / texel;
+                float r = IslandFlora.CrownRadius(it.proto) * it.scale * IslandFlora.SizeOf(it.id, it.proto) / texel;
                 float cx = (it.x - map.origin) / texel - 0.5f, cz = (it.z - map.origin) / texel - 0.5f;
                 int x0 = Mathf.Max(0, Mathf.CeilToInt(cx - r - 0.5f)), x1 = Mathf.Min(SpotRes - 1, Mathf.FloorToInt(cx + r + 0.5f));
                 int z0 = Mathf.Max(0, Mathf.CeilToInt(cz - r - 0.5f)), z1 = Mathf.Min(SpotRes - 1, Mathf.FloorToInt(cz + r + 0.5f));
@@ -1897,7 +1915,7 @@ namespace SailingGame.World
                 {
                     var it = flora.items[q];
                     if (it.proto >= IslandFlora.BushBase) continue;
-                    float r = IslandFlora.CrownRadius(it.proto) * it.scale * IslandFlora.SizeOf(q, it.proto);   // #333
+                    float r = IslandFlora.CrownRadius(it.proto) * it.scale * IslandFlora.SizeOf(it.id, it.proto);   // #333
                     float cx = (it.x - map.origin) / texel, cz = (it.z - map.origin) / texel, rt = r / texel;
                     int x0 = Mathf.Max(0, Mathf.FloorToInt(cx - rt)), x1 = Mathf.Min(n - 1, Mathf.CeilToInt(cx + rt));
                     int z0 = Mathf.Max(0, Mathf.FloorToInt(cz - rt)), z1 = Mathf.Min(n - 1, Mathf.CeilToInt(cz + rt));
@@ -2346,7 +2364,9 @@ namespace SailingGame.World
             if (b == null) return;
             ClearHarbors();
             if (SailingGame.AI.ArenaRunner.On) activeBuild = b;
+            StopSailing();
             if (b.map.ice != null) { ApplyIce(b); return; }
+            if (b.map.world && UsesTiles()) { ShowFirst(b); return; }
             var t = Stopwatch.StartNew();
             var lap = new System.Text.StringBuilder();
             long lapAt = 0;
@@ -2361,7 +2381,7 @@ namespace SailingGame.World
                 Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), rules only: the 16 m map and the sea chart {navRes}² of {navCell:F1} m; stages: {b.stages}");
                 return;
             }
-            if (layers == null) layers = UsableAssets() ? layerAssets : MakeLayers();
+            EnsureLayers();
             if (data == null)
             {
                 data = new TerrainData { name = "Islands" };
@@ -2420,10 +2440,7 @@ namespace SailingGame.World
             terrain.drawInstanced = custom;
             terrain.drawTreesAndFoliage = false;
             terrain.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
-            tiles?.Drop();
-            tiles = custom && Map.world && LandTiles.Asked ? new LandTiles(terrain, b.heights) : null;
-            terrain.drawHeightmap = tiles == null;
-            Lap("tiles");
+            land = new LandGround(terrain);
 
             int res = b.waterRes;
             waterRes = res;
@@ -2454,6 +2471,8 @@ namespace SailingGame.World
             if (!string.IsNullOrEmpty(b.subTimes)) Debug.Log($"[Map] passes, ms: {b.subTimes}");
             Debug.Log($"[Map] main thread, ms: {lap}");
         }
+
+        void EnsureLayers() { if (layers == null) layers = UsableAssets() ? layerAssets : MakeLayers(); }
 
         float terrainBaseY;
 
@@ -2492,19 +2511,22 @@ namespace SailingGame.World
                 customInstance = new Material(customTerrainMaterial) { name = "Islands Terrain (runtime)", hideFlags = HideFlags.DontSave, enableInstancing = true };
                 Core.LandDepth.Take(customInstance);
             }
-            int ar = b.alpha != null ? b.alpha.GetLength(0) : b.control != null ? ControlRes(b.control) : alphamapResolution;   // the map's own (the menu's is smaller; a cached one has no alpha)
-            if (controlTex == null || controlTex.width != ar)
+            if (skin == null)
             {
-                if (controlTex != null) DestroyImmediate(controlTex);
-                controlTex = new Texture2DArray(ar, ar, ControlSlices, TextureFormat.RGBA32, true, true)
+                int ar = b.alpha != null ? b.alpha.GetLength(0) : b.control != null ? ControlRes(b.control) : alphamapResolution;   // the map's own (the menu's is smaller; a cached one has no alpha)
+                if (controlTex == null || controlTex.width != ar)
                 {
-                    name = "Islands Terrain Control", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
-                    hideFlags = HideFlags.DontSave,
-                };
+                    if (controlTex != null) DestroyImmediate(controlTex);
+                    controlTex = new Texture2DArray(ar, ar, ControlSlices, TextureFormat.RGBA32, true, true)
+                    {
+                        name = "Islands Terrain Control", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
+                        hideFlags = HideFlags.DontSave,
+                    };
+                }
+                int plane = ar * ar * 4;
+                for (int s = 0; s < ControlSlices; s++) controlTex.SetPixelData(b.control, 0, s, s * plane);
+                controlTex.Apply(true, false);
             }
-            int plane = ar * ar * 4;
-            for (int s = 0; s < ControlSlices; s++) controlTex.SetPixelData(b.control, 0, s, s * plane);
-            controlTex.Apply(true, false);
 
             var st = new Vector4[16];
             var tint = new Vector4[16];
@@ -2534,7 +2556,7 @@ namespace SailingGame.World
             customInstance.SetVectorArray("_AltTint", altTint);
             Shader.SetGlobalVectorArray("_IslandLayerAlt", alt);
             Shader.SetGlobalVectorArray("_IslandAltTint", altTint);
-            if (b.spots != null)
+            if (skin == null && b.spots != null)
             {
                 if (spotTex == null)
                     spotTex = new Texture2D(SpotRes, SpotRes, TextureFormat.R8, true, true) { name = "Tree spots", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, hideFlags = HideFlags.DontSave };
@@ -2542,7 +2564,7 @@ namespace SailingGame.World
                 spotTex.Apply(true, false);
                 spotsDrawn = b.spotsDrawn;
             }
-            if (b.ao != null)
+            if (skin == null && b.ao != null)
             {
                 if (aoTex == null || aoTex.width != b.aoRes)
                 {
@@ -2555,12 +2577,8 @@ namespace SailingGame.World
                 }
                 aoTex.SetPixelData(b.ao, 0);
                 aoTex.Apply(true, false);
-                customInstance.SetTexture("_AOTex", aoTex);
-                // M19.29: the texture's alpha is the ground's moisture — switch the tint on (0 without the texture)
-                customInstance.SetVector("_Eco", new Vector4(noEco ? 0f : 1f, noEco ? 0f : 1f, 0f, 0f));
-                customInstance.SetVector("_CanopyShade", CanopyShade);
             }
-            if (b.nrm != null)
+            if (skin == null && b.nrm != null)
             {
                 if (nrmTex == null || nrmTex.width != b.nrmRes)
                 {
@@ -2573,14 +2591,10 @@ namespace SailingGame.World
                 }
                 nrmTex.SetPixelData(b.nrm, 0);
                 nrmTex.Apply(true, false);
-                customInstance.SetTexture("_LandNrm", nrmTex);
-                Shader.SetGlobalTexture("_MirrorLandNrm", nrmTex);   // #294: the islands' shape in the sea's mirror
-                customInstance.SetFloat("_LandNrmOn", 1f);
             }
             var farSmooth = new Vector4[16];
             for (int l = 0; l < 16; l++) farSmooth[l] = new Vector4(l < FarSmooth.Length ? FarSmooth[l] : 0f, 0f, 0f, 0f);
             customInstance.SetVectorArray("_LayerFar", farSmooth);
-            customInstance.SetTexture(ControlArrId, controlTex);
             customInstance.SetVector(ControlUvId, new Vector4(1f / Map.size, 1f / Map.size, 0f, 0f));
             // the woods' picture for the forest density "none" (IslandTerrain.shader); switched by IslandFlora with the density
             foreach (string part in new[] { "", "Shape", "Queue" })
@@ -2599,40 +2613,61 @@ namespace SailingGame.World
             Shader.SetGlobalVectorArray("_IslandForeignK", foreign);
             Shader.SetGlobalVector("_IslandMacroVar", customInstance.GetVector("_MacroVar"));
             Shader.SetGlobalVector("_LandHaze", LandHaze);   // M19.18: WeatherFog.hlsl LandFog
-            Shader.SetGlobalTexture("_TreeSpots", spotTex != null ? spotTex : (Texture)Texture2D.blackTexture);
-            Shader.SetGlobalTexture("_IslandAOTex", aoTex != null ? aoTex : (Texture)Texture2D.whiteTexture);
-            Vector4 aoStr = customInstance.GetVector("_AOStrength");
-            Shader.SetGlobalVector("_IslandAOParams", new Vector4(aoTex != null ? 1f / Map.size : 0f, aoStr.x, aoStr.y, 0f));
+            WearTextures();
             return customInstance;
+        }
+
+        /// <summary>The map's own textures into the land's material and to the shaders that read them besides.</summary>
+        void WearTextures()
+        {
+            Texture ao = skin != null ? skin.shade : aoTex, nrm = skin != null ? skin.normals : nrmTex, spots = skin != null ? skin.spots : spotTex;
+            customInstance.SetTexture(ControlArrId, skin != null ? skin.control : controlTex);
+            if (ao != null)
+            {
+                customInstance.SetTexture("_AOTex", ao);
+                // M19.29: the texture's alpha is the ground's moisture — switch the tint on (0 without the texture)
+                customInstance.SetVector("_Eco", new Vector4(noEco ? 0f : 1f, noEco ? 0f : 1f, 0f, 0f));
+                customInstance.SetVector("_CanopyShade", CanopyShade);
+            }
+            if (nrm != null)
+            {
+                customInstance.SetTexture("_LandNrm", nrm);
+                Shader.SetGlobalTexture("_MirrorLandNrm", nrm);   // #294: the islands' shape in the sea's mirror
+                customInstance.SetFloat("_LandNrmOn", 1f);
+            }
+            Shader.SetGlobalTexture("_TreeSpots", spots != null ? spots : Texture2D.blackTexture);
+            Shader.SetGlobalTexture("_IslandAOTex", ao != null ? ao : Texture2D.whiteTexture);
+            Vector4 aoStr = customInstance.GetVector("_AOStrength");
+            Shader.SetGlobalVector("_IslandAOParams", new Vector4(ao != null ? 1f / Map.size : 0f, aoStr.x, aoStr.y, 0f));
         }
 
         void PlaceTerrain()
         {
             if (Map != null && Map.ice != null) { PushWater(); return; }
-            if (terrain == null || Map == null) return;
+            if (land == null || Map == null) return;
             // Unity Terrain can't rotate: the map keeps its axes, only its position follows the battle
-            terrain.transform.position = new Vector3(Offset.x + Map.origin, terrainBaseY, Offset.z + Map.origin);
-            Vector3 corner = terrain.transform.position;
+            if (land.Whole != null) terrain.transform.position = new Vector3(Offset.x + Map.origin, terrainBaseY, Offset.z + Map.origin);
+            Vector3 corner = land.Place;
             Shader.SetGlobalVector("_IslandMapOrigin", corner);   // the land's shaders: the map's coordinates
             // #354: where the patterns are taken from; on a battle map from the map's corner, as ever
             var inWorld = new Vector3(Map.noiseX - Offset.x, 0f, Map.noiseZ - Offset.z);
             Shader.SetGlobalVector("_SceneWorld", Map.world ? new Vector4(inWorld.x, 0f, inWorld.z, 1f) : Vector4.zero);
             Shader.SetGlobalVector("_LandWorld", Map.world ? (Vector4)(corner + inWorld) : Vector4.zero);
-            Shader.SetGlobalTexture("_LandHeights", data.heightmapTexture);
-            int side = data.heightmapResolution;
-            Shader.SetGlobalVector("_LandHeightsInfo", new Vector4((side - 1) / Map.size, 1f / side, data.size.y * 65535f / 32766f, 0f));
-            if (Flora != null) Flora.Place(Offset);
+            Shader.SetGlobalTexture("_LandHeights", land.Heights);
+            Shader.SetGlobalVector("_LandHeightsInfo", new Vector4((land.Samples - 1) / Map.size, 1f / land.Samples, land.Size.y * LandGround.HeightUnit, 0f));
+            if (Flora != null && land.Whole != null) Flora.Place(Offset);
             PushWater();
         }
 
         /// <summary>The water map and where it lies, for the sea shader (OceanCommon.hlsl, OceanIsland*).</summary>
         void PushWater()
         {
-            bool on = Map != null && Map.ice == null && waterTex != null;
+            Texture sea = skin != null ? skin.water : waterTex, zones = skin != null ? skin.zones : exposureTex;
+            bool on = Map != null && Map.ice == null && sea != null;
             if (on)
             {
-                Shader.SetGlobalTexture(WaterTexId, waterTex);
-                Shader.SetGlobalTexture("_IslandExposureTex", exposureTex != null ? exposureTex : OpenSeaZones());
+                Shader.SetGlobalTexture(WaterTexId, sea);
+                Shader.SetGlobalTexture("_IslandExposureTex", zones != null ? zones : OpenSeaZones());
                 Shader.SetGlobalVector(WaterParamsId, new Vector4(Offset.x + Map.origin, Offset.z + Map.origin, (waterRes - 1) / Map.size, waterRes));
             }
             Shader.SetGlobalVector(WaterParams2Id, new Vector4(on ? 1f : 0f, Mathf.Max(waveCalmDepth, 0.01f), waveScaleAtShore, Mathf.Max(waveZeroDepth, 0.01f)));
@@ -2650,14 +2685,15 @@ namespace SailingGame.World
             bool ice = !islands && Map != null && Map.ice != null && iceMirrorTex != null;
             if (islands || ice)
             {
-                var tex = islands ? waterTex : iceMirrorTex;
+                Texture tex = !islands ? iceMirrorTex : skin != null ? skin.water : waterTex;
                 int res = islands ? waterRes : iceMirrorRes;
                 Shader.SetGlobalTexture(MirrorTexId, tex);
                 Shader.SetGlobalVector(MirrorParamsId, new Vector4(Offset.x + Map.origin, Offset.z + Map.origin, (res - 1) / Map.size, res));
             }
-            bool tops = (islands || ice) && mirrorMaxTex != null;
-            if (tops) Shader.SetGlobalTexture(MirrorMaxTexId, mirrorMaxTex);
-            Shader.SetGlobalVector(MirrorMaxInfoId, tops ? new Vector4(1f, mirrorMaxTex.mipmapCount - 1, mirrorMaxTex.width, 0f) : Vector4.zero);
+            Texture highest = skin != null ? skin.tops : mirrorMaxTex;
+            bool tops = (islands || ice) && highest != null;
+            if (tops) Shader.SetGlobalTexture(MirrorMaxTexId, highest);
+            Shader.SetGlobalVector(MirrorMaxInfoId, tops ? new Vector4(1f, highest.mipmapCount - 1, highest.width, 0f) : Vector4.zero);
             Shader.SetGlobalVector(MirrorInfoId, new Vector4(islands || ice ? 1f : 0f, ice ? 1f : 0f, ice ? 1f : 0f, 0f));
         }
 
@@ -2695,9 +2731,9 @@ namespace SailingGame.World
 
         void DestroyTerrain()
         {
+            StopSailing();
             ClearHarbors();
-            tiles?.Drop();
-            tiles = null;
+            land = null;
             if (terrain != null) DestroyImmediate(terrain.gameObject);
             if (data != null) DestroyImmediate(data);
             if (waterTex != null) DestroyImmediate(waterTex);
@@ -2720,19 +2756,29 @@ namespace SailingGame.World
             Shader.SetGlobalVector("_SeabedCut", Vector4.zero);
         }
 
-        internal void SetHarborSurf(IEnumerable<HarborDistrict> districts, float mx, float mz)
+        sealed class Surf { public byte[] mask; public float x, z, step; public int res; }
+
+        static Surf BakeSurf(IEnumerable<HarborDistrict> districts, float mx, float mz)
+        {
+            var s = new Surf();
+            s.mask = HarborDistrict.BakeSurfMask(districts, mx, mz, out s.x, out s.z, out s.res, out s.step);
+            return s;
+        }
+
+        internal void SetHarborSurf(IEnumerable<HarborDistrict> districts, float mx, float mz) => PutSurf(BakeSurf(districts, mx, mz), Offset);
+
+        void PutSurf(Surf s, Vector3 off)
         {
             ClearHarborSurf();
-            var mask = HarborDistrict.BakeSurfMask(districts, mx, mz, out float x, out float z, out int res, out float step);
-            harborSurfTex = new Texture2D(res, res, TextureFormat.R8, false, true)
+            harborSurfTex = new Texture2D(s.res, s.res, TextureFormat.R8, false, true)
             {
                 name = "Harbor Surf", hideFlags = HideFlags.DontSave,
                 wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
             };
-            harborSurfTex.SetPixelData(mask, 0);
+            harborSurfTex.SetPixelData(s.mask, 0);
             harborSurfTex.Apply(false, true);
             Shader.SetGlobalTexture("_HarborSurfMask", harborSurfTex);
-            Shader.SetGlobalVector("_HarborSurfParams", new Vector4(x + Offset.x, z + Offset.z, 1f / step, res));
+            Shader.SetGlobalVector("_HarborSurfParams", new Vector4(s.x + off.x, s.z + off.z, 1f / s.step, s.res));
         }
 
         void ClearHarborSurf()
