@@ -464,6 +464,21 @@ namespace SailingGame.World
                 career.x = p.x - p.radius * 0.8f;
                 career.z = p.z - p.radius * 0.8f;
             }
+            // -voyageAt group: the square with the most islands
+            if (!own && Arg("-voyageAt", "") == "group")
+            {
+                int most0 = -1;
+                for (int i = 0; i < world.islands.Count; i++)
+                {
+                    var isle = world.islands[i];
+                    int n = SailingGame.MapGen.WorldTerrain.IslandsIn(world, SailingGame.MapGen.WorldTerrain.PlaceFor(world, i, isle.x, isle.z, st), st).Count;
+                    if (n <= most0) continue;
+                    most0 = n;
+                    island = i;
+                }
+                career.x = world.islands[island].x - world.islands[island].radius * 1.2f;
+                career.z = world.islands[island].z;
+            }
             if (quaySite != null)
             {
                 island = quaySite.island;
@@ -496,6 +511,13 @@ namespace SailingGame.World
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyagePlay") >= 0) yield break;
             GameTime.Hold(this);
             Debug.Log("[Capture] runs without the focus");
+            // #353: -tileBench - the land by tiles, sailed past (PerfSweep.Tiles.cs)
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-tileBench") >= 0)
+            {
+                yield return sweep.TileBench(IslandMap.Instance.Land, IslandMap.Instance.Map, Arg("-voyageAt", "") == "group");
+                GameTime.Release(this);
+                yield break;
+            }
             // -voyageFog Light|Heavy: the sea's fog and the land's vapour
             if (FogEffect.Instance != null && System.Enum.TryParse(Arg("-voyageFog", ""), out FogLevel thick)) FogEffect.Instance.level = thick;
             Vector3 at = ship.position;
