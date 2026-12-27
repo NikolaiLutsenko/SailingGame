@@ -1924,9 +1924,11 @@ namespace SailingGame.Ship
             startRot = rotation;
         }
 
-        /// <summary>Repairs every ship: <paramref name="player"/> where she is, the others back at their start.</summary>
+        /// <summary>Repairs every ship: <paramref name="player"/> where she is, the others back at their start. On a voyage only
+        /// hers: the scene's own ships wait switched off there, and it brought them to life.</summary>
         public static void RepairAll(ShipDamage player)
         {
+            if (SailingGame.UI.CareerVoyage.Active) { player.Repair(false); return; }
             foreach (var d in All.ToArray())
                 if (d != null) d.Repair(d != player);
         }

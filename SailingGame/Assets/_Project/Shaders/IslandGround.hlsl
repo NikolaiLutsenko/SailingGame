@@ -50,6 +50,24 @@ float ValueNoise(float2 p)
     return lerp(lerp(Hash21(c), Hash21(c + float2(1, 0)), f.x), lerp(Hash21(c + float2(0, 1)), Hash21(c + float2(1, 1)), f.x), f.y);
 }
 
+// The slope of the same noise by its own coordinates
+float2 ValueNoiseSlope(float2 p)
+{
+    float2 c = floor(p), f = frac(p), k = 6.0 * f * (1.0 - f);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = Hash21(c), b = Hash21(c + float2(1, 0)), d = Hash21(c + float2(0, 1)), e = Hash21(c + float2(1, 1));
+    return k * (float2(b - a, d - a) + (a - b - d + e) * f.yx);
+}
+// The bumps of a wood's crowns seen from afar, two sizes each turned its own way: along the world's axes their rows were
+// long stripes under a low sun (the user, 2026-12-27)
+float3 CrownBumps(float2 xz)
+{
+    const float2 a = float2(0.8253, 0.5646), b = float2(0.2924, -0.9563);
+    float2 g = ValueNoiseSlope(float2(dot(xz, a), dot(xz, float2(-a.y, a.x))) / 10.3), h = ValueNoiseSlope(float2(dot(xz, b), dot(xz, float2(-b.y, b.x))) / 6.1);
+    float2 slope = g.x * a + g.y * float2(-a.y, a.x) + h.x * b + h.y * float2(-b.y, b.x);
+    return float3(-slope.x, 0.0, -slope.y) * 0.374;
+}
+
 // One variant of a layer's tile: shifted by a random offset and turned by 0/90/180/270° (r). The normal's XY
 // is turned back, so the light stays right. Explicit gradients: the layers (and variants) a pixel takes
 // differ from its neighbours', so the hardware's own derivatives would be wrong at the seams
@@ -737,11 +755,7 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
         crown *= lerp(half3(1, 1, 1), half3(0.8, 0.92, 0.88), (half)(ecoWet * _Eco.y));
         sd.albedo = lerp(sd.albedo, crown, canopy);
         smooth = lerp(smooth, 0.04, canopy);
-        // the crowns' bumps: gradient of the same noise
-        float e = 1.2;
-        float gxn = ValueNoise((cp + float2(e, 0)) / 9.0) - ValueNoise((cp - float2(e, 0)) / 9.0);
-        float gzn = ValueNoise((cp + float2(0, e)) / 9.0) - ValueNoise((cp - float2(0, e)) / 9.0);
-        nWS = normalize(nWS) + half3(-gxn, 0, -gzn) * (half)(2.2 * canopy);
+        nWS = normalize(nWS) + (half3)(CrownBumps(cp) * canopy);
     }
     // #333 (the user: "the glades are still mint"; the far islands' picture is the pattern): less blue and red
     sd.albedo *= lerp(half3(1, 1, 1), (half3)_GladeTint.rgb, (half)saturate((w[1] + w[2] + w[15]) / max(wSum, 1e-4)));
@@ -831,7 +845,7 @@ void GroundCanopy(float2 xz, half4 aoS, half canopy, inout SurfaceData sd, out f
     float ecoM = aoS.a + 0.16 * (ValueNoise(xz / 60.0 + 41.3) - 0.5) * _Eco.x;
     float ecoDry = saturate((0.5 - ecoM) * 2.4) * _Eco.x, ecoWet = saturate((ecoM - 0.5) * 2.4) * _Eco.x;
     float2 cp = xz + 13.7;
-    float lump = 0.6 * ValueNoise(cp / 9.0) + 0.4 * ValueNoise(cp / 3.5 + 5.3), e = 1.2;
+    float lump = 0.6 * ValueNoise(cp / 9.0) + 0.4 * ValueNoise(cp / 3.5 + 5.3);
     half3 crown = lerp(half3(0.072h, 0.105h, 0.058h), half3(0.045h, 0.070h, 0.025h), (half)_GroundTone) * (half)(0.75 + 0.45 * lump);
     crown *= lerp(half3(1, 1, 1), half3(1.5, 1.22, 0.8), (half)(ecoDry * _Eco.y));
     crown *= lerp(half3(1, 1, 1), half3(0.8, 0.92, 0.88), (half)(ecoWet * _Eco.y));
@@ -839,9 +853,7 @@ void GroundCanopy(float2 xz, half4 aoS, half canopy, inout SurfaceData sd, out f
     sd.albedo = lerp(sd.albedo, crown, canopy);
     sd.smoothness = lerp(sd.smoothness, 0.04h, canopy);
     sd.occlusion = lerp(sd.occlusion, lerp(1.0h, aoS.r, (half)_AOStrength.x), canopy);
-    float gxn = ValueNoise((cp + float2(e, 0)) / 9.0) - ValueNoise((cp - float2(e, 0)) / 9.0);
-    float gzn = ValueNoise((cp + float2(0, e)) / 9.0) - ValueNoise((cp - float2(0, e)) / 9.0);
-    bumps = float3(-gxn, 0.0, -gzn) * (2.2 * canopy);
+    bumps = CrownBumps(cp) * canopy;
 }
 
 half4 GroundBaked(Varyings i)

@@ -136,7 +136,56 @@ namespace SailingGame.World
                             r += (196f - r) * a; g += (52f - g) * a; b += (44f - b) * a;
                         }
                     }
-                    result[y * px + x] = new Color32(B(r), B(g), B(b), 255);
+                    // the career's window lies on the coarse chart of the world (Far): its edge runs into it
+                    float rim = m.world ? MathF.Min(1f, Math.Min(Math.Min(x, px - 1 - x), Math.Min(y, px - 1 - y)) / (px * 0.08f)) : 1f;
+                    result[y * px + x] = new Color32(B(r), B(g), B(b), B(255f * rim * rim * (3f - 2f * rim)));
+                }
+            });
+            return result;
+        }
+
+        public const int FarSize = 512;
+
+        /// <summary>The career's world past the window, coarse: the islands by their models' heights, their shoals by the distance
+        /// to the shore (as FarShoal, FarIslands.hlsl). <paramref name="land"/>: FarLand.LandMap, height and distance.</summary>
+        public static Color32[] Far(float[] land, int n, float side)
+        {
+            int by = n / FarSize;
+            float texel = side / n;
+            var result = new Color32[FarSize * FarSize];
+            float H(int i, int j) => land[(Math.Clamp(j, 0, n - 1) * n + Math.Clamp(i, 0, n - 1)) * 2];
+            System.Threading.Tasks.Parallel.For(0, FarSize, SailingGame.MapGen.MapThreads.Options, y =>
+            {
+                for (int x = 0; x < FarSize; x++)
+                {
+                    float r = 0f, g = 0f, b = 0f;
+                    for (int q = 0; q < by * by; q++)
+                    {
+                        int i = x * by + q % by, j = y * by + q / by;
+                        float h = H(i, j), cr, cg, cb;
+                        if (h > 0f)
+                        {
+                            float nx = -(H(i + 1, j) - H(i - 1, j)) / texel, nz = -(H(i, j + 1) - H(i, j - 1)) / texel;
+                            float shade = 0.35f + 0.95f * MathF.Max(0f, (nx * -0.58f + 0.57f + nz * 0.58f) / MathF.Sqrt(nx * nx + 1f + nz * nz));
+                            float t = MathF.Min(1f, h / 220f), wood = Math.Clamp((h - 3f) / 9f, 0f, 1f);
+                            cr = (226f + (84f - 226f) * wood + 40f * t) * shade; cg = (208f + (116f - 208f) * wood + 18f * t) * shade; cb = (156f + (60f - 156f) * wood + 10f * t) * shade;
+                        }
+                        else
+                        {
+                            float d = MathF.Min(2f + land[(j * n + i) * 2 + 1] * 0.05f, 50f), t = Math.Clamp((d - 20f) / 45f, 0f, 1f);   // 50 m: the world's floor
+                            (cr, cg, cb) = (34f - 22f * t, 118f - 58f * t, 168f - 62f * t);
+                            foreach (var band in WaterBands)
+                                if (d < band.depth) { (cr, cg, cb) = (band.r, band.g, band.b); break; }
+                            // the floor seen through, as in Pixels: sand, deeper mud
+                            float vis = 0.12f + 0.38f * MathF.Exp(-d / 9f), mud = Math.Clamp((d - 12f) / 12f, 0f, 1f);
+                            cr = 0.987f * (cr + (236f - 140f * mud - cr) * vis);
+                            cg = 0.987f * (cg + (222f - 130f * mud - cg) * vis);
+                            cb = 0.987f * (cb + (168f - 116f * mud - cb) * vis);
+                        }
+                        r += cr; g += cg; b += cb;
+                    }
+                    float k = 1f / (by * by);
+                    result[y * FarSize + x] = new Color32(B(r * k), B(g * k), B(b * k), 255);
                 }
             });
             return result;

@@ -2387,11 +2387,14 @@ namespace SailingGame.World
             else
             {
                 float off = Mathf.Sqrt((x - focus.x) * (x - focus.x) + (z - focus.y) * (z - focus.y));   // from the ship
-                keep = Mathf.Max(ThinMin, ThinFrom / dist) * Mathf.Clamp01((WoodsFrom - off) / Mathf.Max(WoodsFrom - WoodsFull, 1f)) * Grown(x, z);
+                keep = Mathf.Max(ThinMin, ThinFrom / dist) * Mathf.Clamp01((WoodsFrom - off) / Mathf.Max(WoodsFrom - WoodsFull, 1f));
             }
-            if (keep >= 1f) return true;
+            float grown = bush ? 1f : Grown(x, z);
+            if (keep >= 1f && grown >= 1f) return true;
             uint h = index * 2654435761u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
-            seen = Mathf.Clamp01((1.25f * keep - (h & 0xFFFF) * (1f / 65536f)) * 4f);
+            if (keep < 1f) seen = Mathf.Clamp01((1.25f * keep - (h & 0xFFFF) * (1f / 65536f)) * 4f);
+            // the wave over the new land shows the wood as thick as it is so far off, in an order of its own: the two are not one change
+            if (grown < 1f) seen = Mathf.Min(seen, Mathf.Clamp01((1.25f * grown - (h >> 16) * (1f / 65536f)) * 4f));
             return seen > 0f;
         }
         /// <summary>#295: thinning of far tree impostors starts here, m; at 3 × this distance a third is left (the count

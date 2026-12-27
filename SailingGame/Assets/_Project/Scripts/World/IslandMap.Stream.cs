@@ -23,15 +23,16 @@ namespace SailingGame.World
         /// <summary>The heights' range in the world's windows, m: one for all, or the same land would have other numbers in each.</summary>
         const float WorldLow = -80f, WorldHigh = 920f;
 
-        // ---- how far, by the ship. m from the window's middle along an axis: past Start the next window is made, past Swap it is shown
-        const float StartAt = 900f, SwapAt = 1300f, TurnedBack = 500f;
-        const int LeadTiles = 3;
+        // ---- the next window is made for where the ship will be once it is ready, and as much again half ahead
+        const float Ahead = 1.5f, TurnedBack = 500f;   // TurnedBack: so much worse for her than the present one, m, it is let go
+        const int LeastTiles = 2, MostTiles = 8;
+        const int LetGoEvery = 5;   // frames, a texture of the window left
         /// <summary>To the terrain's edge, m: nearer than this the maker takes every core.</summary>
         const float HurryUnder = 3000f;
         /// <summary>The user (2026-12-26): nearer than this to the edge the frame's limit goes, even if the frames suffer, m.</summary>
         internal static float NoLimitUnder = 2400f;
         /// <summary>A frame's share for bringing the next window, ms; and once there is no time left for it.</summary>
-        internal static float FrameLimit = 2f;
+        internal static float FrameLimit = 4f;
         const float LateLimit = 25f;
         /// <summary>For the check panel: off, she comes to the edge and goes to the map, as before.</summary>
         internal static bool Streaming = true;
@@ -77,6 +78,13 @@ namespace SailingGame.World
         IEnumerator bringing;
         Window coming;
         int aheadX, aheadZ;   // the tiles the window being brought goes on by
+        float makes = 20f, since;   // s: from a window's start till it can be shown, by the last ones; when this one was begun
+        Vector2 pace;   // the ship's, m a real second
+        double paceX, paceZ;
+        float risen, slowest;   // since when the shown window's tiles come up; the longest frame since
+        /// <summary>The cores for the window being brought; all of them when the edge is near.</summary>
+        internal static int Cores = MapThreads.Half;
+        static readonly ParallelOptions cores = new ParallelOptions();
         float retryAt, warmAt;
         Task warming;
         internal static readonly object Wait = new object();   // nothing to do this frame: the worker is not ready
@@ -192,40 +200,58 @@ namespace SailingGame.World
             Shader.SetGlobalFloat("_OceanShoalFoam", SeaTune.ShoalFoam);
             spotsDrawn = b.spotsDrawn;
             hudPlain = b.hudMinimap; hudDeep = b.hudMinimapDeep; hudShowsDeep = w.deep;
-            tiles.Show(w.sheet);
+            tiles.Show(w.sheet, old != null && sailor != null ? sailor.position : (Vector3?)null);
             WearTextures();
             if (Flora != null) Flora.Wear(w.flora, w.offset);
             PlaceTerrain();
-            old?.Drop();
+            old?.Leave();
         }
 
         // ------------------------------------------------------------------ sailing on
 
-        /// <summary>Tiles to go on by along an axis where she is so far from the middle.</summary>
-        static int Steps(float off, float side)
+        static float Far(Vector2 p) => Mathf.Max(Mathf.Abs(p.x), Mathf.Abs(p.y));
+
+        /// <summary>From the present window's middle to the ship, m; and to the middle of the one being brought.</summary>
+        Vector2 Here => new Vector2(sailor.position.x - Offset.x, sailor.position.z - Offset.z);
+        Vector2 Next => new Vector2(aheadX, aheadZ) * TileSide(Map);
+
+        void Pace()
         {
-            float a = Mathf.Abs(off);
-            int n = a > StartAt ? Mathf.Max(LeadTiles, Mathf.RoundToInt(a / side + 1f)) : Mathf.RoundToInt(a / side);
-            return off < 0f ? -n : n;
+            double x = voyage.zeroX + sailor.position.x, z = voyage.zeroZ + sailor.position.z;
+            float dt = Time.unscaledDeltaTime;
+            if (Time.deltaTime > 0f && dt < 0.25f)   // a pause is no stop
+            {
+                var v = new Vector2((float)(x - paceX), (float)(z - paceZ)) / dt;
+                if (v.sqrMagnitude < 200f * 200f) pace = Vector2.Lerp(pace, v, 1f - Mathf.Exp(-dt / 2f));   // (else she was put elsewhere)
+            }
+            (paceX, paceZ) = (x, z);
         }
 
         /// <summary>Once a frame.</summary>
         void Sail()
         {
             if (voyage == null || skin == null || sailor == null || Map == null) return;
-            Vector3 at = sailor.position - Offset;
-            float far = Mathf.Max(Mathf.Abs(at.x), Mathf.Abs(at.z)), edge = Map.size * 0.5f - WorldTerrain.RimWidth(voyage.st) - far;
-            float side = TileSide(Map);
+            Pace();
+            Settle();
+            Vector2 at = Here;
+            float edge = Map.size * 0.5f - WorldTerrain.RimWidth(voyage.st) - Far(at);
             Warm();
             if (bringing == null)
             {
-                if (!Streaming || far <= StartAt || edge < 0f || FarIslands.Pending || Time.unscaledTime < retryAt) return;
-                aheadX = Steps(at.x, side);
-                aheadZ = Steps(at.z, side);
+                if (!Streaming || edge < 0f || tiles.Rising || FarIslands.Pending || Time.unscaledTime < retryAt) return;
+                Vector2 to = (at + pace * (makes * Ahead)) / TileSide(Map), then = at + pace * makes;
+                aheadX = Mathf.Clamp(Mathf.RoundToInt(to.x), -MostTiles, MostTiles);
+                aheadZ = Mathf.Clamp(Mathf.RoundToInt(to.y), -MostTiles, MostTiles);
+                if (Mathf.Max(Mathf.Abs(aheadX), Mathf.Abs(aheadZ)) < LeastTiles || Far(then - Next) > Far(then)) return;
+                since = Time.unscaledTime;
                 bringing = Bring(aheadX, aheadZ);
             }
-            // turned back or aside: in that window she would be nearer to a side than in this one
-            else if (!Streaming || Mathf.Max(Mathf.Abs(at.x - aheadX * side), Mathf.Abs(at.z - aheadZ * side)) > Mathf.Max(far, LeadTiles * side - TurnedBack)) { StopBringing(); return; }
+            else
+            {
+                Vector2 then = at + pace * Mathf.Max(0f, makes - (Time.unscaledTime - since));
+                if (!Streaming || Far(then - Next) > Far(then) + TurnedBack) { StopBringing(); return; }   // turned back or aside
+            }
+            cores.MaxDegreeOfParallelism = edge < HurryUnder ? -1 : Mathf.Max(1, Cores);
             if (edge < HurryUnder) MapThreads.Hurry();
             using var perf = Core.PerfTimer.Measure("World.Stream");
             float limit = edge < NoLimitUnder ? Mathf.Max(LateLimit, FrameLimit) : FrameLimit;
@@ -244,14 +270,25 @@ namespace SailingGame.World
             }
         }
 
-        /// <summary>She has come far enough along to show it, or there is no time to wait.</summary>
+        /// <summary>The window just shown: its tiles come up, then the textures of the one before go.</summary>
+        void Settle()
+        {
+            if (risen == 0f) return;
+            slowest = Mathf.Max(slowest, Time.unscaledDeltaTime);
+            if (tiles.Rising) { FarIslands.HoldMelt(); return; }
+            if (Time.frameCount % LetGoEvery != 0 || LandSkin.LetGo()) return;
+            Debug.Log(FormattableString.Invariant($"[Stream] the window's tiles are up and the old textures gone in {Time.unscaledTime - risen:F1} s, the longest frame {slowest * 1000f:F0} ms"));
+            risen = 0f;
+        }
+
+        /// <summary>In it she would be no farther from the middle than in this one, or there is no time to wait.</summary>
         bool Due
         {
             get
             {
-                Vector3 at = sailor.position - Offset;
-                float far = Mathf.Max(Mathf.Abs(at.x), Mathf.Abs(at.z));
-                return far >= SwapAt || Map.size * 0.5f - WorldTerrain.RimWidth(voyage.st) - far < NoLimitUnder;
+                Vector2 at = Here;
+                float far = Far(at);
+                return Far(at - Next) <= far + TileSide(Map) * 0.5f || Map.size * 0.5f - WorldTerrain.RimWidth(voyage.st) - far < NoLimitUnder;
             }
         }
 
@@ -272,7 +309,7 @@ namespace SailingGame.World
             var known = new Dictionary<int, HarborDistrict>(harborPlans);
             var making = Task.Run(() =>
             {
-                MapThreads.InBackground();
+                MapThreads.InBackground(cores);
                 var b = BuildPlace(v.world, place, v.st, v.hr, v.ar, v.blur, v.fs, new BuildProgress(), v.key, v.dir,
                                    ports: NearbyPorts(v.world, place, v.st), known: known);
                 var made = Dress(b, place, offset, was, tilesX, tilesZ, sea, plants);
@@ -280,7 +317,7 @@ namespace SailingGame.World
                 b.alpha = null;
                 return made;
             });
-            var far = FarIslands.Ahead(v.world, place, v.st, making, () => making.Result.b.map, i => IslandOf(v.world, i, v.st, v.key, v.dir));
+            var far = FarIslands.Ahead(v.world, place, v.st, making, () => making.Result.b.map, i => IslandOf(v.world, i, v.st, v.key, v.dir), cores);
             while (!making.IsCompleted) yield return Wait;
             var w = coming = making.Result;   // a failure is thrown here
             w.far = far;
@@ -312,6 +349,8 @@ namespace SailingGame.World
             if (far != null) for (var e = far.Bring(); e.MoveNext();) yield return e.Current;
             while (surf != null && !surf.IsCompleted) yield return Wait;
             long ready = clock.ElapsedMilliseconds;
+            makes = Mathf.Clamp(Mathf.Lerp(makes, ready / 1000f, 0.5f), 5f, 60f);
+            float toEdge = Map.size * 0.5f - WorldTerrain.RimWidth(v.st);
             while (!Due || !LandShade.AheadReady) yield return Wait;
             if (far != null) for (var e = far.Look(); e.MoveNext();) yield return Wait;   // the horizon from where she is now
             while (!LandShade.AheadReady) yield return Wait;
@@ -319,6 +358,7 @@ namespace SailingGame.World
 
             var swap = Stopwatch.StartNew();
             Vector3 before = Offset;
+            float edgeWas = toEdge - Far(Here);
             coming = null;   // it is the shown one from here on
             float half = Map.size * 0.5f - WorldTerrain.RimWidth(v.st), side = TileSide(Map);
             Wear(w);
@@ -344,7 +384,8 @@ namespace SailingGame.World
             if (Flora != null) Flora.Grow(new Vector2(before.x, before.z), half);
             far?.Show();
             w.far = null;
-            Debug.Log(FormattableString.Invariant($"[Stream] window {tilesX:+0;-0;0}, {tilesZ:+0;-0;0} tiles on: made in {made2} ms, brought in {ready - made2} ms, waited {clock.ElapsedMilliseconds - ready} ms; {changed.Count} tiles changed; shown in {swap.Elapsed.TotalMilliseconds:F1} ms; scene {Offset.x:F0}, {Offset.z:F0}"));
+            (risen, slowest) = (Time.unscaledTime, 0f);
+            Debug.Log(FormattableString.Invariant($"[Stream] window {tilesX:+0;-0;0}, {tilesZ:+0;-0;0} tiles on: made in {made2} ms, brought in {ready - made2} ms, waited {clock.ElapsedMilliseconds - ready} ms; {changed.Count} tiles changed; shown in {swap.Elapsed.TotalMilliseconds:F1} ms; to the edge {edgeWas:F0} → {toEdge - Far(Here):F0} m at {pace.magnitude:F0} m/s; scene {Offset.x:F0}, {Offset.z:F0}"));
         }
 
         /// <summary>What was being brought is let go; the worker's part ends by itself and is lost.</summary>
@@ -375,6 +416,9 @@ namespace SailingGame.World
             harborPlans.Clear();
             warmed.Clear();
             sailor = null;
+            pace = Vector2.zero;
+            makes = 20f;
+            risen = 0f;
             voyage = null;
         }
 
@@ -408,7 +452,7 @@ namespace SailingGame.World
         /// <summary>The files of the islands she may come to, one by one, the nearest first: a big one takes half a minute.</summary>
         void Warm()
         {
-            if (!Streaming || Time.unscaledTime < warmAt || voyage.key == null || warming != null && !warming.IsCompleted || bringing != null) return;
+            if (!Streaming || Time.unscaledTime < warmAt || voyage.key == null || warming != null && !warming.IsCompleted) return;
             warmAt = Time.unscaledTime + 2f;
             var v = voyage;
             float x = (float)(v.zeroX + sailor.position.x), z = (float)(v.zeroZ + sailor.position.z), best = WarmWithin;

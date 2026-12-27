@@ -18,6 +18,9 @@ namespace SailingGame.MapGen
         /// <summary>Cores a map made ahead may take: an eighth of the logical ones, at least 2 (32 → 4).</summary>
         public static readonly int Few = Math.Max(2, Environment.ProcessorCount / 8);
 
+        /// <summary>Cores for the land the career's ship is sailing to: a half (on two the next window came too late, #347).</summary>
+        public static readonly int Half = Math.Max(2, Environment.ProcessorCount / 2);
+
         /// <summary>A hurry lasts this long after its last call (s): the waiting window calls it every frame.</summary>
         const double HurrySeconds = 0.5;
 

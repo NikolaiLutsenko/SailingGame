@@ -62,7 +62,7 @@ namespace SailingGame.World
             return s;
         }
 
-        sealed class Tile { public Terrain terrain; public float top; }
+        sealed class Tile { public Terrain terrain; public float top; public Tile before; public int until; }   // before: the one it takes the place of
 
         readonly GameObject root;
         readonly Vector3 size;       // a tile's
@@ -142,8 +142,39 @@ namespace SailingGame.World
             }
         }
 
-        /// <summary>The tiles brought are drawn from now on, those the window has left are not.</summary>
-        public void Show(Sheet s)
+        /// <summary>Tiles that begin to be drawn in a frame: all at once were a stall of 0.2–0.8 s.</summary>
+        internal static int RiseAFrame = 3;
+        readonly List<Tile> rising = new List<Tile>();   // the nearest last
+
+        /// <summary>Some of the window's tiles are still to be drawn.</summary>
+        public bool Rising => rising.Count > 0 || leaving.Count > 0;
+        readonly List<Tile> leaving = new List<Tile>();   // still drawn: the new ones in their places are not on the screen yet
+
+        void Rise(int most)
+        {
+            for (int k = leaving.Count - 1; k >= 0; k--)
+                if (Time.frameCount >= leaving[k].until) { Leave(leaving[k]); leaving.RemoveAt(k); }
+            for (int n = 0; n < most && rising.Count > 0; n++)
+            {
+                var t = rising[rising.Count - 1];
+                rising.RemoveAt(rising.Count - 1);
+                t.terrain.enabled = true;
+                if (t.before == null) continue;
+                t.before.until = Time.frameCount + 3;
+                leaving.Add(t.before);
+                t.before = null;
+            }
+        }
+
+        void Leave(Tile t)
+        {
+            t.terrain.enabled = false;
+            spare.Push(t);
+        }
+
+        /// <summary>The tiles the window has left are not drawn from now on, those brought are.</summary>
+        /// <param name="from">a few a frame, the nearest to this place of the scene first; null: all at once</param>
+        public void Show(Sheet s, Vector3? from)
         {
             var now = coming;
             coming = null;
@@ -154,11 +185,26 @@ namespace SailingGame.World
                 now[k] = shown[old];
                 shown[old] = null;
             }
-            if (shown != null)
-                foreach (var t in shown)
-                    if (t != null) { t.terrain.enabled = false; spare.Push(t); }
+            for (int old = 0; shown != null && old < shown.Length; old++)
+            {
+                if (shown[old] == null) continue;
+                int x = old % across - s.shiftX, z = old / across - s.shiftZ;
+                if (from != null && x >= 0 && z >= 0 && x < across && z < across) now[z * across + x].before = shown[old];
+                else Leave(shown[old]);
+            }
             shown = now;
-            foreach (var t in shown) if (!t.terrain.enabled) t.terrain.enabled = true;
+            rising.Clear();
+            foreach (var t in shown) if (!t.terrain.enabled) rising.Add(t);
+            if (from is Vector3 ship)
+            {
+                float Off(Tile t)
+                {
+                    Vector3 d = t.terrain.transform.position + size * 0.5f - ship;
+                    return d.x * d.x + d.z * d.z;
+                }
+                rising.Sort((a, b) => Off(b).CompareTo(Off(a)));
+            }
+            else Rise(int.MaxValue);
             Terrain At(int x, int z) => x < 0 || z < 0 || x >= across || z >= across ? null : shown[z * across + x].terrain;
             for (int z = 0; z < across; z++)
                 for (int x = 0; x < across; x++) At(x, z).SetNeighbors(At(x - 1, z), At(x, z + 1), At(x + 1, z), At(x, z - 1));
@@ -169,6 +215,7 @@ namespace SailingGame.World
         public void Tick(Vector3 eye)
         {
             if (shown == null) return;
+            Rise(RiseAFrame);
             Vector4 cut = Shader.GetGlobalVector("_SeabedCut");
             bool cuts = cut.x > 0f && cut.z > 0.5f && eye.y > cut.y, easy = ((int)Shader.GetGlobalFloat("_SeabedEasy") & 1) != 0;
             float waves = 1f + 0.15f * Shader.GetGlobalVector("_OceanWindDir").z, side = size.x;

@@ -109,13 +109,18 @@ namespace SailingGame.UI
             if (mouse != null && Blocks(mouse.position.ReadValue()))
             {
                 float sv = mouse.scroll.ReadValue().y;
-                if (Mathf.Abs(sv) > 0.01f) radiusGoal = Mathf.Clamp(radiusGoal * Mathf.Exp(-Mathf.Sign(sv) * 0.2f), radiusRange.x, radiusRange.y);
+                if (Mathf.Abs(sv) > 0.01f) radiusGoal = Mathf.Clamp(radiusGoal * Mathf.Exp(-Mathf.Sign(sv) * 0.2f), radiusRange.x, Wide(IslandMap.Instance) ? WideRadius : radiusRange.y);
             }
             // zoomed out no further than the whole map in the window (2026-12-11, the user)
             var im = IslandMap.Instance;
-            if (im != null && im.Map != null) radiusGoal = Mathf.Min(radiusGoal, Mathf.Max(radiusRange.x, im.Map.size * 0.5f));
+            if (Wide(im)) radiusGoal = Mathf.Min(radiusGoal, WideRadius);
+            else if (im != null && im.Map != null) radiusGoal = Mathf.Min(radiusGoal, Mathf.Max(radiusRange.x, im.Map.size * 0.5f));
             radius = Mathf.Lerp(radius, radiusGoal, 1f - Mathf.Exp(-Time.unscaledDeltaTime * 12f));
         }
+
+        /// <summary>In the career the world past the window is shown too, coarse (#347): the window moves on and the view does not.</summary>
+        static bool Wide(IslandMap map) => map != null && map.Map != null && map.Map.world && FarIslands.Chart != null;
+        const float WideRadius = 3500f;   // m: so far the window nearly always reaches; past it the shoals are a guess, not to sail by (the user, 2026-12-27)
 
         Transform shoalsFor;
         bool shoalsDeep;
@@ -189,32 +194,50 @@ namespace SailingGame.UI
                 }
                 map.ShowShoals(shoalsDeep);
                 float mapSize = map.Map.size;
+                bool wide = Wide(map);
                 float cu = (center.x - map.Offset.x - map.Map.origin) / mapSize;
                 float cv = (center.z - map.Offset.z - map.Map.origin) / mapSize;
                 // Never past the map's edge (2026-12-11, the user): at most the whole map in the window, and the view
                 // slides to keep inside it (the ship is then off the window's middle near the edge)
-                half = Mathf.Min(half, mapSize * 0.5f);
+                if (!wide) half = Mathf.Min(half, mapSize * 0.5f);
                 float h = half / mapSize;
-                cu = Mathf.Clamp(cu, h, 1f - h);
-                cv = Mathf.Clamp(cv, h, 1f - h);
+                if (!wide)
+                {
+                    cu = Mathf.Clamp(cu, h, 1f - h);
+                    cv = Mathf.Clamp(cv, h, 1f - h);
+                }
                 center.x = cu * mapSize + map.Offset.x + map.Map.origin;
                 center.z = cv * mapSize + map.Offset.z + map.Map.origin;
                 // Past the map's edge (#25; on island maps too, 2026-12-11, the user's screenshot): one colour under all,
                 // the map only within its own square — Clamp stretched the edge's pixels into streaks when zoomed out.
                 // The north: the floes' colour (M21.5); the islands: the deep sea of the map's own edge
-                if (beyondFor != map.Map)
+                if (wide)
                 {
-                    beyondFor = map.Map;
-                    beyondIce = map.Map.ice != null ? (Color)MapMinimap.IceBeyond(map.Map) : EdgeSea(map.HudMinimap);
+                    Vector3 lies = FarIslands.ChartRect;
+                    float side = 1f / lies.z;
+                    Fill(r, new Color32(28, 80, 116, 255));   // past the chart: MapMinimap.Far's deep sea
+                    Piece(FarIslands.Chart, (center.x - lies.x) * side, (center.z - lies.y) * side, half * side);
                 }
-                Fill(r, beyondIce);
-                float u0 = Mathf.Max(cu - h, 0f), u1 = Mathf.Min(cu + h, 1f);
-                float v0 = Mathf.Max(cv - h, 0f), v1 = Mathf.Min(cv + h, 1f);
-                if (u1 > u0 && v1 > v0)
+                else
                 {
-                    float pu = r.width / (2f * h), pv = r.height / (2f * h);   // px per uv
-                    var inside = new Rect(r.x + (u0 - (cu - h)) * pu, r.y + ((cv + h) - v1) * pv, (u1 - u0) * pu, (v1 - v0) * pv);
-                    shape.Quad(inside, map.HudMinimap, new Rect(u0, v0, u1 - u0, v1 - v0), Color.white);
+                    if (beyondFor != map.Map)
+                    {
+                        beyondFor = map.Map;
+                        beyondIce = map.Map.ice != null ? (Color)MapMinimap.IceBeyond(map.Map) : EdgeSea(map.HudMinimap);
+                    }
+                    Fill(r, beyondIce);
+                }
+                Piece(map.HudMinimap, cu, cv, h);
+
+                // of a square picture what lies in the view; its middle and half in the picture's own 0…1
+                void Piece(Texture picture, float u, float v, float reach)
+                {
+                    float u0 = Mathf.Max(u - reach, 0f), u1 = Mathf.Min(u + reach, 1f);
+                    float v0 = Mathf.Max(v - reach, 0f), v1 = Mathf.Min(v + reach, 1f);
+                    if (u1 <= u0 || v1 <= v0) return;
+                    float pu = r.width / (2f * reach), pv = r.height / (2f * reach);   // px per uv
+                    var inside = new Rect(r.x + (u0 - (u - reach)) * pu, r.y + ((v + reach) - v1) * pv, (u1 - u0) * pu, (v1 - v0) * pv);
+                    shape.Quad(inside, picture, new Rect(u0, v0, u1 - u0, v1 - v0), Color.white);
                 }
             }
 

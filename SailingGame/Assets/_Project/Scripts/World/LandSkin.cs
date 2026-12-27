@@ -44,6 +44,7 @@ namespace SailingGame.World
         /// <summary>The voyage is over: the strips go too.</summary>
         public static void DropStrips()
         {
+            while (LetGo()) { }
             foreach (var list in strips.Values) foreach (var s in list) Object.DestroyImmediate(s.tex);
             strips.Clear();
         }
@@ -174,10 +175,26 @@ namespace SailingGame.World
             return all.ToArray();
         }
 
-        public void Drop()
+        RenderTexture[] All => new[] { heights, control, normals, shade, spots, water, tops, zones, chart };
+
+        static void Free(RenderTexture t)
         {
-            foreach (var t in new[] { heights, control, normals, shade, spots, water, tops, zones, chart })
-                if (t != null) { t.Release(); Object.DestroyImmediate(t); }
+            if (t == null) return;
+            t.Release();
+            Object.DestroyImmediate(t);
+        }
+
+        public void Drop() { foreach (var t in All) Free(t); }
+
+        static readonly Queue<RenderTexture> leaving = new Queue<RenderTexture>();
+        /// <summary>Not shown any more: its textures go one by one (<see cref="LetGo"/>).</summary>
+        public void Leave() { foreach (var t in All) if (t != null) leaving.Enqueue(t); }
+        /// <returns>there was one to let go</returns>
+        public static bool LetGo()
+        {
+            if (leaving.Count == 0) return false;
+            Free(leaving.Dequeue());
+            return true;
         }
     }
 }

@@ -63,6 +63,8 @@ Shader "Hidden/SailingGame/FloraImpostor"
         float2 t = saturate((saturate((d - _FloraFade.xz) * _FloraFade.yw) - h) / 0.15);
         return half2(_FloraFade.y > 0.0 ? t.x : 1.0, _FloraFade.w > 0.0 ? t.y : 0.0);
     }
+    #include "../FloraDissolve.hlsl"
+    // the shadows' own: by the pixels of their map
     void FloraDither(half2 fade, float2 px)
     {
         float n = frac(52.9829189 * frac(dot(floor(px), float2(0.06711056, 0.00583715))));
@@ -125,6 +127,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
             nointerpolation float3 weights : TEXCOORD5;
             half fogFactor    : TEXCOORD6;
             nointerpolation half2 fade : TEXCOORD7;
+            nointerpolation float3 tufts : TEXCOORD12;
             float4 crown      : TEXCOORD8;   // xy across the quad, −1…1; z height in the plant; w how much higher the crown's near side is
         };
 
@@ -196,6 +199,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
             o.frame2w = float4(fC, slice, b.x);
             o.weights = w;
             o.fade = FloraFade(a.xyz, a.w);
+            o.tufts = FloraTufts(a.xyz, a.w);
             o.fade.x = min(o.fade.x, (half)b.z);   // the thinning far away (IslandFlora.FarKeep)
             float top = max(2.0 * bd.y * s, 0.1);   // the box stands on the foot: its centre is half the height
             [branch] if (_FloraWindState.y > 0.0)
@@ -237,7 +241,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
         // that is thrown away, and most of a far wood's quad is)
         void ImpostorSample(Varyings i, out half3 albedo, out half alpha, out float3 nOS, out half shade)
         {
-            FloraDither(i.fade, i.positionCS.xy);
+            FloraDissolve(i.fade, i.positionCS.xy, i.tufts);
             float N = _ImpParams.x;
             float slice = i.frame2w.z;
             // one mip for all three, from the frame's own scale on screen; never so deep the frames run together
@@ -270,7 +274,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
         // pixels are kept
         half ImpostorAlpha(Varyings i)
         {
-            FloraDither(i.fade, i.positionCS.xy);
+            FloraDissolve(i.fade, i.positionCS.xy, i.tufts);
             float N = _ImpParams.x;
             float slice = i.frame2w.z;
             float2 dx = ddx(i.uv01.xy), dy = ddy(i.uv01.xy);

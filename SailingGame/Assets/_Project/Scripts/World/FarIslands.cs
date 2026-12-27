@@ -70,8 +70,9 @@ namespace SailingGame.World
         internal static Texture2D ShadeMap { get; private set; }
         internal static Vector4 ShadeRect { get; private set; }
         /// <summary>How far the camera sees on a voyage, m: the terrain from corner to corner, and the sky of Unity a little
-        /// before the far plane (8 km of the scene cut the terrain's far side off, the models past it stayed).</summary>
-        const float SeeFar = 16000f;
+        /// before the far plane (8 km of the scene cut the terrain's far side off, the models past it stayed); and the whole of an
+        /// island that has a model, from corner to corner: at 16 km one went and came as the camera turned (the user, 2026-12-27).</summary>
+        const float SeeFar = 36000f;
         static readonly Vector3[] Around = { Vector3.up, Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
         readonly Color[] light = new Color[5];
 
@@ -112,6 +113,7 @@ namespace SailingGame.World
         {
             public ushort[][] land;     // FarLand.LandMap as halves, by levels
             public byte[] hollows;      // FarLand.Hollows
+            public Color32[] chart;     // MapMinimap.Far
             public float top;
             public IslandFlora.Instance[] fringe;
             public readonly List<Form> forms = new List<Form>();
@@ -130,6 +132,7 @@ namespace SailingGame.World
             var near = of.LandMap(hole, wide, out float top2);
             s.land = Halves(near);
             s.hollows = FarLand.Hollows(hole, near, terrain);
+            s.chart = MapMinimap.Far(near, FarLand.LandSize, FarLand.LandSide(hole));
             s.top = Mathf.Max(s.top, top2);
             ulong plants = terrain != null ? IslandFlora.FloraSeed(terrain) : 0;
             float nx = terrain != null ? terrain.noiseX : 0f, nz = terrain != null ? terrain.noiseZ : 0f;
@@ -406,6 +409,7 @@ namespace SailingGame.World
                 grounds[kind].SetVector("_FarLayers", new Vector4(kind == 0 ? 3 : kind == 1 ? 6 : 7, kind == 0 ? 0 : 11, 0f, 0f));
             }
             (landMap, lowMap) = Maps(survey);
+            chart = ChartOf(survey);
             WearMaps(survey.top);
             int triangles = 0;
             foreach (var f in survey.forms) { models.Add(Shape(f, true)); triangles += f.indices.Length / 3; }
@@ -435,6 +439,7 @@ namespace SailingGame.World
             Shader.SetGlobalTexture(LandId, landMap);
             Shader.SetGlobalVector(LandRectId, new Vector4(At.x - side * 0.5f, At.y - side * 0.5f, 1f / side, top));
             Shader.SetGlobalVector(HollowRectId, new Vector4(At.x - side * 0.5f, At.y - side * 0.5f, 1f / side, 0f));
+            ChartRect = new Vector3(At.x - side * 0.5f, At.y - side * 0.5f, side);
         }
 
         Model Shape(Form f, bool shown)
@@ -466,6 +471,30 @@ namespace SailingGame.World
         float melting = float.MaxValue;   // since when, s
         Vector4 holeWas;
 
+        /// <summary>The land under the models is not drawn yet: they stand till it is.</summary>
+        internal static void HoldMelt()
+        {
+            var far = current;
+            if (far == null || far.melting == float.MaxValue) return;
+            foreach (var m in far.models)
+                if (m.until > Time.time && m.isle.Inside(far.hole)) m.until = Time.time + MeltFor;
+            far.melting = Time.time;
+            far.PushHole();
+        }
+
+        /// <summary>The world for the minimap past the window, coarse; its corner in the scene and its side, m.</summary>
+        internal static Texture2D Chart => current != null ? current.chart : null;
+        internal static Vector3 ChartRect { get; private set; }
+        Texture2D chart;
+
+        static Texture2D ChartOf(Survey s)
+        {
+            var t = new Texture2D(MapMinimap.FarSize, MapMinimap.FarSize, TextureFormat.RGBA32, true) { name = "Far chart", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Trilinear, hideFlags = HideFlags.DontSave };
+            t.SetPixels32(s.chart);
+            t.Apply(true, true);
+            return t;
+        }
+
         void PushHole()
         {
             Shader.SetGlobalVector(HoleId, new Vector4(At.x, At.y, SweepOver ? 0f : SweepNoShoals ? 1e6f : hole.half));
@@ -480,7 +509,7 @@ namespace SailingGame.World
             internal FarLand.Hole hole;
             internal Task<object> task;   // a Survey
             readonly List<Model> made = new List<Model>();
-            Texture2D land, low;
+            Texture2D land, low, chart;
             Task<Baked> look;
             Vector2 at;
             float eye;
@@ -492,6 +521,8 @@ namespace SailingGame.World
                 while (!task.IsCompleted) yield return IslandMap.Wait;
                 var s = (Survey)task.Result;   // a failure is thrown here
                 (land, low) = Maps(s);
+                yield return null;
+                chart = ChartOf(s);
                 yield return null;
                 foreach (var f in s.forms) { made.Add(far.Shape(f, false)); yield return null; }
             }
@@ -528,7 +559,9 @@ namespace SailingGame.World
                 Destroy(far.landMap);
                 Destroy(far.lowMap);
                 (far.landMap, far.lowMap) = (land, low);
-                land = low = null;
+                Destroy(far.chart);
+                far.chart = chart;
+                land = low = chart = null;
                 far.WearMaps(s.top);
                 IslandFlora.Beyond = far.fringe = s.fringe;
                 far.PushHole();
@@ -544,13 +577,14 @@ namespace SailingGame.World
                 made.Clear();
                 if (land != null) Destroy(land);
                 if (low != null) Destroy(low);
+                if (chart != null) Destroy(chart);
             }
         }
 
         /// <param name="terrain">the next window being made; <paramref name="map"/>: its map, once it is</param>
         /// <param name="real">the whole island's own terrain, from its file (worker)</param>
         /// <returns>null: there are no far islands</returns>
-        internal static Next Ahead(WorldData world, WorldPlace place, MapGenSettings st, Task terrain, Func<MapData> map, Func<int, MapData> real)
+        internal static Next Ahead(WorldData world, WorldPlace place, MapGenSettings st, Task terrain, Func<MapData> map, Func<int, MapData> real, System.Threading.Tasks.ParallelOptions cores)
         {
             var far = current;
             if (far == null || !far.begun) return null;
@@ -562,7 +596,7 @@ namespace SailingGame.World
             var next = new Next { far = far, hole = hole };
             next.task = Task.Run<object>(async () =>
             {
-                MapThreads.InBackground();
+                MapThreads.InBackground(cores);
                 await terrain;
                 List<int> cut;
                 lock (of) { of.Gather(hole); cut = of.Cut(hole); }
@@ -654,6 +688,7 @@ namespace SailingGame.World
             foreach (var m in models) Destroy(m.mesh);
             Destroy(landMap);
             Destroy(lowMap);
+            Destroy(chart);
             if (ShadeMap != null) Destroy(ShadeMap);
             ShadeMap = null;
         }

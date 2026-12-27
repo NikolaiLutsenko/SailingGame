@@ -92,6 +92,8 @@ Shader "SailingGame/Foliage"
         float2 t = saturate((saturate((d - _FloraFade.xz) * _FloraFade.yw) - h) / 0.15);
         return half2(_FloraFade.y > 0.0 ? t.x : 1.0, _FloraFade.w > 0.0 ? t.y : 0.0);
     }
+    #include "../FloraDissolve.hlsl"
+    // the shadows' own: by the pixels of their map
     void FloraDither(half2 fade, float2 px)
     {
         float n = frac(52.9829189 * frac(dot(floor(px), float2(0.06711056, 0.00583715))));
@@ -155,6 +157,7 @@ Shader "SailingGame/Foliage"
                 half shade        : TEXCOORD4;   // the crown's own shade × the forest's
                 half fogFactor    : TEXCOORD5;
                 nointerpolation half2 fade : TEXCOORD6;
+                nointerpolation float3 tufts : TEXCOORD12;
                 half height       : TEXCOORD7;   // in the plant, 0 foot … 1 top
             };
 
@@ -183,12 +186,13 @@ Shader "SailingGame/Foliage"
                 o.wood = 1.0h - smoothstep(0.1h, 0.75h, cover) * (half)_FloraShade.w * saturate(1.3h - 2.0h * (half)v.color.g);
                 o.fogFactor = ComputeFogFactor(o.positionCS.z);
                 o.fade = FloraFade(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
+                o.tufts = FloraTufts(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
                 return o;
             }
 
             half4 frag(Varyings i) : SV_Target
             {
-                FloraDither(i.fade, i.positionCS.xy);
+                FloraDissolve(i.fade, i.positionCS.xy, i.tufts);
                 half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv) * _BaseColor;
                 half alpha = 1.0h;
                 if (_Leaf > 0.5)
@@ -268,7 +272,7 @@ Shader "SailingGame/Foliage"
             #pragma fragment frag
             #pragma multi_compile_instancing
             struct A { float4 positionOS : POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; nointerpolation half2 fade : TEXCOORD2; };
+            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; nointerpolation half2 fade : TEXCOORD2; nointerpolation float3 tufts : TEXCOORD3; };
             V vert(A v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
@@ -276,12 +280,13 @@ Shader "SailingGame/Foliage"
                 float2 slope;
                 o.positionCS = TransformWorldToHClip(BendFloraMesh(TransformObjectToWorld(v.positionOS.xyz), slope));
                 o.fade = FloraFade(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
+                o.tufts = FloraTufts(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
                 o.uv = v.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
                 return o;
             }
             half4 frag(V i) : SV_Target
             {
-                FloraDither(i.fade, i.positionCS.xy);
+                FloraDissolve(i.fade, i.positionCS.xy, i.tufts);
                 if (_Leaf > 0.5)
                 {
                     half a = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, i.uv).a * _BaseColor.a;
@@ -344,7 +349,7 @@ Shader "SailingGame/Foliage"
             #pragma fragment frag
             #pragma multi_compile_instancing
             struct A { float4 positionOS : POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; nointerpolation half2 fade : TEXCOORD2; };
+            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; nointerpolation half2 fade : TEXCOORD2; nointerpolation float3 tufts : TEXCOORD3; };
             V vert(A v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
@@ -352,10 +357,11 @@ Shader "SailingGame/Foliage"
                 float2 slope;
                 o.positionCS = TransformWorldToHClip(BendFloraMesh(TransformObjectToWorld(v.positionOS.xyz), slope));
                 o.fade = FloraFade(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
+                o.tufts = FloraTufts(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
                 o.uv = v.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
                 return o;
             }
-            half frag(V i) : SV_Target { FloraDither(i.fade, i.positionCS.xy); LeafClip(i.uv); return i.positionCS.z; }
+            half frag(V i) : SV_Target { FloraDissolve(i.fade, i.positionCS.xy, i.tufts); LeafClip(i.uv); return i.positionCS.z; }
             ENDHLSL
         }
 
@@ -372,7 +378,7 @@ Shader "SailingGame/Foliage"
             #pragma fragment frag
             #pragma multi_compile_instancing
             struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
-            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; half3 normalWS : TEXCOORD1; nointerpolation half2 fade : TEXCOORD2; };
+            struct V { float4 positionCS : SV_POSITION; float2 uv : TEXCOORD0; half3 normalWS : TEXCOORD1; nointerpolation half2 fade : TEXCOORD2; nointerpolation float3 tufts : TEXCOORD3; };
             V vert(A v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
@@ -380,11 +386,12 @@ Shader "SailingGame/Foliage"
                 float2 slope;
                 o.positionCS = TransformWorldToHClip(BendFloraMesh(TransformObjectToWorld(v.positionOS.xyz), slope));
                 o.fade = FloraFade(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
+                o.tufts = FloraTufts(float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23), length(UNITY_MATRIX_M._m01_m11_m21));
                 o.uv = v.uv * _BaseMap_ST.xy + _BaseMap_ST.zw;
                 o.normalWS = (half3)FloraBentNormal(TransformObjectToWorldNormal(v.normalOS), slope);
                 return o;
             }
-            half4 frag(V i) : SV_Target { FloraDither(i.fade, i.positionCS.xy); LeafClip(i.uv); return half4(normalize(i.normalWS), 0.0h); }
+            half4 frag(V i) : SV_Target { FloraDissolve(i.fade, i.positionCS.xy, i.tufts); LeafClip(i.uv); return half4(normalize(i.normalWS), 0.0h); }
             ENDHLSL
         }
     }
