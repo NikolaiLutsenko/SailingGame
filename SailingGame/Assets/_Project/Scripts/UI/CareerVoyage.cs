@@ -3,6 +3,7 @@ using SailingGame.Career;
 using SailingGame.Combat;
 using SailingGame.Core;
 using SailingGame.MapGen;
+using SailingGame.Ocean;
 using SailingGame.Ship;
 using SailingGame.UI.Toolkit;
 using SailingGame.Weather;
@@ -160,6 +161,7 @@ namespace SailingGame.UI
             IslandMap.Instance.Follow(ship.transform);
             v.gameObject.AddComponent<SceneZero>().ship = ship.transform;
             v.weatherAt = career.time;
+            if (OceanFFT.Instance != null) SeaReach.Begin(career.world, OceanFFT.Instance.windDirection);
             FarIslands.Begin(career.Place, st);
         }
 
@@ -186,6 +188,7 @@ namespace SailingGame.UI
         void OnDestroy()
         {
             SceneZero.Moved -= Carry;
+            SeaReach.End();
             box?.RemoveFromHierarchy();
             tip?.RemoveFromHierarchy();
             warning?.RemoveFromHierarchy();
@@ -258,6 +261,7 @@ namespace SailingGame.UI
             career.heading = Mathf.Repeat(Mathf.Atan2(bow.x, bow.z) * Mathf.Rad2Deg, 360f);
             weatherAt = career.time += seconds / DayLasts;
             KeepWeather(seconds);
+            if (OceanFFT.Instance != null) SeaReach.Tick(middleX, middleZ, OceanFFT.Instance.windDirection, seconds);
             career.sails = sails != null ? sails.Tier : 0;
             career.speed = body != null && !body.isKinematic ? Vector3.Dot(body.linearVelocity, bow) : 0f;
         }
@@ -362,8 +366,11 @@ namespace SailingGame.UI
         }
 
         /// <summary>The weather goes on with the career's clock (M17.19), a battle or not; changed in F11, it is left alone.</summary>
+        internal static bool SweepStill;   // PerfSweep: the weather and the sun stand
+
         void KeepWeather(float seconds)
         {
+            if (SweepStill) return;
             var ws = WeatherSystem.Instance;
             if (ws == null || seconds <= 0f) return;
             RainEffect rain = RainEffect.Instance;

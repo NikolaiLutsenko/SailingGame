@@ -518,6 +518,13 @@ namespace SailingGame.World
             var sweep = FindFirstObjectByType<SailingGame.Core.PerfSweep>();
             if (failed || ship == null || sweep == null) { Debug.LogWarning("[Capture] no voyage"); yield break; }
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyagePlay") >= 0) yield break;
+            if (float.TryParse(Arg("-voyageClock", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float speed))
+            {
+                Vector3 behind = ship.position - 90f * Vector3.forward;
+                yield return sweep.ClockBench(new SailingGame.CameraControl.CameraPose(new Vector3(behind.x, 25f, behind.z), Quaternion.Euler(4f, Mathf.Atan2(ship.position.x - behind.x, ship.position.z - behind.z) * Mathf.Rad2Deg - 60f, 0f), 60f), speed);
+                Application.Quit();
+                yield break;
+            }
             GameTime.Hold(this);
             Debug.Log("[Capture] runs without the focus");
             // -voyageFog Light|Heavy: the sea's fog and the land's vapour

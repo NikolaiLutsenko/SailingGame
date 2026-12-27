@@ -81,7 +81,7 @@ namespace SailingGame.Ocean
         public static System.Func<float, float, Vector2> WaveScaleAt;
 
         /// <summary>x — the long waves' share here (cascade 0), y — the shorter ones' (#164, M8.12: the map's sea zones).</summary>
-        static Vector2 WaveScale(Vector2 xz) => WaveScaleAt != null ? WaveScaleAt(xz.x, xz.y) : Vector2.one;
+        static Vector2 WaveScale(Vector2 xz) => (WaveScaleAt != null ? WaveScaleAt(xz.x, xz.y) : Vector2.one) * SeaReach.At(xz.x, xz.y);
         public float OceanTime { get; private set; }
         public float SeaLevel => transform.position.y;
         public RenderTexture DisplacementTexture => displacement;
@@ -90,6 +90,7 @@ namespace SailingGame.Ocean
         RenderTexture h0k, h0, waveData, fieldA, fieldB, displacement, derivatives;
         int kInit, kConj, kTime, kFftH, kFftV, kAssemble;
         bool spectrumDirty = true;
+        bool eased;   // the wind a small step on (Ease): the same waves a little higher or lower, the heights read before still hold
         bool firstFrame = true;
         float lastSimTime = -1f;
 
@@ -179,6 +180,18 @@ namespace SailingGame.Ocean
             spectrumDirty = true;
         }
 
+        /// <summary>The career's wind (M8.16): the sea's own goes this share of the way to it. The waves' phases do not depend on the
+        /// wind, so in small steps the surface goes over smoothly.</summary>
+        public void Ease(float direction, float speed, float baseDirection, float share)
+        {
+            if (float.IsNaN(swellWind)) swellWind = windDirection;
+            if (Mathf.Abs(Mathf.DeltaAngle(windDirection, direction)) < 0.1f && Mathf.Abs(windSpeed - speed) < 0.01f && Mathf.Abs(Mathf.DeltaAngle(swellWind, baseDirection)) < 0.1f) return;
+            windDirection = Mathf.Repeat(Mathf.LerpAngle(windDirection, direction, share), 360f);
+            swellWind = Mathf.Repeat(Mathf.LerpAngle(swellWind, baseDirection, share), 360f);
+            windSpeed = Mathf.Lerp(windSpeed, speed, share);
+            eased = true;
+        }
+
         /// <summary>The battle's base wind direction (toward): the swell runs SeaTune.SwellOffset off it and does not follow
         /// the wind's drift (M8.11). NaN until WindSystem says it: the mean wind's then.</summary>
         float swellWind = float.NaN;
@@ -190,8 +203,8 @@ namespace SailingGame.Ocean
         Swell SwellNow()
         {
             float toward = (float.IsNaN(swellWind) ? windDirection : swellWind) + SeaTune.SwellOffset;
-            var sw = Swell.For(toward, windSpeed, fetchShare, lengthScales.x, 2f * Mathf.PI / lengthScales.y * 6f);
-            if (!Mathf.Approximately(sw.height, CurrentSwell.height) || !Mathf.Approximately(sw.k, CurrentSwell.k) || !Mathf.Approximately(sw.angle, CurrentSwell.angle))
+            var sw = Swell.For(toward, windSpeed, fetchShare, lengthScales.x, 2f * Mathf.PI / lengthScales.y * 6f, eased && !spectrumDirty);
+            if (!eased && (!Mathf.Approximately(sw.height, CurrentSwell.height) || !Mathf.Approximately(sw.k, CurrentSwell.k) || !Mathf.Approximately(sw.angle, CurrentSwell.angle)))
                 Debug.Log(System.FormattableString.Invariant(
                     $"[Ocean] swell (M8.11): Hs {sw.height:F2} m, period {sw.period:F1} s ({2f * Mathf.PI / sw.k:F0} m), toward {Mathf.Repeat(toward, 360f):F0}° (wind {windDirection:F0}°, {windSpeed:F1} m/s), spread ±{SeaTune.SwellSpread:F0}°, wind sea ×{SeaTune.WindSea:F2}"));
             CurrentSwell = sw;
@@ -387,9 +400,12 @@ namespace SailingGame.Ocean
 
         void InitSpectrum()
         {
-            spectrumDirty = false;
-            spectrumVersion++;
-            ResetVelocity();
+            if (spectrumDirty)
+            {
+                eased = false;
+                spectrumVersion++;
+                ResetVelocity();
+            }
             SpectrumNumbers(out float alpha, out float peakOmega, out float windAngle, out float b1, out float b2);
 
             compute.SetVector("_LengthScales", new Vector4(lengthScales.x, lengthScales.y, lengthScales.z, 1f));
@@ -419,6 +435,7 @@ namespace SailingGame.Ocean
             compute.SetTexture(kConj, "_H0K", h0k);
             compute.SetTexture(kConj, "_H0", h0);
             compute.Dispatch(kConj, Size / 8, Size / 8, Cascades);
+            spectrumDirty = eased = false;
         }
 
         void Simulate(float time, float deltaTime)
@@ -426,7 +443,7 @@ namespace SailingGame.Ocean
             if (compute == null) return;
             if (displacement == null) CreateResources();
             if (displacement == null) return;
-            if (spectrumDirty) InitSpectrum();
+            if (spectrumDirty || eased) InitSpectrum();
 
             OceanTime = time;
             lastSimTime = time;
@@ -677,7 +694,7 @@ namespace SailingGame.Ocean
                     if (d[i] < 0x8000 && d[i] > top) top = d[i];
                 sum += top >= 0x7C00 ? float.PositiveInfinity : Unity.Mathematics.math.f16tof32((uint)top);
             }
-            crestTop = sum * Mathf.Max(WaveScaleTop, 1f) * 1.5f + 0.5f;
+            crestTop = sum * Mathf.Max(WaveScaleTop, 1f) * SeaReach.Top * 1.5f + 0.5f;
             crestAt = Time.unscaledTime;
             crestCascades = cascadeCount;
             return crestTop;

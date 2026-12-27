@@ -203,12 +203,16 @@ namespace SailingGame.Weather
 
         // ------------------------------------------------------------------ the northern lights
 
+        /// <summary>PerfSweep: the sky stands as it is.</summary>
+        internal static bool SweepStill;
+
         /// <summary>What runs per frame: the sky of a moving sun, and under the northern lights their map, every other frame.</summary>
         void Update()
         {
             using var perfTimer = SailingGame.Core.PerfTimer.Measure("Sky");
             if (auroraNow > 0f && Application.isPlaying && (Time.frameCount & 1) == 0) DrawAurora();
             var weather = WeatherSystem.Instance;
+            if (SweepStill) return;
             if (weather != null && weather.Following && bakeShader != null && !SailingGame.Core.Looks.Off) Go(weather.Snapshot);
             else Stop();
         }

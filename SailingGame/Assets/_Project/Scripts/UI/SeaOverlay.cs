@@ -167,6 +167,12 @@ namespace SailingGame.UI
             zones |= Tuned(x, ref y, width, "Shoaling foam", ref SeaTune.ShoalFoam, 0f, 2f, v => $"{v:F2}");
             if (zones) { zonesPending = true; Edited(); }
 
+            Section(x, ref y, width, "BY THE LAND ABOUT (career)");
+            if (Tuned(x, ref y, width, "Far: long ×", ref SeaTune.FarLong, 1f, 2f, v => $"×{v:F2} 10 km off")) Edited();
+            if (Tuned(x, ref y, width, "Far: short ×", ref SeaTune.FarShort, 1f, 2f, v => $"×{v:F2} 10 km off")) Edited();
+            if (Tuned(x, ref y, width, "In the lee ×", ref SeaTune.Lee, 0f, 1f, v => $"×{v:F2}")) Edited();
+            if (player != null) { var here = SeaReach.At(player.position.x, player.position.z); Label(new Rect(x, y, width, Lh), System.FormattableString.Invariant($"here: long ×{here.x:F2} · short ×{here.y:F2}"), text, Color.white); y += Lh; }
+
             Section(x, ref y, width, "HULLS (all ships)");
             if (Tuned(x, ref y, width, "Roll from waves", ref SeaTune.RollFromWaves, 0f, 1f, v => $"{v:F2}")) Edited();
             if (Tuned(x, ref y, width, "Heave mass +", ref SeaTune.AddedHeave, 0f, 1f, v => $"+{v * 100f:F0}%")) Edited();

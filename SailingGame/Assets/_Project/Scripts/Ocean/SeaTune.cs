@@ -31,6 +31,8 @@ namespace SailingGame.Ocean
         public static float Shelter = SailingGame.Core.RealSea.ZoneShelter;
         public static float ShoalGain = SailingGame.Core.RealSea.ShoalGain;
         public static float ShoalFoam = SailingGame.Core.RealSea.ShoalFoam;
+        /// <summary>× the waves 10 km from the nearest shore (the long ones, the shorter ones) and right behind a big island: the career's (<see cref="SeaReach"/>, M8.16).</summary>
+        public static float FarLong = SailingGame.Core.RealSea.FarLong, FarShort = SailingGame.Core.RealSea.FarShort, Lee = SailingGame.Core.RealSea.Lee;
         /// <summary>The zones' knobs moved: the map bakes them again.</summary>
         public static event System.Action ZonesChanged;
         public static void TouchZones() => ZonesChanged?.Invoke();
@@ -46,6 +48,7 @@ namespace SailingGame.Ocean
             HeaveDamping = SailingGame.Core.RealSea.HeaveDamping;
             WaterFlow = SailingGame.Core.RealSea.WaterFlow;
             WaveYaw = 1f;
+            FarLong = SailingGame.Core.RealSea.FarLong; FarShort = SailingGame.Core.RealSea.FarShort; Lee = SailingGame.Core.RealSea.Lee;
             SwellOffset = SailingGame.Core.RealSea.SwellOffset;
             SwellSpread = SailingGame.Core.RealSea.SwellSpread;
             bool zones = Shelter != SailingGame.Core.RealSea.ZoneShelter || ShoalGain != SailingGame.Core.RealSea.ShoalGain || ShoalFoam != SailingGame.Core.RealSea.ShoalFoam;
@@ -58,6 +61,7 @@ namespace SailingGame.Ocean
             SwellHeight == 1f && WindSea == 1f && SwellPeriod == 1f && RollFromWaves == SailingGame.Core.RealSea.WaveRollResponse &&
             AddedHeave == SailingGame.Core.RealSea.AddedHeave && HeaveDamping == SailingGame.Core.RealSea.HeaveDamping &&
             WaterFlow == SailingGame.Core.RealSea.WaterFlow && WaveYaw == 1f &&
+            FarLong == SailingGame.Core.RealSea.FarLong && FarShort == SailingGame.Core.RealSea.FarShort && Lee == SailingGame.Core.RealSea.Lee &&
             Shelter == SailingGame.Core.RealSea.ZoneShelter && ShoalGain == SailingGame.Core.RealSea.ShoalGain && ShoalFoam == SailingGame.Core.RealSea.ShoalFoam &&
             SwellOffset == SailingGame.Core.RealSea.SwellOffset && SwellSpread == SailingGame.Core.RealSea.SwellSpread;
     }
@@ -86,9 +90,10 @@ namespace SailingGame.Ocean
         /// <summary>
         /// The swell for the battle's mean wind: toward <paramref name="towardDeg"/> (the wind's base direction + the
         /// offset), height from <paramref name="windSpeed"/>. norm makes Σ over the tile's cells of 2|h0|² = (Hs / 4)²:
+        /// <paramref name="near"/>: only the waves near its peak are summed, the rest weigh nothing (40 times fewer, for every small step).
         /// each cell's h0(k) e^{-iωt} has its mirror conj(h0(k)) e^{iωt} at −k, a wave of amplitude 2|h0|.
         /// </summary>
-        public static Swell For(float towardDeg, float windSpeed, float fetchShare, float tileLength, float cut)
+        public static Swell For(float towardDeg, float windSpeed, float fetchShare, float tileLength, float cut, bool near = false)
         {
             float period = (SailingGame.Core.RealSea.SwellPeriodBase + SailingGame.Core.RealSea.SwellPeriodPerWind * windSpeed) * SeaTune.SwellPeriod;
             var sw = new Swell
@@ -102,8 +107,9 @@ namespace SailingGame.Ocean
                          SeaTune.SwellHeight * (fetchShare < 0.999f ? SailingGame.Core.RealSea.SwellInIce : 1f),
             };
             float dk = 2f * Mathf.PI / tileLength, sum = 0f;
-            for (int nz = -63; nz <= 63; nz++)
-                for (int nx = -63; nx <= 63; nx++)
+            int most = near ? Mathf.Min(63, Mathf.CeilToInt(sw.k * Mathf.Exp(5f * sw.band) / dk)) : 63;
+            for (int nz = -most; nz <= most; nz++)
+                for (int nx = -most; nx <= most; nx++)
                 {
                     float kx = nx * dk, kz = nz * dk, kl = Mathf.Sqrt(kx * kx + kz * kz);
                     if (kl < 0.0001f || kl > cut) continue;

@@ -82,6 +82,17 @@ float4 OceanZones(float2 xz)
     float4 z = SAMPLE_TEXTURE2D_LOD(_IslandExposureTex, sampler_IslandExposureTex, uv, 0);
     return float4(z.r, z.g * 2.0, z.b * 2.0, z.a);
 }
+// The career's waves by the land about (Ocean/SeaReach.cs, M8.16): x — × the long waves, y — × the shorter ones. The map:
+// r — how far from any shore; g, b — how much the land up the wind shuts, before and now
+TEXTURE2D(_OceanReachTex); SAMPLER(sampler_OceanReachTex);
+float4 _OceanReach;       // xy = the world's xz of the scene's zero, z = 1 / the world's side, w = on
+float4 _OceanReachGain;   // the long waves' and the shorter ones' gain far from land, the lee's loss, from g to b
+float2 OceanReach(float2 xz)
+{
+    [branch] if (_OceanReach.w < 0.5) return 1.0;
+    float3 m = SAMPLE_TEXTURE2D_LOD(_OceanReachTex, sampler_OceanReachTex, (xz + _OceanReach.xy) * _OceanReach.z + 0.5, 0).rgb;
+    return (1.0 + _OceanReachGain.xy * m.r) * (1.0 - _OceanReachGain.z * lerp(m.g, m.b, _OceanReachGain.w));
+}
 float OceanIslandExposure(float2 xz) { return OceanZones(xz).x; }
 
 TEXTURE2D(_HarborSurfMask); SAMPLER(sampler_HarborSurfMask);
@@ -376,6 +387,7 @@ float3 OceanSampleDisplacement(float2 xz, float distance, out float windH)
     // The map's sea zones (M8.12): calm by the shore and in closed water, higher over the shelf, the short waves more
     // (the CPU heights do the same: OceanFFT.WaveScaleAt)
     float4 zone = OceanZones(xz);
+    zone.yz *= OceanReach(xz);
     float4 wake = OceanWakeSample(xz);
     shortWaves *= shelter * zone.z * (1.0 - wake.w);
     windH = shortWaves.y;
@@ -428,6 +440,7 @@ float3 OceanNormal(float2 xz, out float4 turbulence, float turbulenceReach, floa
     // The map's sea zones (M8.12): lower by the shore and in closed water (and so less steep), higher and steeper over
     // the shelf; the wind still ruffles the water everywhere
     float4 zone = OceanZones(xz);
+    zone.yz *= OceanReach(xz);
     float shoal = min(zone.z, 1.0);
     float camDist = distance(_WorldSpaceCameraPos.xz, xz);
     float windWeight = shelter * zone.z * shortWaveScale;

@@ -48,6 +48,9 @@ namespace SailingGame.Core
         public const float SwellOffset = 25f, SwellSpread = 15f;
         /// <summary>Width of the swell's band of wave lengths: σ of ln k.</summary>
         public const float SwellBand = 0.2f;
+        /// <summary>The career (M8.16, #328, the user: "in 10 km from the islands the waves 50% higher"): × the long and the shorter
+        /// waves far from land, × all of them right behind a big island.</summary>
+        public const float FarLong = 1.5f, FarShort = 1.2f, Lee = 0.4f;
         /// <summary>How much the hull rolls with the waves (ShipBuoyancy.waveRollResponse, over the scene's 0.4): each side
         /// feels this share of its own water height. 2026-12-14 (#164, the user: "0.6 looks right").</summary>
         public const float WaveRollResponse = 0.6f;

@@ -164,11 +164,25 @@ namespace SailingGame.Wind
 
         internal void RefreshOcean() => PushToOcean(force: true);
 
+        /// <summary>The career's sea is this long behind the wind, s of the game.</summary>
+        const float SeaFollows = 20f;
+        float easedAt;
+        internal static bool SweepStill;   // PerfSweep: the sea keeps its waves
+
         void PushToOcean(bool force)
         {
             if (!driveOcean) return;
             var ocean = OceanFFT.Instance != null ? OceanFFT.Instance : FindAnyObjectByType<OceanFFT>();
             if (ocean == null) return;
+            var weather = Weather.WeatherSystem.Instance;
+            if (!force && !OceanFFT.CpuSim && weather != null && (weather.Following || weather.Fixed))   // the career: the sea after the wind, smoothly (M8.16)
+            {
+                float dt = Time.time - easedAt;
+                if (dt < 0.1f || SweepStill) return;
+                easedAt = Time.time;
+                ocean.Ease(Mathf.Repeat(MeanDirection, 360f), Mathf.Max(baseSpeed, 0.5f), baseDirection, 1f - Mathf.Exp(-Mathf.Min(dt, 0.5f) / SeaFollows));
+                return;
+            }
             float dirDelta = Mathf.Abs(Mathf.DeltaAngle(ocean.windDirection, MeanDirection));
             float speedDelta = Mathf.Abs(ocean.windSpeed - baseSpeed);
             if (force || dirDelta > oceanDirectionThreshold || speedDelta > oceanSpeedThreshold)

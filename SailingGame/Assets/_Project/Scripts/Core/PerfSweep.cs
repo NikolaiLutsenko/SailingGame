@@ -121,7 +121,7 @@ namespace SailingGame.Core
                 var once = steps.ToArray();
                 for (int i = 1; i < Mathf.Min(times, 20); i++) steps.AddRange(once);
             }
-            Run();
+            Run(!runGoing);
         }
 
         /// <summary>
@@ -360,6 +360,28 @@ namespace SailingGame.Core
             settle = wasSettle; measure = wasMeasure;
             cam.Director = null;
         }
+
+        /// <summary>#328. -voyageSeed n -voyageClock &lt;speed&gt;: the clock's parts off and on (-sweepOnly clock) from one view, the game going on at that speed.</summary>
+        public System.Collections.IEnumerator ClockBench(SailingGame.CameraControl.CameraPose pose, float speed)
+        {
+            var cam = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+            float wasSettle = settle, wasMeasure = measure;
+            settle = 0.7f; measure = 2.5f;
+            cam.Director = dt => pose;
+            GameTime.SetSpeed(speed);
+            float until = Time.realtimeSinceStartup + 10f;
+            while (Time.realtimeSinceStartup < until) yield return null;
+            viewTag = $"clock x{speed:F0} ";
+            runGoing = true;
+            Begin();
+            runGoing = false;
+            while (Running) yield return null;
+            viewTag = "";
+            GameTime.SetSpeed(1f);
+            settle = wasSettle; measure = wasMeasure;
+            cam.Director = null;
+        }
+        bool runGoing;
 
         // The flight's stretches, m off the shore: a line of perf.log each
         static readonly float[] FlightMarks = { 1500f, 1000f, 600f, 300f, 100f, 30f };
@@ -1474,6 +1496,14 @@ namespace SailingGame.Core
             Far("farIslesFlipUnread", v => SailingGame.World.FarIslands.SweepFlipUnread = v);   // drawn, but the sea does not read it
             Far("farIslesShoalsOff", v => SailingGame.World.FarIslands.SweepNoShoals = v);
             Far("farIslesVapourOff", v => SailingGame.World.FarIslands.SweepNoVapour = v);
+            if (SailingGame.UI.CareerVoyage.Active)   // #328: what the career's clock costs a frame, with the time going (ClockBench)
+            {
+                Far("clockAllOff", v => SailingGame.UI.CareerVoyage.SweepStill = SailingGame.Wind.WindSystem.SweepStill = SeaReach.SweepOff = v);
+                Far("clockSkyOff", v => WeatherSky.SweepStill = v);
+                Far("clockWeatherOff", v => SailingGame.UI.CareerVoyage.SweepStill = v);
+                Far("clockWavesOff", v => SailingGame.Wind.WindSystem.SweepStill = v);
+                Far("clockReachOff", v => SeaReach.SweepOff = v);
+            }
             Far("farIslesPlane8km", v => SailingGame.World.FarIslands.SweepNearPlane = v);
             // #294: all three mirrors off at once, their buffer's passes too
             int smokeMirror = GameSettings.SmokeMirror;
