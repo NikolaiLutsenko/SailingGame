@@ -884,10 +884,11 @@ namespace SailingGame.World
         /// 2 a ridge of fused heads, 3 a cluster of knobs, 4 a flat broken platform (reef flat). Radius ≈ 1, the foot at
         /// y ≈ −0.3 (buried). Textured by the terrain's reef layer (IslandCliff shader, triplanar: no UVs needed).
         /// </summary>
-        public static Mesh Reef(int shape, int lod)
+        public static Mesh Reef(int shape, bool far)
         {
             var old = Seed(7600 + shape);
-            int subdiv = lod == 0 ? 3 : lod == 1 ? 2 : 1;
+            // #355: the main mass 162 vertices, 42 from afar; the small ones 42 and 12 (they were 642 and 162)
+            int subdiv = far ? 1 : 2, small = subdiv - 1;
             var b = new Builder();
             switch (shape)
             {
@@ -895,19 +896,19 @@ namespace SailingGame.World
                     CoralPiece(b, subdiv, 801, new Vector3(1f, 0.62f, 0.95f), Vector3.zero, 1f, 0.16f);
                     break;
                 case 1:
-                    CoralPiece(b, Mathf.Max(1, subdiv - 1), 811, new Vector3(0.28f, 0.5f, 0.28f), Vector3.up * 0.1f, 1f, 0.05f);   // stalk
+                    CoralPiece(b, small, 811, new Vector3(0.28f, 0.5f, 0.28f), Vector3.up * 0.1f, 1f, 0.05f);   // stalk
                     CoralPiece(b, subdiv, 812, new Vector3(1.35f, 0.16f, 1.2f), Vector3.up * 0.48f, 1f, 0.05f);                  // plate
                     break;
                 case 2:
                     for (int p = 0; p < 4; p++)
-                        CoralPiece(b, Mathf.Max(1, subdiv - (p == 0 ? 0 : 1)), 821 + p, new Vector3(Random.Range(0.6f, 0.85f), Random.Range(0.45f, 0.65f), 0.6f),
+                        CoralPiece(b, p == 0 ? subdiv : small, 821 + p, new Vector3(Random.Range(0.6f, 0.85f), Random.Range(0.45f, 0.65f), 0.6f),
                                    new Vector3((p - 1.5f) * 0.7f, 0f, Random.Range(-0.15f, 0.15f)), 1f, 0.12f);
                     break;
                 case 3:
                     for (int p = 0; p < 6; p++)
                     {
                         float ang = p * 1.05f + Random.Range(-0.3f, 0.3f), rr = p == 0 ? 0f : Random.Range(0.45f, 0.8f);
-                        CoralPiece(b, Mathf.Max(1, subdiv - 1), 831 + p, Vector3.one * Random.Range(0.3f, 0.45f) + Vector3.up * Random.Range(0f, 0.25f),
+                        CoralPiece(b, small, 831 + p, Vector3.one * Random.Range(0.3f, 0.45f) + Vector3.up * Random.Range(0f, 0.25f),
                                    new Vector3(Mathf.Cos(ang) * rr, Random.Range(-0.05f, 0.25f), Mathf.Sin(ang) * rr), 1f, 0.1f);
                     }
                     break;
@@ -916,7 +917,7 @@ namespace SailingGame.World
                     break;
             }
             Random.state = old;
-            return b.Build($"Coral {shape} LOD{lod}");
+            return b.Build($"Coral {shape}{(far ? " far" : "")}");
         }
 
         /// <summary>One coral mass: a noisy icosphere with a fine bumpy surface (<paramref name="bumps"/>: polyps, brain
@@ -949,22 +950,21 @@ namespace SailingGame.World
 
         /// <param name="variant">0–3 a single broken stone; 4 a flat slab; 5 three stones grown into each other; 6 five
         /// (2026-12-09, the user: flat ones, chunky ones, "several stones one in another for a strange shape")</param>
+        /// <param name="far">a cluster without its two last stones; a single stone is the same at every distance</param>
         /// <param name="uvPerUnit">texture tiles per unit of the mesh (radius 1): small rocks tile less, big ones more</param>
-        public static Mesh Rock(int variant, int lod, float uvPerUnit)
+        public static Mesh Rock(int variant, bool far, float uvPerUnit)
         {
             var old = Seed(4000 + variant);
-            int subdiv = lod == 0 ? 3 : lod == 1 ? 2 : 1;
             var b = new Builder();
             if (variant < 4)
-                RockPiece(b, subdiv, 77 + variant * 13, new Vector3(Random.Range(0.8f, 1.3f), Random.Range(0.55f, 0.9f), Random.Range(0.8f, 1.3f)),
-                          Vector3.zero, 1f, uvPerUnit);
+                RockPiece(b, 13, new Vector3(Random.Range(0.8f, 1.3f), Random.Range(0.55f, 0.9f), Random.Range(0.8f, 1.3f)), Vector3.zero, 1f, uvPerUnit);
             else if (variant == 4)
                 // a slab: wide, low, a flat broken top
-                RockPiece(b, subdiv, 501, new Vector3(Random.Range(1.3f, 1.6f), 0.32f, Random.Range(0.9f, 1.2f)), Vector3.zero, 1f, uvPerUnit, true);
+                RockPiece(b, 9, new Vector3(Random.Range(1.3f, 1.6f), 0.32f, Random.Range(0.9f, 1.2f)), Vector3.zero, 1f, uvPerUnit, true);
             else
             {
                 // a cluster: a main stone and smaller ones pushed into it (they overlap, so it reads as one odd rock)
-                int pieces = variant == 5 ? 3 : 5;
+                int pieces = variant == 5 || far ? 3 : 5;
                 for (int p = 0; p < pieces; p++)
                 {
                     float sc = p == 0 ? 0.8f : Random.Range(0.4f, 0.65f);
@@ -973,55 +973,64 @@ namespace SailingGame.World
                                                          + Vector3.up * Random.Range(-0.15f, 0.25f);
                     bool slab = p > 0 && Random.value < 0.35f;
                     Vector3 sq = slab ? new Vector3(1.4f, 0.35f, 1f) : new Vector3(Random.Range(0.75f, 1.25f), Random.Range(0.6f, 1.1f), Random.Range(0.75f, 1.25f));
-                    RockPiece(b, Mathf.Max(1, subdiv - (p == 0 ? 0 : 1)), 601 + variant * 37 + p * 11, sq, off, sc, uvPerUnit, slab);
+                    RockPiece(b, p == 0 ? 11 : 8, sq, off, sc, uvPerUnit, slab);
                 }
             }
             Random.state = old;
-            return b.Build($"Rock {variant} LOD{lod}");
+            return b.Build($"Rock {variant}{(far ? " far" : "")}");
         }
 
-        /// <summary>One stone into <paramref name="b"/>: a noisy icosphere squashed, cut by a few planes (flat broken faces),
-        /// with a flatter base, at <paramref name="offset"/> × <paramref name="scale"/>.</summary>
-        static void RockPiece(Builder b, int subdiv, int seed, Vector3 squash, Vector3 offset, float scale, float uvPerUnit, bool flatTop = false)
+        /// <summary>#355 (the user: "a stone is faceted: as the icebergs, the fewest faces"): one stone into <paramref name="b"/>, a ball
+        /// cut by <paramref name="cuts"/> planes and a flat base: each face flat, of its own corners — ≈ 6 vertices a face (it was a
+        /// noisy ball of 240–3840).</summary>
+        static void RockPiece(Builder b, int cuts, Vector3 squash, Vector3 offset, float scale, float uvPerUnit, bool flatTop = false)
         {
-            Icosphere(subdiv, out var pos, out var tris);
-            int cuts = Random.Range(2, 5);
-            var planeN = new Vector3[cuts + (flatTop ? 1 : 0)];
-            var planeD = new float[planeN.Length];
-            for (int c = 0; c < cuts; c++) { planeN[c] = Random.onUnitSphere; planeD[c] = Random.Range(0.72f, 0.92f); }
-            if (flatTop) { planeN[cuts] = new Vector3(Random.Range(-0.15f, 0.15f), 1f, Random.Range(-0.15f, 0.15f)).normalized; planeD[cuts] = squash.y * 0.75f; }
-            for (int i = 0; i < pos.Count; i++)
+            var planes = new List<(Vector3 n, float d)> { (Vector3.down, 0.5f) };
+            if (flatTop) planes.Add((new Vector3(Random.Range(-0.05f, 0.05f), 1f, Random.Range(-0.05f, 0.05f)).normalized, 0.75f));
+            float turn = Random.Range(0f, Mathf.PI * 2f);
+            for (int c = 0; c < cuts; c++)
             {
-                Vector3 d = pos[i];
-                float r = 1f + 0.28f * Noise3(seed, d * 1.4f) + 0.1f * Noise3(seed + 1, d * 3.7f) + 0.035f * Noise3(seed + 2, d * 9f);
-                Vector3 p = Vector3.Scale(d * r, squash);
-                for (int c = 0; c < planeN.Length; c++)
+                // even over the ball above the base, each pushed off its place
+                float y = Mathf.Lerp(0.95f, -0.45f, (c + 0.5f) / cuts), r = Mathf.Sqrt(1f - y * y), at = turn + c * 2.39996f;
+                var n = (new Vector3(Mathf.Cos(at) * r, y, Mathf.Sin(at) * r) + Random.insideUnitSphere * 0.4f).normalized;
+                planes.Add((n, Random.Range(0.72f, 1f)));
+            }
+            var face = new List<Vector3>();
+            var kept = new List<Vector3>();
+            for (int f = 0; f < planes.Count; f++)
+            {
+                // the plane as a wide square, cut by all the others
+                var (n, d) = planes[f];
+                Vector3 u = Vector3.Cross(n, Mathf.Abs(n.y) < 0.9f ? Vector3.up : Vector3.right).normalized * 4f, w = Vector3.Cross(n, u);
+                face.Clear();
+                face.Add(n * d - u - w); face.Add(n * d - u + w); face.Add(n * d + u + w); face.Add(n * d + u - w);
+                for (int g = 0; g < planes.Count && face.Count > 2; g++)
                 {
-                    float over = Vector3.Dot(p, planeN[c]) - planeD[c];
-                    if (over > 0f) p -= planeN[c] * over * 0.85f;
+                    if (g == f) continue;
+                    kept.Clear();
+                    for (int i = 0; i < face.Count; i++)
+                    {
+                        Vector3 p = face[i], q = face[(i + 1) % face.Count];
+                        float a = Vector3.Dot(p, planes[g].n) - planes[g].d, e = Vector3.Dot(q, planes[g].n) - planes[g].d;
+                        if (a <= 0f) kept.Add(p);
+                        if (a < 0f != e < 0f && a != e) kept.Add(Vector3.Lerp(p, q, a / (a - e)));
+                    }
+                    (face, kept) = (kept, face);
                 }
-                float baseY = -0.35f * squash.y / 0.7f;
-                if (p.y < baseY) p.y = baseY + (p.y - baseY) * 0.3f;   // a flatter base (sits on the ground)
-                pos[i] = p * scale + offset;
-            }
-            // smooth normals on the shared vertices, then each triangle gets its own vertices with a box-projected UV
-            var nrm = new Vector3[pos.Count];
-            for (int t = 0; t < tris.Count; t += 3)
-            {
-                Vector3 fn = Vector3.Cross(pos[tris[t + 1]] - pos[tris[t]], pos[tris[t + 2]] - pos[tris[t]]);
-                nrm[tris[t]] += fn; nrm[tris[t + 1]] += fn; nrm[tris[t + 2]] += fn;
-            }
-            for (int t = 0; t < tris.Count; t += 3)
-            {
-                Vector3 a = pos[tris[t]], bb = pos[tris[t + 1]], c = pos[tris[t + 2]];
-                Vector3 fn = Vector3.Cross(bb - a, c - a);
-                Vector3 an = new Vector3(Mathf.Abs(fn.x), Mathf.Abs(fn.y), Mathf.Abs(fn.z));
-                System.Func<Vector3, Vector2> proj = an.x >= an.y && an.x >= an.z ? (q => new Vector2(q.z, q.y))
-                                                   : an.y >= an.z ? (q => new Vector2(q.x, q.z)) : (q => new Vector2(q.x, q.y));
-                int i0 = b.Vert(a, nrm[tris[t]], proj(a) * uvPerUnit);
-                int i1 = b.Vert(bb, nrm[tris[t + 1]], proj(bb) * uvPerUnit);
-                int i2 = b.Vert(c, nrm[tris[t + 2]], proj(c) * uvPerUnit);
-                b.Tri(0, i0, i1, i2);
+                for (int i = face.Count - 1; i >= 0 && face.Count > 2; i--)
+                    if ((face[i] - face[(i + 1) % face.Count]).sqrMagnitude < 1e-4f) face.RemoveAt(i);
+                if (face.Count < 3) continue;
+                var out_ = new Vector3(n.x / squash.x, n.y / squash.y, n.z / squash.z).normalized;   // the face's normal once squashed
+                Vector3 an = new Vector3(Mathf.Abs(out_.x), Mathf.Abs(out_.y), Mathf.Abs(out_.z));
+                int first = b.v.Count;
+                foreach (var p in face)
+                {
+                    Vector3 q = Vector3.Scale(p, squash) * scale + offset;
+                    b.Vert(q, out_, (an.x >= an.y && an.x >= an.z ? new Vector2(q.z, q.y) : an.y >= an.z ? new Vector2(q.x, q.z) : new Vector2(q.x, q.y)) * uvPerUnit);
+                }
+                bool turned = Vector3.Dot(Vector3.Cross(b.v[first + 1] - b.v[first], b.v[first + 2] - b.v[first]), out_) < 0f;
+                for (int i = 2; i < face.Count; i++)
+                    if (turned) b.Tri(0, first, first + i, first + i - 1); else b.Tri(0, first, first + i - 1, first + i);
             }
         }
 

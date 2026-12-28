@@ -1395,9 +1395,8 @@ namespace SailingGame.World
                 for (int big = 0; big < 2; big++)
                 {
                     // texture: ≈ 5 m a tile on small rocks (scale 0.6–5), ≈ 8–18 m on big ones (5–22)
-                    var lods = new Mesh[3];
-                    // small rocks one subdivision less (320 / 80 / 80 triangles), big ones 1280 / 320 / 80
-                    for (int l = 0; l < 3; l++) lods[l] = FloraMeshes.Rock(sh, big == 1 ? l : Mathf.Min(2, l + 1), big == 1 ? 1.2f : 0.4f);
+                    Mesh near = FloraMeshes.Rock(sh, false, big == 1 ? 1.2f : 0.4f), far = sh == 6 ? FloraMeshes.Rock(sh, true, big == 1 ? 1.2f : 0.4f) : near;
+                    var lods = new[] { near, far, far };
                     for (int k = 0; k < RockKinds; k++)
                         protos[RockProto(sh, big == 1, k)] = new Proto
                         {
@@ -1478,7 +1477,8 @@ namespace SailingGame.World
             for (int sh = 0; sh < FloraMeshes.ReefShapes; sh++)
             {
                 var p = new Proto { mats = new[] { coralMat }, lodDist = new Vector3(150f, 600f, 2000f) };
-                for (int l = 0; l < 3; l++) p.lods[l] = FloraMeshes.Reef(sh, l);
+                p.lods[0] = FloraMeshes.Reef(sh, false);
+                p.lods[1] = p.lods[2] = FloraMeshes.Reef(sh, true);
                 protos[ReefBase + sh] = p;
             }
 
@@ -2112,6 +2112,9 @@ namespace SailingGame.World
                             if ((one || dm >= midAt + 2f * MidHalf * inAt - spareMid) && de < farAt + 2f * FarHalf * outAt + spareFar) Push(run.proto * 3 + 1, q, deep);
                             continue;
                         }
+                        // #355: a stone in the wood; a stone or a coral under ≈ 3 px
+                        bool stone = run.proto >= RockBase && run.proto < CliffBase;
+                        if (stone && inner[q] || (stone || run.proto >= ReefBase) && d > StoneSeen * it.scale) continue;
                         int lv = d < ld.x ? 0 : d < l1 ? 1 : d < ld.z ? 2 : -1;
                         if (lv < 0) continue;
                         Push(run.proto * 3 + lv, q);
@@ -2273,6 +2276,8 @@ namespace SailingGame.World
         int innerTrees;
         /// <summary>#333: from here, m, the bushes and the trunks deep in the wood are not drawn (a large number: all are).</summary>
         const float InnerFrom = 100f;
+        /// <summary>#355: a stone is drawn to this many of its sizes, ≈ 3 px across.</summary>
+        const float StoneSeen = 600f;
 
         /// <summary>Which plants stand deep in the wood: closed crowns 16 m off on all eight sides, and higher than the plant's
         /// trunk (a bush: than all of it). A palm over the wood, a giant, the lower edge of a slope keep theirs.</summary>
@@ -2333,10 +2338,12 @@ namespace SailingGame.World
                 ref var it = ref items[q];
                 inner[q] = false;
                 int at;
-                if (it.proto >= RockBase || (at = At(it)) < 0) continue;
+                if (it.proto >= CliffBase || (at = At(it)) < 0) continue;
                 int x = at % n, z = at / n;
                 if (x < Off || z < Off || x >= n - Off || z >= n - Off) continue;
                 float needs = it.y + high[it.proto] * it.scale * SizeOf(it.id, it.proto) * (it.proto >= BushBase ? 1f : 0.5f);
+                // #355 (the user: a stone in the wood is not seen): none under closed crowns, near or far
+                if (it.proto >= RockBase) { inner[q] = roof[at] > it.y + it.scale; if (inner[q]) hidden++; continue; }
                 bool deep = roof[at] > needs;
                 for (int k = -Off; k <= Off && deep; k += Off)
                     for (int i = -Off; i <= Off && deep; i += Off) deep = roof[(z + k) * n + x + i] > needs;
