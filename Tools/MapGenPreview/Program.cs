@@ -280,6 +280,7 @@ namespace MapGenPreview
                         return 0;
                     }
                     case "--world": return WorldPreview.Worlds(int.Parse(Next()), int.Parse(Next()), a + 1 < args.Length ? int.Parse(Next()) : 0);
+                    case "--banks": return BankPreview.Banks(int.Parse(Next()), int.Parse(Next()), Next());
                     case "--harbors": return WorldPreview.Harbors(int.Parse(Next()), int.Parse(Next()));
                     case "--outline": return WorldPreview.OutlineError(int.Parse(Next()), int.Parse(Next()));
                     case "--chart": return ChartPreview.Charts(int.Parse(Next()), int.Parse(Next()));
