@@ -205,6 +205,7 @@ namespace SailingGame.MapGen
                 map.rias += t.rias; map.necks += t.necks; map.bars += t.bars;
                 map.generationSeconds += t.generationSeconds;
             }
+            if (WorldFloor.Of(w) is WorldFloor floor) Shoals(map, floor, SeabedSeed(w));
 
             for (int j = 0; j < res; j++)
                 for (int i = 0; i < res; i++)
@@ -218,6 +219,65 @@ namespace SailingGame.MapGen
                 }
             return map;
         }
+
+        /// <summary>By a coast the island's own shelf stays: the floor's cells of 250 m know its bays only roughly, m.</summary>
+        const float OwnShelf = 60f, FloorWhole = 280f;
+        /// <summary>From here down the world's floor passes into the open sea's own, m.</summary>
+        const float FloorFades = 16f;
+        /// <summary>A reef that dries on the chart lies this deep: no land without an island, m.</summary>
+        const float ReefTop = 0.6f;
+
+        /// <summary>The world's plateaus, banks and reefs rise from the open sea's floor (MECHANICS.md M22.16).</summary>
+        static void Shoals(MapData map, WorldFloor floor, ulong seed)
+        {
+            int res = map.resolution, n = res * res;
+            var h = map.height;
+            var land = new bool[n];
+            bool any = false;
+            for (int k = 0; k < n; k++) any |= land[k] = h[k] > 0f;
+            var off = new float[n];   // from the nearest coast, cells
+            if (any) DistanceField.Compute(land, res, off, new int[n]);
+            ulong swell = MapHash.Hash(seed, MapStream.Seabed, 2), heads = MapHash.Hash(seed, MapStream.Seabed, 3);
+            var raised = new bool[n];
+            var reef = new bool[n];
+            float toFloor = floor.n / floor.size, middle = floor.n * 0.5f;
+            System.Threading.Tasks.Parallel.For(0, res, MapThreads.Options, j =>
+            {
+                float z = map.WorldZ(j) + map.noiseZ;
+                for (int i = 0; i < res; i++)
+                {
+                    int k = j * res + i;
+                    if (land[k]) continue;
+                    float near = any ? Step((off[k] * map.cellSize - OwnShelf) / (FloorWhole - OwnShelf)) : 1f;
+                    float x = map.WorldX(i) + map.noiseX;
+                    if (near <= 0f || !floor.At(x * toFloor + middle, z * toFloor + middle, out float depth, out _, out _)) continue;
+                    // the cells are wide: the ground between them is uneven
+                    float rough = Noise2D.Fbm(swell, x / 420f, z / 420f, 3), head = Noise2D.Fbm(heads, x / 150f, z / 150f, 2);
+                    // but no shallower than the class of ships the chart gives it: a fairway stays open
+                    float open = depth > 8.8f ? 8.8f : depth > 5.9f ? 5.9f : ReefTop;
+                    depth = Math.Max(open, depth + Math.Min(2f, 0.3f * depth) * rough);
+                    // coral heads, in patches and only where the light reaches
+                    float grown = head + Noise2D.Fbm(heads, x / 900f + 37f, z / 900f, 2) - 0.3f - 0.15f * Math.Max(0f, depth - 2f);
+                    bool coral = depth < 5f && grown > 0f;
+                    if (coral) depth = Math.Max(ReefTop, depth - 2.5f * Math.Min(1f, grown * 4f));
+                    float to = h[k] + (Fading(depth, h[k]) - h[k]) * near;
+                    if (to <= h[k]) continue;
+                    h[k] = to;
+                    raised[k] = true;
+                    reef[k] = coral;
+                    map.talus[k] = 0f;
+                    map.owner[k] = -1;
+                }
+            });
+            var ground = MapBiomes.Classify(map, map.owner, null, reef, null, null, null, MapHash.Hash(seed, MapStream.Biome));
+            for (int k = 0; k < n; k++) if (raised[k]) map.biome[k] = ground[k];
+        }
+
+        /// <summary>The height of the ground at a depth of the world's floor, passing into the open sea's own.</summary>
+        internal static float Fading(float depth, float sea) =>
+            -depth + (sea + depth) * Step((depth - FloorFades) / (WorldFloor.Deep * WorldFloor.Unit - FloorFades));
+
+        static float Step(float t) { t = Math.Max(0f, Math.Min(1f, t)); return t * t * (3f - 2f * t); }
 
         /// <summary>The seed of the square's looks (ground patches, plants): one for the whole world.</summary>
         public static int SeedOf(WorldData w)

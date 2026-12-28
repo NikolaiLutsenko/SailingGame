@@ -9,6 +9,8 @@ namespace SailingGame.MapGen
     {
         internal const float DigDepth = 10.8f;
         const float Shoulder = 64f, BankHeight = 2.55f;
+        /// <summary>Among the career's shoals the fairway's sides are long and uneven: a trench was seen through the water (the user, 2026-12-28).</summary>
+        const float LongShoulder = 170f;
 
         [Serializable]
         public class Area
@@ -37,6 +39,12 @@ namespace SailingGame.MapGen
         public Area[] joins;
         public Area town;
         public float townHeight;
+        /// <summary>How deep it is dug, m; 0: <see cref="DigDepth"/>.</summary>
+        public float depth;
+        /// <summary>By the port's size (<see cref="HarborPlanner"/>), among the world's own shoals.</summary>
+        public bool shoals;
+
+        float Dug => depth > 0f ? depth : DigDepth;
 
         public IEnumerable<Area> Berths()
         {
@@ -63,9 +71,14 @@ namespace SailingGame.MapGen
         {
             public readonly float x, z, sin, cos, halfWidth, halfLength, shoulder, elevation;
             public readonly bool water, bank;
+            readonly bool uneven;
+            readonly float mx, mz;
 
-            public Grade(Area area, float mx, float mz, float shoulder, float elevation, bool water, bool bank = false)
+            public Grade(Area area, float mx, float mz, float shoulder, float elevation, bool water, bool bank = false, bool uneven = false)
             {
+                this.mx = mx;
+                this.mz = mz;
+                this.uneven = uneven;
                 x = area.x - mx;
                 z = area.z - mz;
                 float yaw = area.yaw * (float)Math.PI / 180f;
@@ -93,7 +106,9 @@ namespace SailingGame.MapGen
                     if (along >= front) return 0;
                 }
                 float v = Math.Max(0f, Math.Abs(along) - halfLength - padding);
-                float weight = 1f - MapMath.Smoothstep(0f, shoulder, (float)Math.Sqrt(u * u + v * v));
+                float off = (float)Math.Sqrt(u * u + v * v);
+                if (uneven && off > 0f && off < shoulder * 2f) off *= 1.25f + 0.5f * Noise2D.Fbm(0x5A0D5UL, (px + mx) / 120f, (pz + mz) / 120f, 2);
+                float weight = 1f - MapMath.Smoothstep(0f, shoulder, off);
                 return bank ? weight * MapMath.Smoothstep(0f, 5f, front - along) : weight;
             }
         }
@@ -116,8 +131,8 @@ namespace SailingGame.MapGen
                         var bank = At(join, 0, -(join.length + 2f) * .5f, join.width, join.length - 2f);
                         work.Add(new Grade(bank, mx, mz, 23f, BankHeight, false, true));
                     }
-            foreach (var area in navigation) work.Add(new Grade(area, mx, mz, Shoulder, -DigDepth, true));
-            foreach (var berth in Berths()) work.Add(new Grade(berth, mx, mz, 28f, -DigDepth, true));
+            foreach (var area in navigation) work.Add(new Grade(area, mx, mz, shoals ? LongShoulder : Shoulder, -Dug, true, uneven: shoals));
+            foreach (var berth in Berths()) work.Add(new Grade(berth, mx, mz, 28f, -Dug, true));
             return work;
         }
 
@@ -162,7 +177,7 @@ namespace SailingGame.MapGen
                 float x = origin + i * step, z = origin + j * step, h = height(i, j);
                 foreach (var grade in work) h = GradeHeight(grade, h, x, z, 2.8f * step);
                 return h;
-            }) >= HarborChannel.RequiredDepth;
+            }) >= HarborChannel.RequiredDepth * (Dug / DigDepth);
         }
 
         /// <summary>Grade on the terrain grid before navigational, water and rendering data are baked.</summary>

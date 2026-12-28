@@ -94,12 +94,14 @@ namespace SailingGame.MapGen
             var noise = MakeNoise(MapHash.Hash((ulong)(uint)w.seed, 0x9A9E5UL));
             var main = new Mainland(w);
             var isles = WorldRelief.Raise(w, relief);
+            var floor = WorldFloor.Of(w);
             for (int m = relief; m < n; m *= 2) isles = Each(isles, p => p.Twice());
             return Bc1.Pack(m =>
             {
                 if (m < Smallest) return null;
                 if (m < n) isles = Each(isles, p => p.Half());
-                return Paint(w, m, place, noise, main, isles, beasts);
+                while (floor != null && floor.n > 1.5f * m) floor = floor.Half();
+                return Paint(w, m, place, noise, main, isles, beasts, floor);
             }, n);
         }
 
@@ -110,13 +112,15 @@ namespace SailingGame.MapGen
             return to;
         }
 
-        static byte[] Paint(WorldData w, int n, Rose rose, byte[] noise, Mainland main, WorldRelief.Patch[] isles, List<Beast> beasts)
+        static byte[] Paint(WorldData w, int n, Rose rose, byte[] noise, Mainland main, WorldRelief.Patch[] isles, List<Beast> beasts, WorldFloor floor)
         {
             var s = new Sheet { n = n, pen = n / 4096f, k = n / w.size, hand = Hand.For(n), noise = noise, rgb = new byte[n * n * 3], land = new byte[n * n], dist = new byte[n * n] };
             WorldRaster.Fill(WorldRaster.Mainland(w), w.size, n, s.land, 2);
             Coasts(w, s);
             Colours(s, main);
-            Parallel.For(0, isles.Length, MapThreads.Options, i => Isle(s, isles[i]));   // no two share a pixel they colour
+            if (floor != null) Washes(w, s, floor);
+            Parallel.For(0, isles.Length, MapThreads.Options, i => Isle(s, isles[i], floor));   // no two share a pixel they colour
+            if (floor != null) Rest(s, floor);
             foreach (var b in beasts) Draw(s, b);
             DrawWinds(s, rose);   // not over the beasts
             Frame(s);
@@ -316,8 +320,75 @@ namespace SailingGame.MapGen
 
         // ------------------------------------------------------------------ an island
 
-        static void Isle(Sheet s, WorldRelief.Patch p)
+        /// <summary>The depths as washes of colour, one a class of ships (M22.16; the user, 2026-12-28): m, down to here, and the wash.</summary>
+        static readonly (float to, Tint wash)[] Depths =
         {
+            (2f, new Tint(234f, 212f, 156f)),      // boats
+            (4.6f, new Tint(182f, 204f, 160f)),    // and small craft
+            (5.8f, new Tint(138f, 190f, 172f)),    // Pandora
+            (8.1f, new Tint(110f, 164f, 170f)),    // Leopard
+            (20f, new Tint(118f, 150f, 156f)),     // every ship
+            (float.MaxValue, new Tint(148f, 160f, 150f)),
+        };
+        /// <summary>A pixel under an island's outline: still bare paper, the island's drawing says how much of it is water.</summary>
+        const byte Bare = 4;
+
+        /// <summary>The wash over the paper at a pixel.</summary>
+        static Tint Wash(WorldFloor floor, int n, int x, int y)
+        {
+            float cell = floor.n / (float)n;   // of the floor in a px
+            if (!floor.At((x + 0.5f) * cell, (y + 0.5f) * cell, out float depth, out float gx, out float gy)) return Depths[Depths.Length - 1].wash;
+            float px = Math.Max(0.02f, (float)Math.Sqrt(gx * gx + gy * gy) * cell);
+            var c = Depths[0].wash;
+            for (int k = 0; k + 1 < Depths.Length; k++) c.To(Depths[k + 1].wash, MapMath.Saturate((depth - Depths[k].to) / px + 0.5f));
+            return c;
+        }
+
+        static void Lay(ref Tint c, Tint wash) { c.r *= wash.r / Sea.r; c.g *= wash.g / Sea.g; c.b *= wash.b / Sea.b; }
+
+        /// <summary>The sea by its depths, before the islands.</summary>
+        static void Washes(WorldData w, Sheet s, WorldFloor floor)
+        {
+            int n = s.n, margin = (int)(n * Margin);
+            foreach (var i in w.islands) WorldRaster.Fill(i.outline, w.size, n, s.land, Bare);
+            Parallel.For(margin, n - margin, MapThreads.Options, y =>
+            {
+                for (int x = margin; x < n - margin; x++) if (s.land[y * n + x] == 0) Wash(s, floor, x, y);
+            });
+        }
+
+        static void Wash(Sheet s, WorldFloor floor, int x, int y)
+        {
+            int q = (y * s.n + x) * 3;
+            var c = new Tint(s.rgb[q], s.rgb[q + 1], s.rgb[q + 2]);
+            Lay(ref c, Wash(floor, s.n, x, y));
+            s.rgb[q] = B(c.r); s.rgb[q + 1] = B(c.g); s.rgb[q + 2] = B(c.b);
+        }
+
+        /// <summary>What no island has drawn of its outline is water too.</summary>
+        static void Rest(Sheet s, WorldFloor floor) => Parallel.For(0, s.n, MapThreads.Options, y =>
+        {
+            for (int x = 0; x < s.n; x++) if (s.land[y * s.n + x] == Bare) { Wash(s, floor, x, y); s.land[y * s.n + x] = 0; }
+        });
+
+        /// <summary>Shallow water: greener, a broken line round the shoals, dots where next to nothing floats.</summary>
+        /// <param name="d">the sea's height, m</param>
+        /// <param name="steep">m a px</param>
+        /// <param name="on">share of land here</param>
+        static void Shallow(ref Tint c, Sheet s, int x, int y, int h, int v, float d, float steep, float edge, float on)
+        {
+            float blot = s.noise[(v + 211 & Noise - 1) * Noise + (h + 401 & Noise - 1)] / 255f - 0.5f;
+            c.To(Shoal, MapMath.Saturate((11f + d) / 8f) * (0.55f + 0.35f * blot) * (1f - on) * edge);
+            if (on >= 0.02f || !s.hand.shoalLine) return;
+            float away = Math.Abs(d + ShoalLine) / Math.Max(0.02f, steep);
+            if ((x + 2 * y) / 5 % 2 == 0) c.To(Pen, MapMath.Saturate(s.hand.line * 0.5f + 0.5f - away) * 0.6f * edge);
+            if (s.hand.dots && d > -4.2f && Dot(x, y)) c.To(Pen, 0.5f);
+        }
+
+        /// <param name="floor">null: the world keeps none, the island's own shoals are drawn</param>
+        static void Isle(Sheet s, WorldRelief.Patch p, WorldFloor floor)
+        {
+            bool shoals = floor == null;
             int res = p.res, n = s.n, margin = (int)(n * Margin);
             float own = n / 8192f;   // the softness is in metres, down to what a pixel can show
             var land = WorldRelief.Blur(p.land, res, Math.Max(0.8f, Math.Min(1f, 0.7f + own)));
@@ -340,28 +411,33 @@ namespace SailingGame.MapGen
                     int x = p.x0 + i, q = j * res + i;
                     if (x < margin || x >= n - margin || s.land[y * n + x] == 2) continue;
                     float f = land[q], d = deep[q];
-                    if (f <= 0f && d < -11f && round[q] <= 0.003f) continue;
+                    if (f <= 0f && (d < -11f || !shoals) && round[q] <= 0.003f) continue;
                     int h = (int)(x / s.pen), at = (y * n + x) * 3;
                     float on = MapMath.Saturate((f - 0.42f) / 0.16f);
                     var c = new Tint(s.rgb[at], s.rgb[at + 1], s.rgb[at + 2]);
+                    var paper = c;
+                    if (!shoals && (on > 0f || s.land[y * n + x] == Bare))
+                    {
+                        // the land goes on the paper, the wash only on the water beside it
+                        var wash = Wash(floor, n, x, y);
+                        if (s.land[y * n + x] == Bare) { Lay(ref c, wash); s.land[y * n + x] = 0; }
+                        else paper = new Tint(c.r * Sea.r / wash.r, c.g * Sea.g / wash.g, c.b * Sea.b / wash.b);
+                    }
                     if (on < 1f)
                     {
                         float edge = MapMath.Saturate((Math.Min(Math.Min(i, res - 1 - i), Math.Min(j, res - 1 - j)) - 1) / 8f);   // a shoal wider than the patch fades out
-                        float blot = s.noise[(v + 211 & Noise - 1) * Noise + (h + 401 & Noise - 1)] / 255f - 0.5f;
-                        c.To(Shoal, MapMath.Saturate((11f + d) / 8f) * (0.55f + 0.35f * blot) * (1f - on) * edge);
-                        c.To(Pen, round[q] * (1f - on) * 0.16f);
-                        if (on < 0.02f && s.hand.shoalLine)
+                        if (shoals)
                         {
                             float gx = (deep[q + 1] - deep[q - 1]) * 0.5f, gy = (deep[q + res] - deep[q - res]) * 0.5f;
-                            float away = Math.Abs(d + ShoalLine) / Math.Max(0.02f, (float)Math.Sqrt(gx * gx + gy * gy));
-                            if ((x + 2 * y) / 5 % 2 == 0) c.To(Pen, MapMath.Saturate(s.hand.line * 0.5f + 0.5f - away) * 0.6f * edge);
-                            if (s.hand.dots && d > -4.2f && Dot(x, y)) c.To(Pen, 0.5f);
+                            Shallow(ref c, s, x, y, h, v, d, (float)Math.Sqrt(gx * gx + gy * gy), edge, on);
                         }
+                        c.To(Pen, round[q] * (1f - on) * 0.16f);
                     }
                     if (on > 0f)
                     {
                         // the ground on the same paper: its light and stains stay
-                        c.To(new Tint(c.r * Ground.r / Sea.r, c.g * Ground.g / Sea.g, c.b * Ground.b / Sea.b), on);
+                        if (shoals) paper = c;
+                        c.To(new Tint(paper.r * Ground.r / Sea.r, paper.g * Ground.g / Sea.g, paper.b * Ground.b / Sea.b), on);
                         float gx = (high[q + 1] - high[q - 1]) * 0.5f, gy = (high[q + res] - high[q - res]) * 0.5f;
                         OnLand(ref c, s, h, v, high[q], (float)Math.Sqrt(gx * gx + gy * gy), wood[q], on, MapMath.Saturate((f - 0.75f) / 0.2f));
                         if (on > 0.5f) s.land[y * n + x] = 1;

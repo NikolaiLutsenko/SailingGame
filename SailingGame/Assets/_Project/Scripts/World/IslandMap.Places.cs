@@ -126,7 +126,7 @@ namespace SailingGame.World
         }
 
         /// <summary>Water round a ship put down by <see cref="SeaSpot"/>, m, and how far from the square's rim she is put.</summary>
-        const float SeaRoom = 100f, SeaFromRim = 800f;
+        const float SeaRoom = 100f, SeaFromRim = 800f, FarSpot = 500f;
 
         /// <summary>
         /// The nearest place to (<paramref name="x"/>, <paramref name="z"/>), scene m, for a ship of this draught: the
@@ -156,6 +156,7 @@ namespace SailingGame.World
                 if (j > 0) Try(k - n);
                 if (j < n - 1) Try(k + n);
             }
+            float found = float.MaxValue, fx = x, fz = z;   // among shoals good water may be far: the tight is taken if much nearer
             foreach (var (depth, room) in new[] { (Mathf.Max(minDepth, draft + 3f), SeaRoom), (draft + 2f, SeaRoom * 0.5f) })
             {
                 int r = Mathf.CeilToInt(room / m.cellSize), at = -1;
@@ -169,12 +170,15 @@ namespace SailingGame.World
                         best = d;
                         at = k;
                     }
-                if (at < 0) continue;
-                x = m.WorldX(at % n) + Offset.x;
-                z = m.WorldZ(at / n) + Offset.z;
-                return true;
+                if (at < 0 || best > found * 0.25f) continue;
+                found = best;
+                fx = m.WorldX(at % n) + Offset.x;
+                fz = m.WorldZ(at / n) + Offset.z;
+                if (best < FarSpot * FarSpot) break;
             }
-            return false;
+            x = fx;
+            z = fz;
+            return found < float.MaxValue;
 
             bool Clear(int ci, int cj, int r, float below)
             {
@@ -290,6 +294,7 @@ namespace SailingGame.World
         static string PlaceFile(string dir, string key, WorldData world, WorldPlace place, MapGenSettings st, List<Port> ports)
         {
             var where = new StringBuilder($"{place.island},{place.nodeX},{place.nodeZ}");
+            if (!string.IsNullOrEmpty(world.floor)) where.Append(FormattableString.Invariant($"|floor {Fnv(Encoding.UTF8.GetBytes(world.floor), 0, -1):x16}"));
             foreach (var p in ports)
                 where.Append(FormattableString.Invariant($"|{p.id}:{p.island}:{p.site.x:R},{p.site.z:R}:{HarborPlanner.WantsLarge(world, p)}"));
             return Path.Combine(dir, $"place_{HashOf(key, world, WorldTerrain.IslandsIn(world, place, st), where.ToString()):x16}.map");

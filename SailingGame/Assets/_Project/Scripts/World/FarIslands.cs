@@ -130,8 +130,9 @@ namespace SailingGame.World
             var s = new Survey();
             var wide = of.LandMap(hole, null, out s.top);
             var near = of.LandMap(hole, wide, out float top2);
-            s.land = Halves(near);
             s.hollows = FarLand.Hollows(hole, near, terrain);
+            of.Shoals(hole, near);
+            s.land = Halves(near);
             s.chart = MapMinimap.Far(near, FarLand.LandSize, FarLand.LandSide(hole));
             s.top = Mathf.Max(s.top, top2);
             ulong plants = terrain != null ? IslandFlora.FloraSeed(terrain) : 0;

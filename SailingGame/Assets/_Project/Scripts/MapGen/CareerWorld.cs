@@ -95,6 +95,7 @@ namespace SailingGame.MapGen
             Groups(w, plan, islands);
             Straits(w, plan);
             WorldNames.Give(w, MapHash.Hash(root, 4));
+            w.floor = WorldFloor.Pack(floor);
             return w;
         }
 

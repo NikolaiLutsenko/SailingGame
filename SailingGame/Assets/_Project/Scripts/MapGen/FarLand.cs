@@ -466,6 +466,26 @@ namespace SailingGame.MapGen
             return o;
         }
 
+        /// <summary>
+        /// The world's shoals (M22.16) in the near <see cref="LandMap"/>, whose second number the sea and the minimap past the
+        /// terrain read as a depth: 2 m at the shore and 5 cm more a metre off it (FarShoal, FarIslands.hlsl).
+        /// </summary>
+        public void Shoals(Hole hole, float[] near)
+        {
+            if (!(WorldFloor.Of(world) is WorldFloor floor)) return;
+            const int n = LandSize;
+            float texel = LandSide(hole) / n, low = (0.5f - n * 0.5f) * texel, cells = floor.n / floor.size, middle = floor.n * 0.5f;
+            Parallel.For(0, n, MapThreads.Options, j =>
+            {
+                for (int i = 0; i < n; i++)
+                {
+                    int k = (j * n + i) * 2;
+                    if (near[k] > 0f || !floor.At((hole.x + low + i * texel) * cells + middle, (hole.z + low + j * texel) * cells + middle, out float depth, out _, out _)) continue;
+                    near[k + 1] = Math.Min(near[k + 1], Math.Max(0f, -WorldTerrain.Fading(depth, -50f) - 2f) / 0.05f);
+                }
+            });
+        }
+
         /// <summary>The levels of a <see cref="LandMap"/> for the mirror's march: the highest ground and the nearest land of the
         /// four below, not their means — a ray read from afar walked through an island's thin top (a tenth of the rays
         /// missed: the pale stripes in the mirror).</summary>

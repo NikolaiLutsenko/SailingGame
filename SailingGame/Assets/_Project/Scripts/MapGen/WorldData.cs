@@ -34,6 +34,8 @@ namespace SailingGame.MapGen
         public int attempt;
         /// <summary>The places worth holding; none in a world of version 1.</summary>
         public List<WorldStrait> straits = new List<WorldStrait>();
+        /// <summary>The depths, packed (<see cref="WorldFloor"/>); empty in worlds made before it was kept.</summary>
+        public string floor;
         public float generationSeconds;
     }
 

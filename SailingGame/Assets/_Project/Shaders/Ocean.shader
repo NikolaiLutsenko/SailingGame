@@ -364,9 +364,12 @@ Shader "SailingGame/Ocean"
                 // over a shallow glows turquoise (bright over sand, dull over mud and rock) and fades with depth. It is
                 // light inside the water: it shows where the bottom itself is already lost (deeper than ~3 m)
                 float floorDepth = max(0.0, -isle.x);
-                half shallow = exp(-floorDepth / max(_ShallowFade, 0.1)) * _ShallowStrength * lerp(0.35h, 1.0h, (half)isle.z);
+                // The depth is read off the water by eye (the user, 2026-12-28): bright to 3 m, half by 5 m, and where every ship
+                // passes (8.5 m, Trinidad) under a tenth is left
+                float shoalFade = 1.6 / max(_ShallowFade, 0.1);
+                half shallow = exp(-pow(floorDepth * shoalFade, 2.0)) * _ShallowStrength * lerp(0.35h, 1.0h, (half)isle.z);
                 float2 farShoal = FarShoal(posWS.xz);   // past the terrain (M22.10)
-                shallow = lerp(shallow, exp(-farShoal.y / max(_ShallowFade, 0.1)) * _ShallowStrength * 0.6h, (half)farShoal.x);
+                shallow = lerp(shallow, exp(-pow(farShoal.y * shoalFade, 2.0)) * _ShallowStrength * 0.6h, (half)farShoal.x);
                 floorDepth += 10.0 * farShoal.x;   // no reef's foam there
                 scatter += _ShallowColor.rgb * (ambient + lightColor * saturate(L.y) * lerp(0.35h, 1.0h, shadow)) * shallow;
 
@@ -439,6 +442,7 @@ Shader "SailingGame/Ocean"
                     float meanDepth = max(0.0, (posWS.y - i.height) - underWS.y);
                     thickness = max(thickness, meanDepth / max(V.y, 0.25));
                     transmittance = exp(-thickness * _Absorption.rgb * (3.0 / max(_Clarity, 0.01)));
+                    transmittance *= exp(-pow(meanDepth * shoalFade, 3.0));   // the floor goes with that light: 0.86 at 3 m, 0.03 at 8.5 m
                     // M8.8 (2026-12-12, the user: through the water the whole pale bottom of a hull showed, the ships read as
                     // "loaves"): what hangs in the water above the sea floor — a hull, a wreck — fades much sooner than the
                     // floor: its own clarity (_ObjectClarity), and the sunlight that lights it had to come down to it first

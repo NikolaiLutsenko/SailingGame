@@ -168,7 +168,8 @@ namespace SailingGame.MapGen
             readonly int n;
             readonly float half;
             readonly WorldData w;
-            readonly List<int>[] isles, coast, rows;   // the islands and the mainland's points by squares, its edges by rows
+            readonly List<int>[] isles, rows;          // the islands by squares, the mainland's edges by rows
+            readonly List<(float x, float z)>[] coast; // the points of its coast and of its islets
             readonly int[] seen;                       // the last question an island was looked at for
             int asked;
 
@@ -177,7 +178,7 @@ namespace SailingGame.MapGen
                 this.w = w;
                 half = w.size * 0.5f;
                 n = (int)Math.Ceiling(w.size / Square);
-                isles = new List<int>[n * n]; coast = new List<int>[n * n]; rows = new List<int>[n];
+                isles = new List<int>[n * n]; coast = new List<(float, float)>[n * n]; rows = new List<int>[n];
                 seen = new int[w.islands.Count];
                 for (int k = 0; k < w.islands.Count; k++)
                 {
@@ -188,9 +189,10 @@ namespace SailingGame.MapGen
                 var m = w.mainland;
                 for (int a = 0, p = m.Length - 2; a < m.Length; p = a, a += 2)
                 {
-                    (coast[At(m[a + 1]) * n + At(m[a])] ??= new List<int>()).Add(a);
                     for (int b = At(Math.Min(m[a + 1], m[p + 1])); b <= At(Math.Max(m[a + 1], m[p + 1])); b++) (rows[b] ??= new List<int>()).Add(a);
                 }
+                foreach (var r in WorldRaster.Mainland(w))
+                    for (int a = 0; a < r.Length; a += 2) (coast[At(r[a + 1]) * n + At(r[a])] ??= new List<(float, float)>()).Add((r[a], r[a + 1]));
             }
 
             int At(float v) => Math.Max(0, Math.Min(n - 1, (int)((v + half) / Square)));
@@ -211,8 +213,8 @@ namespace SailingGame.MapGen
                                 var i = w.islands[k];
                                 if (Off(i.x, i.z) < i.radius) return false;
                             }
-                        if (coast[b * n + a] is List<int> points)
-                            foreach (int k in points) if (Off(m[k], m[k + 1]) < BeastRoom) return false;
+                        if (coast[b * n + a] is List<(float x, float z)> points)
+                            foreach (var p in points) if (Off(p.x, p.z) < BeastRoom) return false;
                     }
                 bool inside = false;
                 if (rows[At(z)] is List<int> edges)

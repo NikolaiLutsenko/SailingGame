@@ -9,6 +9,10 @@ namespace SailingGame.MapGen
         const int Cell = 24, Radius = 80, Side = Radius * 2 + 1;
         const float RouteWidth = 108f;
 
+        /// <summary>How deep the ports of the career's world dig, m, by their role 1…3 (the user: only some have the greatest depth):
+        /// small craft, ships of the middle class, every ship. The way out by water a little shallower makes the harbour as shallow, down to the second.</summary>
+        static readonly (float most, float least)[] Digs = { (5f, 4.2f), (7.4f, 6.2f), (HarborDistrict.DigDepth, 9.4f) };
+
         public static bool WantsLarge(WorldData world, Port port) => port.role > 0 ? port.role == 3 : world.islands[port.island].radius >= 6000f;
 
         public static HarborDistrict Fit(MapData map, float mx, float mz, Port port, bool large,
@@ -30,8 +34,17 @@ namespace SailingGame.MapGen
             DistanceField.Compute(land, Side, distance, new int[land.Length]);
             var deep = new bool[land.Length];
             var exits = new Queue<int>();
-            for (int i = 0; i < land.Length; i++)
-                if (Border(i) && Natural(i)) { exits.Enqueue(i); deep[i] = true; }
+            // among the career's shoals (M22.16) the way out may be shallower than the harbour digs: the deepest there is
+            var (most, least) = port.role > 0 ? Digs[Math.Min(port.role, 3) - 1] : (HarborDistrict.DigDepth, HarborDistrict.DigDepth);
+            float natural = most;
+            while (true)
+            {
+                for (int i = 0; i < land.Length; i++)
+                    if (Border(i) && Natural(i)) { exits.Enqueue(i); deep[i] = true; }
+                if (exits.Count > 0 || natural < 2f) break;
+                natural *= 0.88f;
+            }
+            float dug = Math.Max(least, natural);
             while (exits.Count > 0)
                 foreach (int j in Neighbors(exits.Dequeue()))
                     if (!deep[j] && Natural(j)) { deep[j] = true; exits.Enqueue(j); }
@@ -94,13 +107,13 @@ namespace SailingGame.MapGen
             bool Room(int i) => !land[i] && distance[i] * Cell >= RouteWidth * .5f + Cell * (landingOnly ? .5f : 1f);
             bool Natural(int i)
             {
-                if (!Room(i) || depth[i] < HarborDistrict.DigDepth) return false;
+                if (!Room(i) || depth[i] < natural) return false;
                 for (int j = -3; j <= 3; j++)
                     for (int k = -3; k <= 3; k++)
                     {
                         if ((j * j + k * k) * Cell * Cell > 78f * 78f) continue;
                         int r = i / Side + j, c = i % Side + k;
-                        if (r >= 0 && r < Side && c >= 0 && c < Side && depth[r * Side + c] < HarborDistrict.DigDepth) return false;
+                        if (r >= 0 && r < Side && c >= 0 && c < Side && depth[r * Side + c] < natural) return false;
                     }
                 return true;
             }
@@ -238,7 +251,8 @@ namespace SailingGame.MapGen
                     }
                 }
 
-                var plan = new HarborDistrict { portId = port.id, piers = piers.ToArray(), joins = joins.ToArray(), navigation = routes.ToArray(), town = town, townHeight = townHeight };
+                var plan = new HarborDistrict { portId = port.id, piers = piers.ToArray(), joins = joins.ToArray(), navigation = routes.ToArray(), town = town, townHeight = townHeight,
+                                                depth = dug, shoals = port.role > 0 };
                 foreach (var berth in plan.Berths()) if (!Wet(berth, 3f)) return null;
                 for (int side = -1; side <= 1; side += 2)
                 {
