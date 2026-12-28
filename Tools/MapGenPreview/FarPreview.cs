@@ -17,7 +17,7 @@ namespace MapGenPreview
         public static int Columns(int seed, int island, int nodeX, int nodeZ, float x, float z, float from, float to)
         {
             var s = new MapGenSettings();
-            var w = WorldGenerator.Generate(seed, new WorldSettings());
+            var w = SeabedPreview.World(seed);
             var hole = FarLand.Hole.Of(new WorldPlace(island, nodeX, nodeZ), s);
             var land = new FarLand(w, s);
             land.Gather(hole);

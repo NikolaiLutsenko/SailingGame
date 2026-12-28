@@ -162,9 +162,12 @@ namespace SailingGame.Career
             public CareerState career;
             /// <summary>By island, in the order of <see cref="WorldData.islands"/>.</summary>
             public Coast[] coasts;
+            /// <summary><see cref="WorldData.shores"/>; none in a world of version 1.</summary>
+            public Coast shores;
         }
         [Serializable] sealed class Coast { public Ring[] rings; }
         [Serializable] sealed class Ring { public float[] xz; }
+        static Coast Lines(float[][] rings) => new Coast { rings = Array.ConvertAll(rings, r => new Ring { xz = r }) };
 
         static bool Write(int slot, CareerState c)
         {
@@ -184,7 +187,8 @@ namespace SailingGame.Career
                 {
                     format = Format,
                     career = c,
-                    coasts = c.world.islands.ConvertAll(i => new Coast { rings = Array.ConvertAll(i.outline, r => new Ring { xz = r }) }).ToArray(),
+                    coasts = c.world.islands.ConvertAll(i => Lines(i.outline)).ToArray(),
+                    shores = Lines(c.world.shores),
                 };
                 byte[] bytes = new UTF8Encoding(false).GetBytes(JsonUtility.ToJson(file));
                 Directory.CreateDirectory(Folder);
@@ -227,6 +231,7 @@ namespace SailingGame.Career
                 return SlotStatus.Damaged;
             }
             for (int i = 0; i < islands.Count; i++) islands[i].outline = Array.ConvertAll(file.coasts[i].rings, r => r.xz);
+            career.world.shores = file.shores?.rings == null ? new float[0][] : Array.ConvertAll(file.shores.rings, r => r.xz);
             if (career.placeIsland < 0 || career.placeIsland >= islands.Count) career.atIsland = false;   // then from the map
             error = Wrong(career);
             return error == null ? SlotStatus.Good : SlotStatus.Damaged;
@@ -241,14 +246,14 @@ namespace SailingGame.Career
             foreach (var s in c.ships) if (string.IsNullOrEmpty(s?.shipClass)) return "a ship without a class";
             var w = c.world;
             if (w == null || !(w.size > 0f) || w.islands == null || w.islands.Count == 0) return "no world";
-            if (w.ports == null || w.archipelagos == null || !IsRing(w.mainland)) return "the world is not whole";
+            if (w.ports == null || w.archipelagos == null || !IsRing(w.mainland) || !Array.TrueForAll(w.shores, IsRing)) return "the world is not whole";
             for (int i = 0; i < w.islands.Count; i++)
             {
                 var isl = w.islands[i];
                 if (isl.id != i || isl.archipelago >= w.archipelagos.Count || isl.outline == null || isl.outline.Length == 0
                     || !Array.TrueForAll(isl.outline, IsRing)) return $"island {i}";
             }
-            foreach (var p in w.ports) if (p.island < 0 || p.island >= w.islands.Count) return $"port {p.id}";
+            foreach (var p in w.ports) if (p.island < -1 || p.island >= w.islands.Count) return $"port {p.id}";
             foreach (var a in w.archipelagos)
                 foreach (int i in a.islands) if (i < 0 || i >= w.islands.Count) return $"archipelago {a.name}";
             return null;

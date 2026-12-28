@@ -10,7 +10,17 @@ namespace SailingGame.MapGen
         public static IEnumerable<float[][]> Lands(WorldData w)
         {
             foreach (var i in w.islands) yield return i.outline;
-            yield return new[] { w.mainland };
+            yield return Mainland(w);
+        }
+
+        /// <summary>The mainland with its islets and the water inside it.</summary>
+        public static float[][] Mainland(WorldData w)
+        {
+            int more = w.shores?.Length ?? 0;
+            var all = new float[more + 1][];
+            all[0] = w.mainland;
+            for (int k = 0; k < more; k++) all[k + 1] = w.shores[k];
+            return all;
         }
 
         /// <summary>Marks the cells whose middle is on the land inside these rings (even-odd: lakes and lagoons stay water).</summary>

@@ -9,13 +9,16 @@ namespace SailingGame.MapGen
     /// </summary>
     static class IslandOutline
     {
+        internal const float None = -1e9f;
         const float OffshoreMargin = 1300f;   // water kept round the island: the anchorages lie there
 
-        public static void Trace(IslandPassport p, Island isl, WorldSettings s)
+        /// <param name="ports">where ports are wanted, x, z from the center: their sites come first, in this order (none fit: one whose score is <see cref="None"/>);
+        /// null: the best places of the coast</param>
+        public static void Trace(IslandPassport p, Island isl, WorldSettings s, List<(float x, float z)> ports = null)
         {
             float scale = s.terrain.worldScale;
             float half = isl.BoundRadius * scale + OffshoreMargin;
-            int res = Math.Max(120, Math.Min(260, (int)(2f * half / 40f)));
+            int res = Math.Max(120, Math.Min(isl.foot != null ? 420 : 260, (int)(2f * half / 40f)));
             float cell = 2f * half / (res - 1);
             int n = res * res;
             var m = new float[n];
@@ -29,7 +32,7 @@ namespace SailingGame.MapGen
             float least = isl.type == IslandArchetype.Atoll ? s.atollIsletArea : s.terrain.minIslandArea * scale * scale;
             DropSmallLand(m, res, least / (cell * cell));
             p.outline = Rings(m, res, cell, half);
-            p.sites = Sites(m, cliff, res, cell, half, isl, s);
+            p.sites = isl.foot != null && ports == null ? new PortSite[0] : Sites(m, cliff, res, cell, half, isl, s, ports);
         }
 
         internal static void DropSmallLand(float[] m, int res, float minCells)
@@ -55,7 +58,7 @@ namespace SailingGame.MapGen
         }
 
         /// <summary>Marching squares: every crossing of a grid edge starts exactly one segment, land on its left.</summary>
-        static float[][] Rings(float[] m, int res, float cell, float half)
+        internal static float[][] Rings(float[] m, int res, float cell, float half)
         {
             var next = new int[m.Length * 2];   // edge 2k: from k to k + 1; edge 2k + 1: from k to k + res
             for (int e = 0; e < next.Length; e++) next[e] = -1;
@@ -96,7 +99,7 @@ namespace SailingGame.MapGen
             return rings.ToArray();
         }
 
-        static PortSite[] Sites(float[] m, float[] cliff, int res, float cell, float half, Island isl, WorldSettings s)
+        static PortSite[] Sites(float[] m, float[] cliff, int res, float cell, float half, Island isl, WorldSettings s, List<(float x, float z)> ports)
         {
             if (isl.type == IslandArchetype.Cay || isl.type == IslandArchetype.Atoll) return new PortSite[0];
             float scale = s.terrain.worldScale;
@@ -159,6 +162,23 @@ namespace SailingGame.MapGen
                 }
             found.Sort((a, b) => a.score != b.score ? b.score.CompareTo(a.score) : a.x != b.x ? a.x.CompareTo(b.x) : a.z.CompareTo(b.z));
             var best = new List<PortSite>();
+            if (ports != null)
+            {
+                foreach (var (px, pz) in ports)
+                {
+                    float least = float.MaxValue;
+                    PortSite at = default;
+                    foreach (var f in found)
+                    {
+                        float d = (float)Math.Sqrt(Sq(f.x - px) + Sq(f.z - pz)) / 1000f, v = d - f.score;
+                        bool taken = false;
+                        foreach (var b in best) taken |= b.score > None && Sq(b.x - f.x) + Sq(b.z - f.z) < Sq(2500f);
+                        if (d < 4f && v < least && !taken) { least = v; at = f; }
+                    }
+                    best.Add(least < float.MaxValue ? at : new PortSite { score = None });
+                }
+                return best.ToArray();
+            }
             foreach (var f in found)
             {
                 bool close = false;

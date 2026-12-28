@@ -113,7 +113,7 @@ namespace SailingGame.MapGen
         static byte[] Paint(WorldData w, int n, Rose rose, byte[] noise, Mainland main, WorldRelief.Patch[] isles, List<Beast> beasts)
         {
             var s = new Sheet { n = n, pen = n / 4096f, k = n / w.size, hand = Hand.For(n), noise = noise, rgb = new byte[n * n * 3], land = new byte[n * n], dist = new byte[n * n] };
-            WorldRaster.Fill(new[] { w.mainland }, w.size, n, s.land, 2);
+            WorldRaster.Fill(WorldRaster.Mainland(w), w.size, n, s.land, 2);
             Coasts(w, s);
             Colours(s, main);
             Parallel.For(0, isles.Length, MapThreads.Options, i => Isle(s, isles[i]));   // no two share a pixel they colour
@@ -134,7 +134,7 @@ namespace SailingGame.MapGen
             {
                 int top = n * q / strips, end = n * (q + 1) / strips;
                 for (int i = top * n; i < end * n; i++) s.dist[i] = 255;
-                var r = w.mainland;
+                foreach (var r in WorldRaster.Mainland(w))
                         for (int a = 0; a < r.Length; a += 2)
                         {
                             int b = a + 2 < r.Length ? a + 2 : 0;
@@ -268,7 +268,7 @@ namespace SailingGame.MapGen
             public Mainland(WorldData w)
             {
                 var cells = new byte[Coarse * Coarse];
-                WorldRaster.Fill(new[] { w.mainland }, w.size, Coarse, cells, 1);
+                WorldRaster.Fill(WorldRaster.Mainland(w), w.size, Coarse, cells, 1);
                 var water = new bool[cells.Length];
                 for (int q = 0; q < cells.Length; q++) water[q] = cells[q] == 0;
                 var inland = new float[cells.Length];

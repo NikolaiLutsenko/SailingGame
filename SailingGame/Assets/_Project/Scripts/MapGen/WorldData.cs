@@ -5,13 +5,13 @@ namespace SailingGame.MapGen
 {
     /// <summary>
     /// The career world (MECHANICS.md M22): where every island and port is. Made from one seed by
-    /// <see cref="WorldGenerator"/>. World coordinates everywhere: meters, x east, z north, the origin in the middle.
+    /// <see cref="CareerWorld"/> (version 1: <see cref="WorldGenerator"/>). World coordinates everywhere: meters, x east, z north, the origin in the middle.
     /// </summary>
     [Serializable]
     public sealed class WorldData
     {
         /// <summary>Raise it when the generator changes: the same seed then means another world.</summary>
-        public const int GeneratorVersion = 1;
+        public const int GeneratorVersion = 2;
 
         public int seed;
         public int version = GeneratorVersion;
@@ -25,6 +25,15 @@ namespace SailingGame.MapGen
         /// <summary>The mainland's outline (x, z pairs, a closed ring). Only the world's border: no passport, no ports,
         /// no landing (#308).</summary>
         public float[] mainland;
+        /// <summary>The mainland's other lines: islets of its delta and spits, water inside it. JsonUtility skips it, as the
+        /// islands' coasts.</summary>
+        [NonSerialized] public float[][] shores = new float[0][];
+        /// <summary>Where a career begins, index in <see cref="ports"/>; −1: a world of version 1.</summary>
+        public int startPort = -1;
+        /// <summary>Which of the seed's worlds it is (<see cref="WorldPlan.attempt"/>).</summary>
+        public int attempt;
+        /// <summary>The places worth holding; none in a world of version 1.</summary>
+        public List<WorldStrait> straits = new List<WorldStrait>();
         public float generationSeconds;
     }
 
@@ -61,6 +70,17 @@ namespace SailingGame.MapGen
         /// <summary>Direction of the long axis, rad.</summary>
         public float angle;
         public float windAng;
+        /// <summary>Version 2: the land cut out of the sea floor (<see cref="Island.foot"/>), rows of <see cref="footWide"/> cells
+        /// of <see cref="FootCell"/> m from south to north; how far inside the coast, 128 = on it, a step = <see cref="FootStep"/> m.
+        /// Empty in version 1: the shape is the archetype's own.</summary>
+        public byte[] foot;
+        public int footWide;
+        /// <summary>The first cell's middle from the island's, m; how far the coast's noise moves the shore, m; a circle of the
+        /// land's area, m.</summary>
+        public float footX, footZ, footRough, footRadius;
+        public const float FootCell = 250f, FootStep = 16f;
+        static readonly float Scale = new MapGenSettings().worldScale;
+
         /// <summary>A big island: more bays and peninsulas than an archetype has by itself.</summary>
         public bool elaborate;
 
@@ -74,6 +94,7 @@ namespace SailingGame.MapGen
         public Island CreateIsland()
         {
             var isl = Island.Roll(type, 0, seed, Themes[(int)theme], sizeScale, sizeScale);
+            if (foot != null && foot.Length > 0) { Stand(isl); return isl; }
             float turn = angle - isl.angle;
             isl.angle = angle;
             isl.channelAng += turn;
@@ -84,6 +105,35 @@ namespace SailingGame.MapGen
             isl.Prepare();
             isl.MeasureExtent();
             return isl;
+        }
+
+        /// <summary>The archetype gives its heights, rocks and shoals; the coast is the sea floor's.</summary>
+        void Stand(Island isl)
+        {
+            isl.angle = angle;
+            isl.windAng = windAng;
+            isl.radius = footRadius / Scale;
+            isl.aspect = 1f;
+            isl.bend = isl.warp = isl.coast = 0f;
+            isl.lobeU = isl.lobeV = isl.lobeR = isl.lobeA = isl.lobeH = new float[0];
+            isl.bayU = isl.bayV = isl.bayR = isl.bayA = isl.bayRot = new float[0];
+            // a channel or a drowned crater would open a way through that nobody has reckoned with
+            isl.channelHalfW = isl.lakeR = isl.calderaR = 0f;
+            if (isl.crater > 0f && !volcano) { isl.crater = 0f; isl.exponent = 0.85f; isl.ridgeAmount = 0.55f; isl.massif = 0.4f; }
+            if (elaborate) isl.ridgeScale *= 0.45f;
+            isl.footWide = footWide;
+            isl.footCell = FootCell / Scale; isl.footX = footX / Scale; isl.footZ = footZ / Scale; isl.footRough = footRough / Scale;
+            isl.foot = new float[foot.Length];
+            float most = 0f;
+            for (int k = 0; k < foot.Length; k++)
+            {
+                isl.foot[k] = (foot[k] - 128) * FootStep / Scale;
+                float x = footX + k % footWide * FootCell, z = footZ + k / footWide * FootCell;
+                if (foot[k] > 128) most = Math.Max(most, x * x + z * z);
+            }
+            isl.footReach = ((float)Math.Sqrt(most) + FootCell * 0.75f) / Scale;
+            isl.extent = 0f;
+            isl.Prepare();
         }
 
         static void Elaborate(Island isl)
@@ -128,11 +178,32 @@ namespace SailingGame.MapGen
     {
         public int id;
         public string name;
-        /// <summary>Id of its island (= index in <see cref="WorldData.islands"/>).</summary>
+        /// <summary>Id of its island (= index in <see cref="WorldData.islands"/>); −1: on the mainland.</summary>
         public int island;
         public PortSite site;
         /// <summary>Whose it is when a career begins; who holds it later is the career's state, not the world's.</summary>
         public SailingGame.Ship.Nation firstOwner;
+        /// <summary>Version 2 (#364): who that is; <see cref="firstOwner"/> is then only the flag and the manner of the names.</summary>
+        public Faction faction;
+        public PortPlace place;
+        /// <summary>The largest ships it takes: 3 all, 2 middling, 1 small; 0: version 1.</summary>
+        public int role;
+    }
+
+    /// <summary>A place worth holding (<see cref="WorldPlan.Strait"/>), world m.</summary>
+    [Serializable]
+    public sealed class WorldStrait
+    {
+        public float x, z;
+        public float wide;
+        public Guard guard;
+        public Faction owner;
+        /// <summary>Into the inner sea: which to shut first (1…); 0: another strait.</summary>
+        public int rank;
+        /// <summary>hidden: no chart shows it at first; gateway: the New World's own; door: a second narrow place on its passage.</summary>
+        public bool hidden, gateway, door;
+        /// <summary>Forts, x, z pairs.</summary>
+        public float[] forts;
     }
 
     [Serializable]

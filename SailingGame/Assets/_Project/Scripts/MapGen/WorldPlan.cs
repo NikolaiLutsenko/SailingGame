@@ -108,12 +108,14 @@ namespace SailingGame.MapGen
         int[] landNear;
 
         /// <summary>The first world of this seed that everybody can live in; the least bad one if there is none.</summary>
-        public static WorldPlan Make(int seed)
+        /// <param name="trying">told the number of every try, from 1</param>
+        public static WorldPlan Make(int seed, Action<int> trying = null)
         {
             WorldPlan best = null;
             var tried = new List<string>();
             for (int k = 0; k < Attempts; k++)
             {
+                trying?.Invoke(k + 1);
                 var p = new WorldPlan { seed = seed, attempt = k, seabed = WorldSeabed.Make(seed, k) };
                 p.Build();
                 if (p.faults.Count > 0) tried.Add(string.Join("; ", p.faults));

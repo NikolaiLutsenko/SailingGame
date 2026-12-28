@@ -9,7 +9,7 @@ namespace SailingGame.MapGen
         const int Cell = 24, Radius = 80, Side = Radius * 2 + 1;
         const float RouteWidth = 108f;
 
-        public static bool WantsLarge(WorldData world, Port port) => world.islands[port.island].radius >= 6000f;
+        public static bool WantsLarge(WorldData world, Port port) => port.role > 0 ? port.role == 3 : world.islands[port.island].radius >= 6000f;
 
         public static HarborDistrict Fit(MapData map, float mx, float mz, Port port, bool large,
                                          Func<float, float, float> ground = null,

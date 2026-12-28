@@ -539,6 +539,15 @@ namespace SailingGame.UI
 
         /// <summary>The island she can go up to; −1: none, the open sea.</summary>
         public int Near { get; private set; } = -1;
+        /// <summary>Whose the port is, for the player: a country's name or the faction's own (#364).</summary>
+        string Owner(Port p) => world.version < 2 ? ShipCard.NationName(p.firstOwner) : p.faction switch
+        {
+            Faction.NewWorld => "Міста Нового Світу",
+            Faction.FreeHavens => "Вільні гавані",
+            Faction.Company => "Торгова компанія",
+            Faction.Natives => "місцева громада",
+            _ => ShipCard.NationName(p.firstOwner),
+        };
         public string NearName => world.islands[Near].name;
         /// <summary>The key for it was pressed this frame.</summary>
         public bool WantsIsland { get; private set; }
@@ -977,13 +986,13 @@ namespace SailingGame.UI
             else
             {
                 var here = Here();
-                text = here != null ? $"Порт {here.name}, {ShipCard.NationName(here.firstOwner)}" : "Вибери, куди плисти";
+                text = here != null ? $"Порт {here.name}, {Owner(here)}" : "Вибери, куди плисти";
             }
             status.Set(Paused && !NotSaved ? "Пауза  ·  " + text : text, color);
 
             tipBox.Show(over != null);
             if (over == null) return;
-            string what = $"{over.name}, {ShipCard.NationName(over.firstOwner)}";
+            string what = $"{over.name}, {Owner(over)}";
             tip.Set(what, Color.white);
             float w = Mathf.Round(Ui.TextWidth(what, Mathf.RoundToInt(17f * u), false) + 24f * u), h = Mathf.Round(32f * u);
             if (PadInput.UsingPad) at = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);

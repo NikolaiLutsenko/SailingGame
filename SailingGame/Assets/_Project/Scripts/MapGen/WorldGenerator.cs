@@ -7,7 +7,8 @@ using SailingGame.Ship;
 namespace SailingGame.MapGen
 {
     /// <summary>
-    /// Makes the career world from one seed (MECHANICS.md M22, #301): two or three roughly parallel island arcs with an
+    /// The first career world (version 1): careers begun in it go on, benches and the port pilots stand in it; new careers get
+    /// <see cref="CareerWorld"/>. Made from one seed (MECHANICS.md M22, #301): two or three roughly parallel island arcs with an
     /// oblique chain from one to the next, a few very big islands on them, seldom an island off the arcs, a mainland
     /// along one edge, ports held by six nations in zones. Islands get passports, not terrain. Pure C#, no UnityEngine.
     /// Same seed + same <see cref="WorldData.GeneratorVersion"/> = same world.
@@ -86,7 +87,7 @@ namespace SailingGame.MapGen
         {
             var timer = Stopwatch.StartNew();
             ulong root = MapHash.Hash((ulong)(uint)seed, MapStream.World);
-            var world = new WorldData { seed = seed, size = s.size };
+            var world = new WorldData { seed = seed, version = 1, size = s.size };
             var rng = new MapRandom(MapHash.Hash(root, 1));
             world.windAng = rng.Range(0.1f, 0.8f);   // the trades blow from the north-east
 

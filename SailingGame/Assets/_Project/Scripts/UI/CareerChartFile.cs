@@ -33,6 +33,8 @@ namespace SailingGame.UI
             Add(ref h, w.seed); Add(ref h, size); Add(ref h, w.size);
             foreach (var i in w.islands) { Add(ref h, (int)i.type); Add(ref h, (int)i.seed); Add(ref h, (int)((ulong)i.seed >> 32)); Add(ref h, i.x); Add(ref h, i.z); Add(ref h, i.radius); }
             foreach (float v in w.mainland) Add(ref h, v);
+            if (w.shores != null) foreach (var r in w.shores) foreach (float v in r) Add(ref h, v);
+            foreach (var i in w.islands) if (i.foot != null) foreach (byte b in i.foot) Add(ref h, b);
             return Path.Combine(folder, $"{w.seed}_{h:x16}.chart");
         }
 

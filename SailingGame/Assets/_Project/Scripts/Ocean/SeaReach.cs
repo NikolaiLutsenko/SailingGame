@@ -185,6 +185,7 @@ namespace SailingGame.Ocean
 
             foreach (var p in w.islands) if (p.outline != null) foreach (var r in p.outline) Ring(r);
             if (w.mainland != null && w.mainland.Length >= 6) Ring(w.mainland);
+            if (w.shores != null) foreach (var r in w.shores) Ring(r);
             for (int j = 0; j < Side * Fine; j++)
                 for (int i = 0; i < Side * Fine; i++)
                     if (inside[j * Side * Fine + i]) land[j / Fine * Side + i / Fine] += 1f / (Fine * Fine);

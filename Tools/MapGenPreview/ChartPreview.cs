@@ -21,7 +21,7 @@ namespace MapGenPreview
         {
             for (int seed = first; seed < first + count; seed++)
             {
-                var w = WorldGenerator.Generate(seed, new WorldSettings());
+                var w = SeabedPreview.World(seed);
                 var t = Stopwatch.StartNew();
                 const int n = 8192;
                 foreach (var (size, relief) in new[] { (2048, 1024), (2048, 1024) })
@@ -66,7 +66,7 @@ namespace MapGenPreview
             var lines = new string[count];
             Parallel.For(0, count, new ParallelOptions { MaxDegreeOfParallelism = 5 }, q =>
             {
-                var w = WorldGenerator.Generate(first + q, new WorldSettings());
+                var w = SeabedPreview.World(first + q);
                 var t = Stopwatch.StartNew();
                 var route = new WorldRoute(w);
                 long made = t.ElapsedMilliseconds;
@@ -123,7 +123,7 @@ namespace MapGenPreview
 
             public Coast(WorldData w)
             {
-                foreach (var r in w.islands.SelectMany(i => i.outline).Append(w.mainland))
+                foreach (var r in w.islands.SelectMany(i => i.outline).Append(w.mainland).Concat(w.shores))
                     for (int a = 0; a < r.Length; a += 2)
                     {
                         int b = (a + 2) % r.Length;

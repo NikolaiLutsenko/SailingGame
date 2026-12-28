@@ -281,6 +281,7 @@ namespace MapGenPreview
                     }
                     case "--world": return WorldPreview.Worlds(int.Parse(Next()), int.Parse(Next()), a + 1 < args.Length ? int.Parse(Next()) : 0);
                     case "--world400": return SeabedPreview.Write(Next(), args.Skip(a + 1).Select(int.Parse).ToArray());
+                    case "--career": return SeabedPreview.Career(args.Skip(a + 1).Select(int.Parse).ToArray());
                     case "--banks": return BankPreview.Banks(int.Parse(Next()), int.Parse(Next()), Next());
                     case "--harbors": return WorldPreview.Harbors(int.Parse(Next()), int.Parse(Next()));
                     case "--outline": return WorldPreview.OutlineError(int.Parse(Next()), int.Parse(Next()));

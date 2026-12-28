@@ -284,7 +284,7 @@ namespace SailingGame.World
         {
             float mx = WorldTerrain.X(place, st), mz = WorldTerrain.Z(place, st);
             float limit = st.mapSize * st.worldScale * .5f - 420f;
-            return world.ports.FindAll(p => Mathf.Abs(p.site.x - mx) < limit && Mathf.Abs(p.site.z - mz) < limit);
+            return world.ports.FindAll(p => p.island >= 0 && Mathf.Abs(p.site.x - mx) < limit && Mathf.Abs(p.site.z - mz) < limit);
         }
 
         static string PlaceFile(string dir, string key, WorldData world, WorldPlace place, MapGenSettings st, List<Port> ports)
@@ -307,6 +307,9 @@ namespace SailingGame.World
                 var p = world.islands[i];
                 sb.Append('|').Append((int)p.type).Append(',').Append(p.seed).Append(',').Append((int)p.theme).Append(',').Append(p.elaborate);
                 foreach (float f in new[] { p.x, p.z, p.radius, p.sizeScale, p.angle, p.windAng }) sb.Append(',').Append(f.ToString("R", ci));
+                if (p.foot == null || p.foot.Length == 0) continue;
+                sb.Append(',').Append(Convert.ToBase64String(p.foot)).Append(',').Append(p.footWide).Append(',').Append(p.volcano);
+                foreach (float f in new[] { p.footX, p.footZ, p.footRough, p.footRadius }) sb.Append(',').Append(f.ToString("R", ci));
             }
             return Fnv(Encoding.UTF8.GetBytes(sb.ToString()), 0, -1);
         }

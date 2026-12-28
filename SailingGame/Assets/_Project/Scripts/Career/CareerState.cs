@@ -56,11 +56,18 @@ namespace SailingGame.Career
             set { placeIsland = value.island; placeX = value.nodeX; placeZ = value.nodeZ; }
         }
 
-        /// <summary>A new career: the Dutch ship at anchor off the port nearest to the middle of the world.</summary>
+        /// <summary>A new career: the Dutch ship at anchor off the First Empire's best port of the outer plateau (a world of version 1:
+        /// off the port nearest to its middle).</summary>
         public static CareerState New(string name, WorldData world)
         {
             var c = new CareerState { name = name, world = world, time = StartHour / 24.0 };
             c.ships.Add(new CareerShip { shipClass = CareerShip.First });
+            if (world.startPort >= 0)
+            {
+                c.x = world.ports[world.startPort].site.anchorX;
+                c.z = world.ports[world.startPort].site.anchorZ;
+                return c;
+            }
             float best = float.MaxValue;
             foreach (var p in world.ports)
             {

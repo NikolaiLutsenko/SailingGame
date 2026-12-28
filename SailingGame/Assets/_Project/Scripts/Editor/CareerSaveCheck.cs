@@ -45,7 +45,7 @@ namespace SailingGame.EditorTools
             foreach (var s in CareerSaves.ReadAll()) Is(s.status == SlotStatus.Empty, $"slot {s.number} empty at first");
 
             var t = Stopwatch.StartNew();
-            var made = CareerState.New("Перша «кар'єра»", WorldGenerator.Generate(1, new WorldSettings()));
+            var made = CareerState.New("Перша «кар'єра»", CareerWorld.Make(1));
             Debug.Log($"[CareerSaveCheck] world in {t.ElapsedMilliseconds} ms");
             Is(CareerSaves.Begin(1, made), "a career begins");
             Is(!CareerSaves.Begin(1, made), "a taken slot is not overwritten");

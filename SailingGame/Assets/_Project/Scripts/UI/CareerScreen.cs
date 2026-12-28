@@ -214,6 +214,7 @@ namespace SailingGame.UI
         void OnDestroy()
         {
             SceneCover.Set(false);
+            StopWorld();
             Listen(null);
             CloseMap();
             root?.RemoveFromHierarchy();
@@ -224,6 +225,7 @@ namespace SailingGame.UI
         {
             SceneCover.Set(false);
             open = false;
+            StopWorld();
             slots = null;   // five worlds
             CloseMap();
             Listen(null);
@@ -256,6 +258,7 @@ namespace SailingGame.UI
             message = say;
             asked = 0;
             if (to != Page.New) Listen(null);
+            if (to == Page.Slots) StopWorld();
             if (to != Page.Map) unsaved = false;
             Build();
         }
@@ -268,6 +271,10 @@ namespace SailingGame.UI
         bool lastDone;
         float menuFor;
         Task<WorldData> aheadWorld;  // the new career's, made while its name is typed
+        // the world being made (#362): it takes from seconds to a minute, so it may be hurried and stopped
+        ParallelOptions makingCores;
+        System.Threading.CancellationTokenSource makingStop;
+        volatile int makingTry;
         int aheadSeed;
         bool aheadBegun;
 
@@ -350,7 +357,7 @@ namespace SailingGame.UI
             // over the menu's black curtain (the GUI's, drawn over this) while its world is still being made
             root.Fill(new Color(Dark.r, Dark.g, Dark.b, onMap || bare ? 1f : Mathf.Max(0.72f, MainMenu.Curtain)));
             if (page == Page.Making || (page == Page.Map && !map.Ready && !map.Failed))
-                progress.Set((page == Page.Making ? "Створюється світ" : "Розгортається мапа") + new string('.', 1 + (int)((Time.unscaledTime - madeSince) * 2f) % 3), TextColor);
+                progress.Set((page == Page.Making ? makingTry > 1 ? $"Створюється світ, спроба {makingTry}" : "Створюється світ" : "Розгортається мапа") + new string('.', 1 + (int)((Time.unscaledTime - madeSince) * 2f) % 3), TextColor);
             if (page == Page.New) { Draw(nameField); Draw(seedField); }
 
             var mouse = Mouse.current;
@@ -469,9 +476,30 @@ namespace SailingGame.UI
             seedField.text = "";
             lastDone = aheadBegun = false;   // the last save's picture, if stopped, after coming back
             int seed = aheadSeed = new System.Random().Next(1, 1000000000);
-            aheadWorld = Task.Run(() => { MapThreads.InBackground(); return WorldGenerator.Generate(seed, new WorldSettings()); });
+            aheadWorld = MakeWorld(seed, MapThreads.Few);
             Go(Page.New);
             Listen(Keyboard.current);
+        }
+
+        Task<WorldData> MakeWorld(int seed, int cores)
+        {
+            StopWorld();
+            var stop = makingStop = new System.Threading.CancellationTokenSource();
+            var options = makingCores = new ParallelOptions { MaxDegreeOfParallelism = cores, CancellationToken = stop.Token };
+            makingTry = 0;
+            return Task.Run(() =>
+            {
+                MapThreads.InBackground(options);
+                return CareerWorld.Make(seed, n => { stop.Token.ThrowIfCancellationRequested(); makingTry = n; });
+            }, stop.Token);
+        }
+
+        /// <summary>Nobody waits for the world being made any more.</summary>
+        void StopWorld()
+        {
+            makingStop?.Cancel();
+            makingStop = null;
+            aheadWorld = null;
         }
 
         void Make()
@@ -479,7 +507,8 @@ namespace SailingGame.UI
             int seed = int.TryParse(seedField.text, NumberStyles.None, CultureInfo.InvariantCulture, out int typed)
                 ? typed : aheadSeed;
             madeSince = Time.unscaledTime;
-            making = seed == aheadSeed && aheadWorld != null ? aheadWorld : Task.Run(() => WorldGenerator.Generate(seed, new WorldSettings()));
+            if (seed == aheadSeed && aheadWorld != null) { making = aheadWorld; makingCores.MaxDegreeOfParallelism = MapThreads.Half; }
+            else making = MakeWorld(seed, MapThreads.Half);
             aheadWorld = null;
             Go(Page.Making);
         }
@@ -488,9 +517,9 @@ namespace SailingGame.UI
         {
             var done = making;
             making = null;
-            if (done.IsFaulted)
+            if (done.Status != TaskStatus.RanToCompletion)
             {
-                Debug.LogException(done.Exception);
+                if (done.Exception != null) Debug.LogException(done.Exception);
                 Go(Page.Slots, "Не вдалося створити світ. Спробуй інший сид.");
                 return;
             }

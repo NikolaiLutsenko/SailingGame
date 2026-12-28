@@ -40,4 +40,86 @@ static class SeabedPreview
         }
         return 0;
     }
+
+    /// <summary>The world a new career gets; WORLD=1 in the environment: the first generator's (version 1).</summary>
+    public static WorldData World(int seed) => Environment.GetEnvironmentVariable("WORLD") == "1" ? WorldGenerator.Generate(seed, new WorldSettings()) : CareerWorld.Make(seed);
+
+    /// <summary>The seabed's plan as islands with passports: are the ports reached, the New World's passage free, the names enough,
+    /// no two islands grown together. --career seeds</summary>
+    public static int Career(int[] seeds)
+    {
+        int bad = 0;
+        foreach (int seed in seeds)
+        {
+            var plan = WorldPlan.Make(seed);
+            var t = Stopwatch.StartNew();
+            var w = CareerWorld.FromPlan(plan);
+            double made = t.Elapsed.TotalSeconds;
+            bool same = Print(w) == Print(CareerWorld.FromPlan(plan));
+            t.Restart();
+            var route = new WorldRoute(w);
+            double grid = t.Elapsed.TotalSeconds;
+            var from = w.ports[w.startPort].site;
+            var faults = new List<string>();
+            double slowest = 0;
+            foreach (var p in w.ports)
+            {
+                t.Restart();
+                var way = route.Find(from.anchorX, from.anchorZ, p.site.anchorX, p.site.anchorZ);
+                slowest = Math.Max(slowest, t.Elapsed.TotalMilliseconds);
+                if (way == null) { faults.Add($"no way to {p.name}"); continue; }
+                float off = MathF.Sqrt(Sq(way[^1].x - p.site.anchorX) + Sq(way[^1].z - p.site.anchorZ));
+                if (off > 300f) faults.Add($"{p.name} ({p.place}): ships stop {off:0} m off its anchorage");
+                float shore = MathF.Sqrt(Sq(p.site.x - p.site.anchorX) + Sq(p.site.z - p.site.anchorZ));
+                if (shore > (p.island < 0 ? 12000f : 2000f)) faults.Add($"{p.name} ({p.place}): the anchorage is {shore / 1000f:0.0} km off");
+            }
+            var lines = new List<(float x, float z, int who)>();
+            foreach (var i in w.islands) foreach (var r in i.outline) Points(r, i.id);
+            foreach (var r in w.shores.Prepend(w.mainland)) Points(r, -1);
+            void Points(float[] r, int who)
+            {
+                for (int a = 0; a < r.Length; a += 2)
+                {
+                    int b = (a + 2) % r.Length, n = 1 + (int)(MathF.Sqrt(Sq(r[b] - r[a]) + Sq(r[b + 1] - r[a + 1])) / 50f);
+                    for (int q = 0; q < n; q++) lines.Add((r[a] + (r[b] - r[a]) * q / n, r[a + 1] + (r[b + 1] - r[a + 1]) * q / n, who));
+                }
+            }
+            var near = lines.GroupBy(q => ((int)MathF.Floor(q.x / 2000f), (int)MathF.Floor(q.z / 2000f))).ToDictionary(g => g.Key, g => g.ToList());
+            IEnumerable<(float x, float z, int who)> About(float x, float z)
+            {
+                int a = (int)MathF.Floor(x / 2000f), b = (int)MathF.Floor(z / 2000f);
+                for (int c = a - 1; c <= a + 1; c++) for (int d = b - 1; d <= b + 1; d++) if (near.TryGetValue((c, d), out var l)) foreach (var q in l) yield return q;
+            }
+            float slim = float.MaxValue;
+            for (int k = 0; k < plan.passage.Count; k++)
+            {
+                float x = (plan.passage[k] % WorldPlan.M + 0.5f) * 500f - 200000f, z = 200000f - (plan.passage[k] / WorldPlan.M + 0.5f) * 500f;
+                foreach (var q in About(x, z)) slim = Math.Min(slim, MathF.Sqrt(Sq(q.x - x) + Sq(q.z - z)));
+            }
+            float gap = float.MaxValue; int touch = 0;
+            foreach (var group in near.Values)
+                foreach (var q in group.Where((_, n) => n % 3 == 0))
+                    foreach (var o in About(q.x, q.z)) if (o.who != q.who) { float d = Sq(q.x - o.x) + Sq(q.z - o.z); gap = Math.Min(gap, d); if (d < 900f) touch++; }
+            if (touch > 0) faults.Add($"islands touch at {touch} points");
+            if (slim < 700f) faults.Add($"a coast is {slim:0} m from the middle of the passage");
+            if (!same) faults.Add("the same plan gives another world");
+            int unnamed = w.islands.Count(i => i.name == "Безіменний"), twice = w.islands.Select(i => i.name).Concat(w.ports.Select(p => p.name)).GroupBy(n => n).Count(g => g.Count() > 1);
+            if (unnamed + twice > 0) faults.Add($"{unnamed} without a name, {twice} names used twice");
+            int noSite = w.ports.Count(p => p.island >= 0 && p.site.score == 0f);
+            bad += faults.Count > 0 ? 1 : 0;
+            Console.WriteLine(FormattableString.Invariant($"seed {seed}: plan's islands in {made:0.0} s, route grid {grid:0.0} s, slowest way {slowest:0} ms; {w.islands.Count} islands ({string.Join(", ", w.islands.GroupBy(i => i.type).Select(g => $"{g.Key} {g.Count()}"))}, volcanoes {w.islands.Count(i => i.volcano)}), longest {w.islands.Max(i => i.radius) * 2f / 1000f:0.0} km, {w.shores.Length} shores, {w.archipelagos.Count} archipelagos; coast points {w.islands.Sum(i => i.outline.Sum(r => r.Length / 2)) + w.shores.Append(w.mainland).Sum(r => r.Length / 2)}, foot {w.islands.Sum(i => i.foot.Length) >> 10} KB; ports without a good place {noSite}; passage's middle {slim:0} m from a coast, least gap {MathF.Sqrt(gap):0} m; start {w.ports[w.startPort].name}, wind from {w.windAng * 57.3f:0} deg") + (faults.Count == 0 ? "  ok" : "  BAD" + string.Concat(faults.Select(f => "\n    " + f))));
+        }
+        return bad == 0 ? 0 : 1;
+    }
+
+    static float Sq(float v) => v * v;
+
+    static int Print(WorldData w)
+    {
+        var h = new HashCode();
+        foreach (var i in w.islands) { h.Add(i.name); h.Add(i.seed); h.Add(i.x); h.Add(i.z); h.Add(i.radius); foreach (var r in i.outline) foreach (float v in r) h.Add(v); }
+        foreach (var p in w.ports) { h.Add(p.name); h.Add(p.site.x); h.Add(p.site.anchorZ); h.Add(p.faction); }
+        foreach (float v in w.mainland) h.Add(v);
+        return h.ToHashCode();
+    }
 }

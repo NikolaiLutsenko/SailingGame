@@ -135,6 +135,15 @@ namespace SailingGame.MapGen
         /// <summary>v16, Mainland: how far the land reaches from the map's edge into the map, units.</summary>
         public float mainDepth, mainHalfLen;
 
+        /// <summary>Career islands (#362): where the land is, cut out of the world's sea floor — how far inside the coast each
+        /// cell is, units (− in the sea), rows of <see cref="footWide"/>. It takes the place of the ellipse, its lobes and
+        /// bays; only the coast's own noise, up to <see cref="footRough"/>, is laid over it. Null: an ordinary island.</summary>
+        public float[] foot;
+        public int footWide;
+        /// <summary>Side of a cell, the first one's middle from the center, how far the coast noise moves the shore, how far
+        /// the land reaches from the center; units.</summary>
+        public float footCell, footX, footZ, footRough, footReach;
+
         // cached
         float cos, sin, rEff;
         ulong sWarpU, sWarpV, sCoast, sCliff, sRidge, sDetail, sMassif, sIslet, sCut;
@@ -198,6 +207,7 @@ namespace SailingGame.MapGen
             sMassif = MapHash.Hash(noiseSeed, 7);
             sIslet = MapHash.Hash(noiseSeed, 8);
             sCut = MapHash.Hash(noiseSeed, 9);
+            if (foot != null) extent = footReach;
             BuildChannel();
             CalibrateCliffs();
         }
@@ -282,6 +292,13 @@ namespace SailingGame.MapGen
             float dx = px - x, dz = pz - z;
             // noise runs in coordinates relative to the center, so the shape does not depend on where the island is
             px = dx; pz = dz;
+            if (foot != null)
+            {
+                heightMul = 1f;
+                const float wave = 420f;
+                return (Foot(px, pz) + footRough * Noise2D.Fbm(sCoast, px / wave, pz / wave, 4, 2f, 0.5f)
+                        + Math.Min(hardCoast * radius, footRough * 0.5f) * Hardness(px, pz)) / radius;
+            }
             float lx = dx * cos - dz * sin;
             float lz = dx * sin + dz * cos;
             if (type == IslandArchetype.Mainland)
@@ -355,6 +372,17 @@ namespace SailingGame.MapGen
             return 1f - d;
         }
 
+        float Foot(float px, float pz)
+        {
+            int high = foot.Length / footWide;
+            float i = (px - footX) / footCell, j = (pz - footZ) / footCell;
+            float ci = Math.Max(0f, Math.Min(footWide - 1.001f, i)), cj = Math.Max(0f, Math.Min(high - 1.001f, j));
+            int a = (int)ci, b = (int)cj, k = b * footWide + a;
+            float u = ci - a, v = cj - b;
+            float d = (foot[k] * (1f - u) + foot[k + 1] * u) * (1f - v) + (foot[k + footWide] * (1f - u) + foot[k + footWide + 1] * u) * v;
+            return d - (Math.Abs(i - ci) + Math.Abs(j - cj)) * footCell;
+        }
+
         /// <summary>How hard the rock of the coast is here, ≈ −0.7…0.7 (slow noise; relative coordinates): above 0 the
         /// coast is a cliff and stands out, below 0 it is a beach in a bay.</summary>
         float Hardness(float rx, float rz)
@@ -382,6 +410,7 @@ namespace SailingGame.MapGen
         public void MeasureExtent()
         {
             if (type == IslandArchetype.Mainland) { extent = (mainHalfLen + mainDepth) * 1.6f; return; }   // the stamp covers the whole edge
+            if (foot != null) { extent = footReach; return; }
             extent = 0f;
             float guess = BoundRadius, step = Math.Max(radius * 0.02f, 4f);
             float max = 0f;

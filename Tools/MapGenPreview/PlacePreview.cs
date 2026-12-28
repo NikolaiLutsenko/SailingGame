@@ -23,7 +23,7 @@ namespace MapGenPreview
             int bad = 0;
             for (int seed = first; seed < first + count; seed++)
             {
-                var w = WorldGenerator.Generate(seed, new WorldSettings());
+                var w = SeabedPreview.World(seed);
                 var made = new Dictionary<int, (MapData map, double s)>();
                 MapData Fresh(int i)
                 {
