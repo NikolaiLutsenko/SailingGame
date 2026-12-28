@@ -644,8 +644,8 @@ def share(h, ports, gates):
 gates_out, cuts_out = {}, [0]
 
 
-def draw(h, wind, plat, mark, seed, path):
-    ports, gates, names, waters = plan(h, wind, plat, mark, seed)
+def relief(h, mark, waters):
+    """The world seen from above: depths by the ships that they bear, the inner sea green, the lagoons violet."""
     stops = [-3400, -2200, -1200, -400, -80, -30, -20, -8.1, -8, -4.6, -4.5, -2, -1.9, 0]
     cols = [(9, 22, 58), (14, 36, 84), (20, 52, 108), (28, 74, 134), (38, 98, 158), (46, 116, 172), (56, 132, 184), (74, 156, 196),
             (104, 186, 204), (128, 204, 204), (166, 220, 196), (190, 226, 190), (240, 222, 160), (246, 230, 172)]
@@ -655,12 +655,18 @@ def draw(h, wind, plat, mark, seed, path):
     im[(mark == mainland.MARSH) & (h > 0)] = (118, 156, 96)
     gy, gx = np.gradient(np.where(h > 0, h * np.where(mark == mainland.LAND, 4.5, 1.3), h * 0.22))
     im *= np.clip(1 + (-gx - gy) * 0.0042, 0.62, 1.35)[..., None]
-    img = Image.new("RGB", (N + 320, N), (250, 247, 236))
-    w = np.repeat(np.repeat(sea_map[0], 2, 0), 2, 1)
+    w = np.repeat(np.repeat(waters, 2, 0), 2, 1)
     wet = h <= 0
     im[(w == 2) & wet] = im[(w == 2) & wet] * 0.72 + np.array([20, 120, 90]) * 0.42      # the inner sea is green, the lesser waters violet
     im[(w > 2) & wet] = im[(w > 2) & wet] * 0.72 + np.array([120, 50, 150]) * 0.42
-    img.paste(Image.fromarray(np.clip(im, 0, 255).astype(np.uint8)))
+    return Image.fromarray(np.clip(im, 0, 255).astype(np.uint8))
+
+
+def draw(h, wind, plat, mark, seed, path):
+    ports, gates, names, waters = plan(h, wind, plat, mark, seed)
+    img = Image.new("RGB", (N + 320, N), (250, 247, 236))
+    mark = mark % 10
+    img.paste(relief(h, mark, sea_map[0]))
     g = ImageDraw.Draw(img)
     font = ImageFont.truetype("segoeui.ttf", 22)
     size = islands(h)
