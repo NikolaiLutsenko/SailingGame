@@ -109,6 +109,16 @@ namespace SailingGame.UI
             return null;
         }
 
+        /// <summary>The new battle window's ships.</summary>
+        internal static ShipSelectWindow.Entry[] All
+        {
+            get
+            {
+                var window = Object.FindAnyObjectByType<ShipSelectWindow>(FindObjectsInactive.Include);
+                return window != null ? window.ships : new ShipSelectWindow.Entry[0];
+            }
+        }
+
         static bool SameClass(Component c, ShipHull hull) =>
             c != null && c.TryGetComponent(out ShipHull h) && h.shipClass == hull.shipClass;
 

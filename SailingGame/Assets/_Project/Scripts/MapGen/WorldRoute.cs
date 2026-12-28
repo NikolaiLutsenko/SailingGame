@@ -11,22 +11,25 @@ namespace SailingGame.MapGen
     public sealed class WorldRoute
     {
         public const float Cell = 100f;
-        const byte Free = 0, Near = 1, Shut = 2, Unseen = 3;
+        const byte Free = 0, Near = 1, Shoal = 2, Shut = 3, Unseen = 4;
         /// <summary>A metre beside the shore costs as many in the open.</summary>
         const float NearCost = 4f;
+        /// <summary>A metre over water too shallow for her: only where there is no other way, as into a port she is too deep for.</summary>
+        const float ShoalCost = 40f;
 
         readonly int n;
         readonly byte[] cells;
-        // squares of Wide × Wide cells: 0 — a ship can pass there, 1 — only beside a shore, 2 — not at all
+        // squares of Wide × Wide cells: the best of them
         const int Wide = 4;
         readonly int m;
         readonly byte[] wide;
-        readonly bool[] east, north;   // a ship can go over to the next square
+        readonly byte[] east, north;   // the best cells by which a ship can go over to the next square
         /// <summary>Of the cells looked at in this search: the cost, and the step that led here.</summary>
         readonly Dictionary<int, (float cost, byte from)> seen = new Dictionary<int, (float, byte)>();
         static readonly int[] StepX = { 1, -1, 0, 0, 1, 1, -1, -1 }, StepY = { 0, 0, 1, -1, 1, -1, 1, -1 };
 
-        public WorldRoute(WorldData w)
+        /// <param name="depth">she grounds in water shallower than this, m (ShipCollisions.SafeDepth); 0 — nowhere</param>
+        public WorldRoute(WorldData w, float depth = 0f)
         {
             n = (int)Math.Ceiling(w.size / Cell);
             cells = new byte[n * n];
@@ -80,6 +83,16 @@ namespace SailingGame.MapGen
                 for (int s = 0; s < 8; s++)
                     if (land[k + StepX[s] + StepY[s] * n] != 0) { cells[k] = Near; break; }
             }
+            if (depth > 0f && WorldFloor.Of(w) is WorldFloor floor)
+            {
+                float by = floor.n / (float)n;
+                System.Threading.Tasks.Parallel.For(0, n, MapThreads.Options, y =>
+                {
+                    for (int x = 0; x < n; x++)
+                        if (cells[y * n + x] < Shoal && floor.At((x + 0.5f) * by, (y + 0.5f) * by, out float water, out _, out _) && water < depth) cells[y * n + x] = Shoal;
+                });
+                OneSea();
+            }
             m = (n + Wide - 1) / Wide;
             wide = new byte[m * m];
             Array.Fill(wide, Shut);
@@ -88,15 +101,97 @@ namespace SailingGame.MapGen
                 int q = k / n / Wide * m + k % n / Wide;
                 if (cells[k] < wide[q]) wide[q] = cells[k];
             }
-            east = new bool[m * m];
-            north = new bool[m * m];
+            east = new byte[m * m];
+            north = new byte[m * m];
+            Array.Fill(east, Shut);
+            Array.Fill(north, Shut);
             for (int k = 0; k < cells.Length; k++)
             {
                 if (cells[k] >= Shut) continue;   // (the map's rim is shut: the neighbours are there)
                 int x = k % n, y = k / n, q = y / Wide * m + x / Wide;
-                if (x % Wide == Wide - 1 && cells[k + 1] < Shut) east[q] = true;
-                if (y % Wide == Wide - 1 && cells[k + n] < Shut) north[q] = true;
+                if (x % Wide == Wide - 1) east[q] = Math.Min(east[q], Math.Max(cells[k], cells[k + 1]));
+                if (y % Wide == Wide - 1) north[q] = Math.Min(north[q], Math.Max(cells[k], cells[k + n]));
             }
+        }
+
+        /// <summary>The largest water she is afloat in stays; the pools among the shoals count as shoals. So in what stays there is
+        /// a way from anywhere to anywhere, and the search never looks among the shoals.</summary>
+        void OneSea()
+        {
+            const byte Seen = 16;
+            var line = new int[cells.Length];
+            int Fill(int from, Func<byte, bool> suits, Func<byte, byte> made)
+            {
+                int put = 0, got = 0;
+                line[put++] = from;
+                cells[from] = made(cells[from]);
+                while (got < put)
+                {
+                    int k = line[got++];
+                    for (int s = 0; s < 4; s++)
+                    {
+                        int o = k + StepX[s] + StepY[s] * n;   // (the map's rim is shut)
+                        if (!suits(cells[o])) continue;
+                        cells[o] = made(cells[o]);
+                        line[put++] = o;
+                    }
+                }
+                return put;
+            }
+            int best = -1, most = 0;
+            for (int k = 0; k < cells.Length; k++)
+            {
+                if (cells[k] >= Shoal) continue;
+                int size = Fill(k, c => c < Shoal, c => (byte)(c | Seen));
+                if (size > most) { most = size; best = k; }
+            }
+            if (best >= 0) Fill(best, c => (c & Seen) != 0, c => (byte)(c & ~Seen));
+            for (int k = 0; k < cells.Length; k++) if ((cells[k] & Seen) != 0) cells[k] = Shoal;
+        }
+
+        /// <summary>Out of the shoals by the least of them: the cells from this one to the first of the open water, or to
+        /// <paramref name="other"/> if that is nearer. Null: there is no way out.</summary>
+        List<int> Out(int from, int other)
+        {
+            seen.Clear();
+            var heap = new Heap();
+            seen[from] = (0f, 0);
+            heap.Push(0f, from, 0f);
+            while (heap.Count > 0)
+            {
+                heap.Pop(out int k, out float was);
+                if (was > seen[k].cost) continue;
+                if (cells[k] < Shoal || k == other)
+                {
+                    var way = new List<int> { k };
+                    while (k != from) { int s = seen[k].from; way.Add(k -= StepX[s] + StepY[s] * n); }
+                    way.Reverse();
+                    return way;
+                }
+                for (int s = 0; s < 8; s++)
+                {
+                    int o = k + StepX[s] + StepY[s] * n;
+                    if (cells[o] >= Shut || s >= 4 && (cells[k + StepX[s]] >= Shut || cells[k + StepY[s] * n] >= Shut)) continue;
+                    float c = was + (s < 4 ? 1f : 1.41421356f);
+                    if (seen.TryGetValue(o, out var old) && old.cost <= c) continue;
+                    seen[o] = (c, (byte)s);
+                    heap.Push(c, o, c);
+                }
+            }
+            return null;
+        }
+
+        /// <summary>How much of a way goes over water too shallow for her, m.</summary>
+        public float OverShoals(List<(float x, float z)> way)
+        {
+            double sum = 0;
+            for (int i = 1; i < way.Count; i++)
+                WorldRaster.Walk(G(way[i - 1].x), G(way[i - 1].z), G(way[i].x), G(way[i].z), (x, y, length) =>
+                {
+                    if (x >= 0 && y >= 0 && x < n && y < n && cells[y * n + x] == Shoal) sum += length;
+                    return true;
+                });
+            return (float)(sum * Cell);
         }
 
         double G(double world) => world / Cell + n * 0.5;
@@ -109,10 +204,12 @@ namespace SailingGame.MapGen
         }
 
         /// <summary>The point itself if a ship can be there, or the nearest place where she can.</summary>
-        public (float x, float z) Water(float x, float z)
+        /// <param name="afloat">nor on a shoal of hers</param>
+        public (float x, float z) Water(float x, float z, bool afloat = false)
         {
+            byte bar = afloat ? Shoal : Shut;
             int k = Index(x, z);
-            if (k >= 0 && cells[k] < Shut) return (x, z);
+            if (k >= 0 && cells[k] < bar) return (x, z);
             int ci = Math.Min(n - 1, Math.Max(0, (int)Math.Floor(G(x)))), cj = Math.Min(n - 1, Math.Max(0, (int)Math.Floor(G(z))));
             double best = double.MaxValue;
             int at = -1;
@@ -120,7 +217,7 @@ namespace SailingGame.MapGen
                 for (int j = Math.Max(0, cj - r); j <= Math.Min(n - 1, cj + r); j++)
                     for (int i = ci - r; i <= ci + r; i += Math.Abs(j - cj) == r ? 1 : 2 * r)
                     {
-                        if (i < 0 || i >= n || cells[j * n + i] >= Shut) continue;
+                        if (i < 0 || i >= n || cells[j * n + i] >= bar) continue;
                         double d = (double)(i - ci) * (i - ci) + (double)(j - cj) * (j - cj);
                         if (d < best) { best = d; at = j * n + i; }
                     }
@@ -129,21 +226,30 @@ namespace SailingGame.MapGen
 
         /// <summary>The way from one point to another, both ends included; an end no ship can be at is moved by
         /// <see cref="Water"/>. Null: there is no way.</summary>
-        public List<(float x, float z)> Find(float x0, float z0, float x1, float z1)
+        /// <param name="open">she is to stop in the open sea, not in a port: never on a shoal of hers</param>
+        public List<(float x, float z)> Find(float x0, float z0, float x1, float z1, bool open = false)
         {
             var a = Water(x0, z0);
-            var b = Water(x1, z1);
+            var b = Water(x1, z1, open);
             var way = new List<(float x, float z)> { a };
-            if (Line(a, b, out float direct, out bool open) && open) { way.Add(b); return way; }
+            if (Line(a, b, out float direct, out bool clear) && clear) { way.Add(b); return way; }
             int start = Index(a.x, a.z), goal = Index(b.x, b.z);
-            if (!Search(start, goal)) return null;
-            var back = new List<(float x, float z)> { b };
-            for (int k = goal; ; k -= StepX[seen[k].from] + StepY[seen[k].from] * n)
+            var leave = Out(start, goal);
+            if (leave == null) return null;
+            foreach (int k in leave) way.Add((W(k % n), W(k / n)));
+            start = leave[leave.Count - 1];
+            if (start != goal)
             {
-                back.Add((W(k % n), W(k / n)));
-                if (k == start) break;
+                var come = Out(goal, start);
+                if (come == null) return null;
+                come.Reverse();
+                if (!Search(start, come[0])) return null;
+                var back = new List<int>();
+                for (int k = come[0]; k != start; k -= StepX[seen[k].from] + StepY[seen[k].from] * n) back.Add(k);
+                for (int i = back.Count - 1; i >= 0; i--) way.Add((W(back[i] % n), W(back[i] / n)));
+                for (int i = 1; i < come.Count; i++) way.Add((W(come[i] % n), W(come[i] / n)));
             }
-            for (int i = back.Count - 1; i >= 0; i--) way.Add(back[i]);
+            way.Add(b);
             // straight wherever a straight line is no dearer than the steps; twice: the first pass stops at every bend
             return Straighten(Straighten(way));
         }
@@ -171,9 +277,10 @@ namespace SailingGame.MapGen
                 for (int s = 0; s < 8; s++)
                 {
                     int a = x + StepX[s], b = y + StepY[s], o = b * m + a;
-                    if (a < 0 || b < 0 || a >= m || b >= m || wide[o] >= Shut) continue;
-                    if (s < 4 ? !Side(k, s) : !(Side(k, StepX[s] > 0 ? 0 : 1) && Side(k + StepX[s], StepY[s] > 0 ? 2 : 3)
-                                             || Side(k, StepY[s] > 0 ? 2 : 3) && Side(k + StepY[s] * m, StepX[s] > 0 ? 0 : 1))) continue;
+                    if (a < 0 || b < 0 || a >= m || b >= m || wide[o] >= Shoal) continue;
+                    byte side = s < 4 ? Side(k, s) : Math.Min(Math.Max(Side(k, StepX[s] > 0 ? 0 : 1), Side(k + StepX[s], StepY[s] > 0 ? 2 : 3)),
+                                                              Math.Max(Side(k, StepY[s] > 0 ? 2 : 3), Side(k + StepY[s] * m, StepX[s] > 0 ? 0 : 1)));
+                    if (side >= Shoal) continue;
                     float c = was + (s < 4 ? 1f : 1.41421356f) * Wide * 0.5f * (Price(wide[k]) + Price(wide[o]));
                     if (c >= d[o]) continue;
                     d[o] = c;
@@ -182,7 +289,7 @@ namespace SailingGame.MapGen
             }
             return d;
 
-            bool Side(int k, int s) => s == 0 ? east[k] : s == 1 ? east[k - 1] : s == 2 ? north[k] : north[k - m];
+            byte Side(int k, int s) => s == 0 ? east[k] : s == 1 ? east[k - 1] : s == 2 ? north[k] : north[k - m];
         }
 
         bool Search(int start, int goal)
@@ -200,8 +307,8 @@ namespace SailingGame.MapGen
                 for (int s = 0; s < 8; s++)
                 {
                     int o = k + StepX[s] + StepY[s] * n;
-                    if (cells[o] >= Shut) continue;
-                    if (s >= 4 && (cells[k + StepX[s]] >= Shut || cells[k + StepY[s] * n] >= Shut)) continue;   // not over a corner of land
+                    if (cells[o] >= Shoal) continue;
+                    if (s >= 4 && (cells[k + StepX[s]] >= Shoal || cells[k + StepY[s] * n] >= Shoal)) continue;   // not over a corner of land
                     float c = was + (s < 4 ? 1f : 1.41421356f) * 0.5f * (Price(cells[k]) + Price(cells[o]));
                     if (seen.TryGetValue(o, out var old) && old.cost <= c + 0.5f) continue;   // (not again for next to nothing)
                     seen[o] = (c, (byte)s);
@@ -223,7 +330,7 @@ namespace SailingGame.MapGen
             }
         }
 
-        static float Price(byte cell) => cell == Near ? NearCost : 1f;
+        static float Price(byte cell) => cell == Free ? 1f : cell == Near ? NearCost : ShoalCost;
 
         /// <summary>The price of a straight line; false: it crosses land. Open: it keeps off the shore all the way.</summary>
         bool Line((float x, float z) a, (float x, float z) b, out float price, out bool open)
@@ -235,7 +342,7 @@ namespace SailingGame.MapGen
                 if (x < 0 || y < 0 || x >= n || y >= n) return false;
                 byte c = cells[y * n + x];
                 if (c >= Shut) return false;
-                if (c == Near) clear = false;
+                if (c != Free) clear = false;
                 sum += length * Price(c);
                 return true;
             });

@@ -123,7 +123,7 @@ namespace SailingGame.UI
         const float WideRadius = 3500f;   // m: so far the window nearly always reaches; past it the shoals are a guess, not to sail by (the user, 2026-12-27)
 
         Transform shoalsFor;
-        bool shoalsDeep;
+        float shoalsTo;
         SailingGame.MapGen.MapData beyondFor;
         Color beyondIce;
 
@@ -189,10 +189,9 @@ namespace SailingGame.UI
                 {
                     shoalsFor = player;
                     var hull = player != null ? player.GetComponentInParent<ShipHull>() : null;
-                    float deep = ShipCollisions.Instance != null ? ShipCollisions.Instance.deepDraft : 5f;
-                    shoalsDeep = hull != null && hull.Draft >= deep;
+                    shoalsTo = hull != null ? ShipCollisions.SafeDepth(hull) : 0f;
                 }
-                map.ShowShoals(shoalsDeep);
+                map.ShowShoals(shoalsTo);
                 float mapSize = map.Map.size;
                 bool wide = Wide(map);
                 float cu = (center.x - map.Offset.x - map.Map.origin) / mapSize;

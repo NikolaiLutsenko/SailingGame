@@ -66,7 +66,7 @@ namespace SailingGame.UI
         }
         readonly List<Stop> stops = new List<Stop>();   // still ahead
         readonly List<(Vector2 to, Port port)> orders = new List<(Vector2, Port)>();   // not plotted yet
-        Task<List<(float x, float z)>> plotting;
+        Task<(List<(float x, float z)> way, float shoals)> plotting;
         Port plottingTo;
         bool stale;
         int speed;
@@ -129,9 +129,26 @@ namespace SailingGame.UI
                 var kept = CareerChartFile.Read(shared.Result.FileOf(w), FineSize, out var r);
                 return kept != null ? (kept, r, FineSize) : (WorldMapPainter.Chart(w, QuickSize, QuickSize / 2, shared.Result.engravings, out r), r, QuickSize);
             });
-            charting = Task.Run(() => new WorldRoute(w));
+            charting = Chart();
             cx = (float)career.x;
             cz = (float)career.z;
+        }
+
+        /// <summary>The sea as it is for the active ship: her shoals by her draught.</summary>
+        Task<WorldRoute> Chart()
+        {
+            var w = world;
+            var ship = ShipCard.Find(career.ActiveShip.shipClass)?.player;
+            var hull = ship != null ? ship.GetComponent<ShipHull>() : null;
+            float depth = hull != null ? ShipCollisions.SafeDepth(hull) : 0f;
+            return Task.Run(() => new WorldRoute(w, depth));
+        }
+
+        /// <summary>The career has another ship: the old one's course is over, the next waits for the new one's shoals.</summary>
+        internal void ShipChanged()
+        {
+            Forget();
+            charting = Chart();
         }
 
         public void Dispose()
@@ -660,8 +677,14 @@ namespace SailingGame.UI
                 var done = plotting;
                 plotting = null;
                 if (done.IsFaulted) Debug.LogException(done.Exception);
-                if (!stale) Take(done.IsFaulted ? null : done.Result);
+                if (!stale) Take(done.IsFaulted ? null : done.Result.way, done.IsFaulted ? 0f : done.Result.shoals);
                 stale = false;
+            }
+            if (charting != null)
+            {
+                if (!charting.IsCompleted) return;
+                if (charting.IsFaulted) Debug.LogException(charting.Exception); else sea = charting.Result;
+                charting = null;
             }
             if (plotting != null || orders.Count == 0) return;
             var (to, port) = orders[0];
@@ -670,13 +693,21 @@ namespace SailingGame.UI
             float x = (float)career.x, z = (float)career.z;
             if (way != null) (x, z) = way[way.Count - 1];
             var route = sea;
-            plotting = Task.Run(() => route.Find(x, z, to.x, to.y));
+            plotting = Task.Run(() =>
+            {
+                var found = route.Find(x, z, to.x, to.y, open: port == null);
+                return (found, found != null ? route.OverShoals(found) : 0f);
+            });
         }
 
+        /// <summary>So much of a course over shoals is told of, m.</summary>
+        const float ShoalsTold = 300f;
+
         /// <summary>A plotted course: the way itself, or its next leg.</summary>
-        void Take(List<(float x, float z)> found)
+        void Take(List<(float x, float z)> found, float shoals)
         {
             if (found == null) { note = "Туди не дістатися"; return; }
+            if (shoals > ShoalsTold) note = $"Частина шляху — {shoals / 1000f:0.0} км — мілка для цього корабля";
             float length = 0f;
             if (way == null)   // from where she is now
             {

@@ -79,10 +79,8 @@ namespace SailingGame.Ship
         [Header("Sea floor: land, shoal, deep water (M16.5, M16.6)")]
         [Tooltip("Ground shallower than this below the sea is land: every ship strikes it (M16.5), m")]
         public float landDepth = 1f;
-        [Tooltip("Water shallower than this (and deeper than landDepth) is a shoal: big ships ground on it (M16.6), m")]
-        public float shoalDepth = 8.5f;
-        [Tooltip("A ship drawing this much or more is big: deep water only (Victory 6.6 m, Trinidad 7.8 m; the frigate 3.1 m goes on shoals), m")]
-        public float deepDraft = 5f;
+        /// <summary>A ship grounds in water less than this deeper than she draws (M16.6; by each one's own draught — the user, 2026-12-28), m.</summary>
+        public const float KeelRoom = 0.5f;
 
         [Header("Shore: islands (M16.5)")]
         [Tooltip("Points along the keel tested against the ground")]
@@ -187,10 +185,8 @@ namespace SailingGame.Ship
         }
         public static event Action<ShoalEvent> Shoal;
 
-        /// <summary>Is this ship big — deep water only (M16.6)?</summary>
-        public bool DeepDraft(ShipHull h) => h != null && h.Draft >= deepDraft;
-        /// <summary>Least water this ship wants under her (the land's edge for small ships, the shoal's for big ones), m.</summary>
-        public float SafeDepth(ShipHull h) => DeepDraft(h) ? shoalDepth : landDepth;
+        /// <summary>She grounds in water shallower than this, by her own draught (M16.6), m.</summary>
+        public static float SafeDepth(ShipHull h) => h != null ? Mathf.Max(1f, h.Draft + KeelRoom) : 1f;
 
         /// <summary>Two ships touching now (for the grinding sound): a point between them and how fast they slide; b null — the ground.</summary>
         public struct Touch { public ShipTeam a, b; public Vector3 point; public float slide; public bool keel; }   // keel: dragging over a shoal
@@ -619,11 +615,11 @@ namespace SailingGame.Ship
         /// <summary>
         /// The ship's bottom against the islands' ground (M16.5, M16.6): points along the keel and both bilges, moving with
         /// her heel and pitch, over the terrain. Three kinds of sea floor: land (shallower than landDepth), shoal (to
-        /// shoalDepth), deep water. Land every ship strikes: the deepest point over it is the contact (her bottom counts no
-        /// deeper than landDepth — the hull is struck at the land's edge, a frigate goes over any shoal); its normal is the
+        /// her SafeDepth), deep water. Land every ship strikes: the deepest point over it is the contact (her bottom counts no
+        /// deeper than landDepth — the hull is struck at the land's edge); its normal is the
         /// ground's slope, level (downhill, out to deep water). The ground doesn't move: an impulse stops her way into it (a
         /// little below the waterline, so she pitches and heels with the blow), friction drags along it, and she is pushed
-        /// back off along the slope; a blow at minShoreSpeed or more does damage (<see cref="ShoreBlow"/>). A big ship's keel
+        /// back off along the slope; a blow at minShoreSpeed or more does damage (<see cref="ShoreBlow"/>). A keel
         /// over a shoal: <see cref="OnShoal"/>.
         /// </summary>
         void Shore(Outline o, SailingGame.World.IslandMap map)
@@ -632,7 +628,7 @@ namespace SailingGame.Ship
             var t = h.transform;
             int nk = Mathf.Max(keelPoints, 2), nb = Mathf.Max(bilgePoints, 2);
             float bilgeY = h.keelY + bilgeRise * (h.waterlineY - h.keelY);
-            float floorY = -Mathf.Max(landDepth, 0f);
+            float floorY = -Mathf.Max(landDepth, 0f), afloat = SafeDepth(h);
             float best = 0f;
             int shoalN = 0;
             Vector3 at = default, gn = Vector3.up, shoalAt = default;
@@ -649,12 +645,12 @@ namespace SailingGame.Ship
                 }
                 Vector3 w = t.TransformPoint(local);
                 if (!map.SurfaceAt(w, out float gy, out Vector3 nrm, out _)) continue;
-                if (i < nk && -gy < shoalDepth) { shoalN++; shoalAt = w; }
+                if (i < nk && -gy < afloat) { shoalN++; shoalAt = w; }
                 float d = gy - Mathf.Max(w.y, floorY);
                 if (d <= best) continue;
                 best = d; at = w; gn = nrm;
             }
-            OnShoal(o, DeepDraft(h) ? shoalN / (float)nk : 0f, shoalAt);
+            OnShoal(o, shoalN / (float)nk, shoalAt);
             if (best <= 0f) return;
             o.ship.Helm?.SetAground(at);
 

@@ -134,7 +134,7 @@ namespace MapGenPreview
                         const int small = 384, hud = 1024;
                         var mtiles = new Image[mc];
                         var dtiles = new Image[mc];   // v16: the same with the shoals marked, as a big ship sees it
-                        float shoal = SailingGame.World.MapMinimap.ShoalDepth;
+                        float shoal = 8.1f;
                         Parallel.For(0, mc, q =>
                         {
                             var m = ArchipelagoGenerator.Generate(ms + q, settings);

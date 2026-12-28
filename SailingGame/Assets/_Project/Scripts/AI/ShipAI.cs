@@ -150,8 +150,6 @@ namespace SailingGame.AI
         public float feintMaxRange = 300f;
         [Tooltip("Rig this low (SailPower), he can't run: no retreat, he fights where he lies (2026-12-09)")]
         public float cantRunRig = 0.2f;
-        [Tooltip("A ship drawing little (a frigate: only the land's edge stops her) keeps this much more water under her than she needs, m (2026-12-11, M6.13: frigates struck the shore 6x as often as ships of the line)")]
-        public float smallShipShoreMargin = 2f;
         [Tooltip("A side loaded longer than this, s, waits for less convergence: convergePatienceDecay of bloom more each second (2026-12-09)")]
         public float convergePatienceAfter = 8f;
         public float convergePatienceDecay = 0.03f;
@@ -995,7 +993,7 @@ namespace SailingGame.AI
             var map = SailingGame.World.IslandMap.Instance;
             var col = ShipCollisions.Instance;
             if (map == null || map.Map == null || col == null || hull == null) return true;
-            return !map.NavGroundAt(point, out float g) || col.SafeDepth(hull) + Cap.ShoreMargin + g <= 0f;
+            return !map.NavGroundAt(point, out float g) || ShipCollisions.SafeDepth(hull) + Cap.ShoreMargin + g <= 0f;
         }
 
         float HerAground()
@@ -5468,7 +5466,7 @@ namespace SailingGame.AI
             if (heldShore)
             {
                 heldSight = ShoreSightNow;
-                heldNeed = col.SafeDepth(hull) + Cap.ShoreMargin + (col.DeepDraft(hull) ? 0f : smallShipShoreMargin);
+                heldNeed = ShipCollisions.SafeDepth(hull) + Cap.ShoreMargin;
                 heldGuardTime = ShoreGuardTime;
             }
             heldWorth = target != null && wind != null;
@@ -5888,8 +5886,8 @@ namespace SailingGame.AI
 
         /// <summary>
         /// 0..1.3: how much of this heading, within his sight (Captain.ShoreSight, seconds of way), runs over water he
-        /// mustn't take her into: a big ship — a shoal (ShipCollisions.SafeDepth: shoalDepth), a small one — only the land's
-        /// edge (landDepth); + his margin (Captain.ShoreMargin). The island map's ground along three lines (the keel's and
+        /// mustn't take her into: water too shallow for her own draught (ShipCollisions.SafeDepth)
+        /// + his margin (Captain.ShoreMargin). The island map's ground along three lines (the keel's and
         /// either side, a little wider than the hull), from where the bow would be: the nearer, the more it counts (an
         /// average, so on a shoal already the heading out of it soonest is the best). firstT: the time to the first such
         /// water, -1 if none.
@@ -5930,7 +5928,7 @@ namespace SailingGame.AI
             if (map == null || map.Map == null || hull == null || col == null) return 0f;
             bool held = headingsHeld && heldShore;
             float sight = held ? heldSight : ShoreSightNow;
-            float need = held ? heldNeed : col.SafeDepth(hull) + Cap.ShoreMargin + (col.DeepDraft(hull) ? 0f : smallShipShoreMargin);
+            float need = held ? heldNeed : ShipCollisions.SafeDepth(hull) + Cap.ShoreMargin;
             float half = hull.Length * 0.5f, beam = 0.12f * hull.Length + 4f;
             float v = Mathf.Max(speed, 2.5f);
             // v39 (2026-12-11, the user: look further the faster she goes): × 1 at 6 m/s … × 1.35 at 12 m/s. Run
@@ -5994,7 +5992,7 @@ namespace SailingGame.AI
             var map = SailingGame.World.IslandMap.Instance;
             var col = ShipCollisions.Instance;
             if (map == null || map.Map == null || hull == null || col == null) return 0f;
-            float need = col.SafeDepth(hull) + Cap.ShoreMargin + (col.DeepDraft(hull) ? 0f : smallShipShoreMargin);
+            float need = ShipCollisions.SafeDepth(hull) + Cap.ShoreMargin;
             float half = hull.Length * 0.5f, beam = 0.12f * hull.Length + 4f, len = 2f * hull.Length;
             float step = Mathf.Max(map.NavCell > 0f ? 0.8f * map.NavCell : 10f, 4f);
             Vector3 pos = transform.position, side = Vector3.Cross(Vector3.up, dir) * beam;
@@ -6015,13 +6013,15 @@ namespace SailingGame.AI
             return any ? sum / Mathf.Max(weights, 1e-3f) + 0.3f : 0f;
         }
 
+        /// <summary>She must draw this much more than we, m: less, and there is hardly any water for us alone.</summary>
+        const float RefugeDraft = 1.5f;
         /// <summary>We draw little and she much (a frigate and a ship of the line): there is water we can go and she can't (M6.13).</summary>
         bool ShoalEscape
         {
             get
             {
                 var col = ShipCollisions.Instance;
-                return col != null && target != null && hull != null && target.Hull != null && col.DeepDraft(target.Hull) && !col.DeepDraft(hull)
+                return col != null && target != null && hull != null && target.Hull != null && target.Hull.Draft - hull.Draft >= RefugeDraft
                        && SailingGame.World.IslandMap.Instance != null && SailingGame.World.IslandMap.Instance.Map != null;
             }
         }
@@ -6032,7 +6032,7 @@ namespace SailingGame.AI
             var map = SailingGame.World.IslandMap.Instance;
             var col = ShipCollisions.Instance;
             if (map == null || col == null || hull == null || !map.NavGroundAt(p, out float g)) return false;
-            return -g >= col.SafeDepth(hull) + Cap.ShoreMargin + smallShipShoreMargin && -g < col.shoalDepth - 0.5f;
+            return target != null && -g >= ShipCollisions.SafeDepth(hull) + Cap.ShoreMargin && -g < ShipCollisions.SafeDepth(target.Hull) - 0.5f;
         }
 
         /// <summary>0..1: how much of this heading, within his sight, runs over such water (the nearer, the more it counts).</summary>
@@ -6083,7 +6083,7 @@ namespace SailingGame.AI
                     if (cost >= bestCost || !RefugeWater(c)) continue;
                     bool wide = true;
                     for (int q = 0; q < 4 && wide; q++)
-                        wide = map.NavGroundAt(c + Dir(q * 90f) * 25f, out float g) && -g < col.shoalDepth;
+                        wide = map.NavGroundAt(c + Dir(q * 90f) * 25f, out float g) && -g < ShipCollisions.SafeDepth(target.Hull);
                     if (!wide || !ClearWay(pos, c)) continue;
                     bestCost = cost; refugeAt = c; refugeFound = true;
                 }
@@ -6105,7 +6105,7 @@ namespace SailingGame.AI
         {
             var map = SailingGame.World.IslandMap.Instance;
             var col = ShipCollisions.Instance;
-            float need = col.SafeDepth(hull) + Cap.ShoreMargin, len = Flat(to - from).magnitude;
+            float need = ShipCollisions.SafeDepth(hull) + Cap.ShoreMargin, len = Flat(to - from).magnitude;
             float step = Mathf.Max(map.NavCell > 0f ? 0.8f * map.NavCell : 10f, 4f);
             for (float d = 0f; d <= len; d += step)
                 if (map.NavGroundAt(Vector3.Lerp(from, to, d / Mathf.Max(len, 1f)), out float g) && -g < need) return false;

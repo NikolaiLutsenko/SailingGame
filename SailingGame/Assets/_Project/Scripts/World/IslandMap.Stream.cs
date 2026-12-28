@@ -63,7 +63,7 @@ namespace SailingGame.World
             public LandSkin.Cloth cloth;
             public float[] zoneLong, zoneShort, navNear, navFar;
             public float waveTop;
-            public bool deep;   // the chart with the shoals marked
+            public float marked;   // the chart with the shoals marked
             public int navBlocks;
             public IslandFlora.Prepared flora;
             // main thread
@@ -199,7 +199,7 @@ namespace SailingGame.World
             OceanFFT.WaveScaleTop = w.waveTop;
             Shader.SetGlobalFloat("_OceanShoalFoam", SeaTune.ShoalFoam);
             spotsDrawn = b.spotsDrawn;
-            hudPlain = b.hudMinimap; hudDeep = b.hudMinimapDeep; hudShowsDeep = w.deep;
+            hudPlain = b.hudMinimap; hudMarked = w.marked;
             tiles.Show(w.sheet, old != null && sailor != null ? sailor.position : (Vector3?)null);
             WearTextures();
             if (Flora != null) Flora.Wear(w.flora, w.offset);
@@ -323,7 +323,14 @@ namespace SailingGame.World
             w.far = far;
             long made2 = clock.ElapsedMilliseconds;
 
-            if (hudShowsDeep && w.b.hudMinimapDeep != null) { w.cloth.chart = w.b.hudMinimapDeep; w.deep = true; }
+            if (hudMarked > 0f)
+            {
+                float depth = hudMarked;
+                var chart = Task.Run(() => { MapThreads.InBackground(cores); return MapMinimap.Pixels(w.b.map, HudMinimapSize, depth); });
+                while (!chart.IsCompleted) yield return Wait;
+                w.cloth.chart = chart.Result;
+                w.marked = depth;
+            }
             w.skin = new LandSkin();
             for (var e = w.skin.Fill(w.cloth, false); e.MoveNext();) yield return null;
             w.land = GroundOf(w);

@@ -106,8 +106,26 @@ namespace SailingGame.UI
             s.Go(Page.Map);
         }
 
+        /// <summary>The paper map is up, with nothing over the way to it.</summary>
+        internal static bool OnMap => instance != null && instance.open && instance.page == Page.Map && instance.map != null && instance.map.Ready && instance.resuming < 0f;
+
+        /// <summary>F11: another ship for this career. Up close she goes to the map first: the scene has the old one.</summary>
+        internal static void ChangeShip(string shipClass)
+        {
+            var career = CareerSaves.Current;
+            if (instance == null || career == null) return;
+            career.ActiveShip.shipClass = shipClass;
+            if (!instance.open) CareerVoyage.ToMap("");
+            CareerVoyage.Unload();
+            if (instance.map == null) return;
+            instance.map.ShipChanged();
+            instance.map.Save();
+            Debug.Log($"[Career] F11: the ship is {shipClass}");
+        }
+
         void HideScene()
         {
+            WeatherOverlay.Close();
             foreach (var b in FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
                 if (b.enabled && (MainMenu.HiddenInMenu(b) || b is CameraControl.ShipCamera)) { b.enabled = false; hidden.Add(b); }
         }
@@ -158,6 +176,7 @@ namespace SailingGame.UI
         void Cover()
         {
             open = false;
+            WeatherOverlay.Close();
             slots = null;
             menuOpen = false;
             resuming = -1f;
@@ -224,6 +243,7 @@ namespace SailingGame.UI
         void Leave()
         {
             SceneCover.Set(false);
+            WeatherOverlay.Close();
             open = false;
             StopWorld();
             slots = null;   // five worlds
@@ -324,6 +344,7 @@ namespace SailingGame.UI
                 return;
             }
             if (SettingsWindow.IsOpen || settingsWere || !PadInput.Cancel()) return;
+            if (WeatherOverlay.IsOpen) { WeatherOverlay.Close(); return; }
             if (page == Page.New) Go(Page.Slots);
             else if (page == Page.Map && map.Ready) MapMenu(!menuOpen);
             else if (page == Page.Map) ToMenu();
@@ -362,7 +383,7 @@ namespace SailingGame.UI
 
             var mouse = Mouse.current;
             Vector2 at = mouse != null ? mouse.position.ReadValue() : new Vector2(-1f, -1f);
-            bool byMouse = mouse != null && !PadInput.UsingPad && !settingsWere;
+            bool byMouse = mouse != null && !PadInput.UsingPad && !settingsWere && !WeatherOverlay.Blocks(at);
             at.y = Screen.height - at.y;
             bool down = byMouse && mouse.leftButton.wasPressedThisFrame, up = byMouse && mouse.leftButton.wasReleasedThisFrame;
             if (down && page == Page.New) typing = nameField.r.Contains(at) ? nameField : seedField.r.Contains(at) ? seedField : null;

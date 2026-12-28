@@ -266,7 +266,7 @@ namespace SailingGame.UI
             career.speed = body != null && !body.isKinematic ? Vector3.Dot(body.linearVelocity, bow) : 0f;
         }
 
-        static void ToMap(string say)
+        internal static void ToMap(string say)
         {
             instance.career.atIsland = false;
             bool saved = CareerSaves.Save();

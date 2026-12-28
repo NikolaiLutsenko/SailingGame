@@ -83,6 +83,7 @@ namespace SailingGame.UI
             {
                 new SettingsPage("Збережені сцени", DrawScenes),
                 new SettingsPage("Бій", (x, y, width) => combat.Draw(x, y, width, pages[selectedPage].Scroll.y), CombatOverlay.PageWidth),
+                new SettingsPage("Кар’єра", DrawCareer),
                 new SettingsPage("Погода", DrawWeather),
                 new SettingsPage("Хмари", DrawClouds),
                 new SettingsPage("Море", DrawSea),
@@ -98,7 +99,7 @@ namespace SailingGame.UI
             if (kb != null && kb.f11Key.wasPressedThisFrame)
             {
                 if (IsOpen) Close();
-                else if (!MainMenu.Wanted && !QuickStart.Busy && !ShipSelectWindow.IsOpen && !SettingsWindow.IsOpen && !StatsWindow.IsOpen &&
+                else if ((!MainMenu.Wanted || CareerScreen.OnMap) && !QuickStart.Busy && !ShipSelectWindow.IsOpen && !SettingsWindow.IsOpen && !StatsWindow.IsOpen &&
                          !BattleSummaryWindow.IsOpen && !ReplayPlayer.ListOpen)
                     Open();
             }
@@ -123,6 +124,31 @@ namespace SailingGame.UI
         {
             IsOpen = true;
             GUIUtility.keyboardControl = 0;
+        }
+
+        const int CareerPage = 2;
+
+        /// <summary>The career's ship changed by hand (#362): on the map at once, up close — back on the map.</summary>
+        float DrawCareer(float x, float y, float width)
+        {
+            var career = CareerScreen.OnMap || CareerVoyage.Active ? Career.CareerSaves.Current : null;
+            if (career == null)
+            {
+                Label(new Rect(x, y, width, Lh), "Лише в кар’єрі.", text, Dim);
+                return y + Lh;
+            }
+            Label(new Rect(x, y, width, Lh), CareerScreen.OnMap ? "Корабель (курс скидається, вибір зберігається)" : "Корабель (вибір повертає на мапу й зберігається)", bold, Color.white);
+            y += Lh + 4f;
+            string chosen = null;
+            foreach (var e in ShipCard.All)
+            {
+                if (e?.player == null || !e.player.TryGetComponent(out Ship.ShipHull hull)) continue;
+                var style = hull.shipClass == career.ActiveShip.shipClass ? lastSlotButton : slotButton;
+                if (PadNav.Button(new Rect(x, y, width, Lh + 4f), $"{e.title}  ·  осадка {hull.Draft:0.0} м, сідає там, де менше {Ship.ShipCollisions.SafeDepth(hull):0.0} м", style)) chosen = hull.shipClass;
+                y += Lh + 8f;
+            }
+            if (chosen != null && chosen != career.ActiveShip.shipClass) CareerScreen.ChangeShip(chosen);
+            return y;
         }
 
         internal static void Close()
@@ -181,11 +207,14 @@ namespace SailingGame.UI
         void DrawPageList(Rect area)
         {
             const float row = Lh + 6f;
+            bool onMap = CareerScreen.OnMap;   // nothing else is there to set
+            if (onMap) selectedPage = CareerPage;
             float innerWidth = area.width - 16f;
             int first = PadNav.Count;
             pageListScroll = GUI.BeginScrollView(area, pageListScroll, new Rect(0f, 0f, innerWidth, pages.Length * row));
             for (int i = 0; i < pages.Length; i++)
             {
+                if (onMap && i != CareerPage) continue;
                 GUI.color = selectedPage == i ? Gold : Color.white;
                 if (PadNav.Button(new Rect(0f, i * row, innerWidth, row - 4f), pages[i].Name, button) && selectedPage != i)
                 {

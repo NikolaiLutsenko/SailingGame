@@ -73,6 +73,27 @@ static class SeabedPreview
                 float shore = MathF.Sqrt(Sq(p.site.x - p.site.anchorX) + Sq(p.site.z - p.site.anchorZ));
                 if (shore > (p.island < 0 ? 12000f : 2000f)) faults.Add($"{p.name} ({p.place}): the anchorage is {shore / 1000f:0.0} km off");
             }
+            // by the ships' own draughts: a port of a size is to be reached by its ships afloat
+            foreach (var (deep, role) in new[] { (8.1f, 3), (5.8f, 2), (3.6f, 1) })
+            {
+                t.Restart();
+                var own = new WorldRoute(w, deep);
+                double ready = t.Elapsed.TotalMilliseconds, longest = 0, sum = 0;
+                int over = 0, count = 0;
+                var told = new List<string>();
+                foreach (var p in w.ports)
+                {
+                    t.Restart();
+                    var way = own.Find(from.anchorX, from.anchorZ, p.site.anchorX, p.site.anchorZ);
+                    longest = Math.Max(longest, t.Elapsed.TotalMilliseconds); sum += t.Elapsed.TotalMilliseconds;
+                    if (way == null) { faults.Add($"no way to {p.name} at {deep} m"); continue; }
+                    if (p.role < role) continue;
+                    count++;
+                    float shoal = own.OverShoals(way);
+                    if (shoal > 1000f) { over++; told.Add($"{p.role}/{p.place} {shoal / 1000f:0.0}"); }
+                }
+                Console.WriteLine($"   draught to {deep} m: grid {ready:0} ms, a way {sum / w.ports.Count:0} ms, longest {longest:0}; ports of role {role}+ over more than 1 km of shoal: {over} of {count}  {string.Join(", ", told)}");
+            }
             var lines = new List<(float x, float z, int who)>();
             foreach (var i in w.islands) foreach (var r in i.outline) Points(r, i.id);
             foreach (var r in w.shores.Prepend(w.mainland)) Points(r, -1);

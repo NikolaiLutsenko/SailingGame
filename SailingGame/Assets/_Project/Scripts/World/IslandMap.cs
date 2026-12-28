@@ -189,9 +189,6 @@ namespace SailingGame.World
             public int needles;   // v18 (#76): samples of the rock detail cut down (TerrainDetail.Despike)
             public Color32[] minimap;
             public Color32[] hudMinimap;
-            // v16: the same two with the shoals a big ship grounds on marked (MapMinimap.ShoalDepth); null on the ice
-            public Color32[] minimapDeep;
-            public Color32[] hudMinimapDeep;
             /// <summary>Water map for the sea shader, RGBA half per map vertex: ground height (m), distance to land (m),
             /// sea-floor brightness (0…1, blurred), 1.</summary>
             public ushort[] water;
@@ -827,9 +824,25 @@ namespace SailingGame.World
         public MapData NextMap => pending != null && pending.Status == TaskStatus.RanToCompletion ? pending.Result.map : null;
         /// <summary>The next map's minimap (<see cref="MinimapSize"/>², row 0 = south); null while it is being made.</summary>
         public Color32[] NextMinimap => pending != null && pending.Status == TaskStatus.RanToCompletion ? pending.Result.minimap : null;
-        /// <summary>v16: the next map's minimap with the shoals a big ship grounds on marked; null while it is being made
-        /// and on the ice (then <see cref="NextMinimap"/> serves).</summary>
-        public Color32[] NextMinimapDeep => pending != null && pending.Status == TaskStatus.RanToCompletion ? pending.Result.minimapDeep : null;
+        Task<Color32[]> nextMarked;
+        Color32[] nextMarkedOf;
+        float nextMarkedTo;
+
+        /// <summary>v16: the next map's minimap with the water shallower than <paramref name="depth"/> marked, m; for a moment the
+        /// plain one, null while the map is being made.</summary>
+        public Color32[] NextMinimapFor(float depth)
+        {
+            var plain = NextMinimap;
+            if (plain == null || depth <= 0f || pending.Result.map == null || pending.Result.map.ice != null) return plain;
+            if (nextMarked == null || nextMarkedOf != plain || nextMarkedTo != depth)
+            {
+                var map = pending.Result.map;
+                nextMarkedOf = plain;
+                nextMarkedTo = depth;
+                nextMarked = Task.Run(() => MapMinimap.Pixels(map, MinimapSize, depth));
+            }
+            return nextMarked.Status == TaskStatus.RanToCompletion ? nextMarked.Result : plain;
+        }
         /// <summary>Making the next map failed (the exception is logged when the battle takes it).</summary>
         public bool NextFailed => pending != null && pending.IsFaulted;
         /// <summary>How far the next map is (0…1) and what is being made now — for the pre-battle window's progress bar.</summary>
@@ -1277,18 +1290,37 @@ namespace SailingGame.World
             Debug.Log($"[Map] seed {lastSeed}: ice made in {b.seconds:F2} s (worker); stages: {b.stages}");
         }
 
-        // v16: the battle minimap's two pictures (plain / shoals marked for a big ship) and which one is shown
-        Color32[] hudPlain, hudDeep;
-        bool hudShowsDeep;
+        // v16: the battle minimap: plain, or with the shoals the player's ship grounds on marked
+        Color32[] hudPlain;
+        float hudMarked;   // the depth marked on the one shown, m; 0: none
+        Task<Color32[]> marking;
+        MapData markingOf;
+        float markingTo;
 
-        /// <summary>v16: the battle minimap marks the shoals for a ship that grounds on them (a draft of
-        /// ShipCollisions.deepDraft or more) and not for one that sails over them. Cheap to call every frame.</summary>
-        public void ShowShoals(bool deepDraft)
+        /// <summary>v16: the battle minimap marks the water shallower than this, m (ShipCollisions.SafeDepth of the player's ship);
+        /// 0: none. The picture is made on a worker and comes a moment later. Cheap to call every frame.</summary>
+        public void ShowShoals(float depth)
         {
-            if (deepDraft == hudShowsDeep || HudMinimap == null) return;
-            var px = deepDraft ? hudDeep : hudPlain;
-            if (px == null) return;
-            hudShowsDeep = deepDraft;
+            if (HudMinimap == null || hudPlain == null || Map == null || Map.ice != null) return;
+            Color32[] px = null;
+            if (marking != null)
+            {
+                if (!marking.IsCompleted) return;
+                if (marking.Status == TaskStatus.RanToCompletion && markingOf == Map && markingTo == depth) px = marking.Result;
+                else if (marking.IsFaulted) { Debug.LogException(marking.Exception); hudMarked = depth; }   // not tried again
+                marking = null;
+                markingOf = null;
+            }
+            if (depth == hudMarked) return;
+            if (depth <= 0f) px = hudPlain;
+            if (px == null)
+            {
+                var map = markingOf = Map;
+                markingTo = depth;
+                marking = Task.Run(() => { MapThreads.InBackground(); return MapMinimap.Pixels(map, HudMinimapSize, depth); });
+                return;
+            }
+            hudMarked = depth;
             if (skin != null) { skin.PutChart(px); return; }
             hudMinimapTex.SetPixels32(px);
             hudMinimapTex.Apply(true, false);
@@ -1297,7 +1329,7 @@ namespace SailingGame.World
         void SetHudMinimap(Built b)
         {
             if (b.hudMinimap == null) return;
-            hudPlain = b.hudMinimap; hudDeep = b.hudMinimapDeep; hudShowsDeep = false;
+            hudPlain = b.hudMinimap; hudMarked = 0f;
             if (hudMinimapTex == null)
                 hudMinimapTex = new Texture2D(HudMinimapSize, HudMinimapSize, TextureFormat.RGBA32, true)
                 {
@@ -1433,8 +1465,6 @@ namespace SailingGame.World
             {
                 b.minimap = MapMinimap.Pixels(map, MinimapSize);
                 b.hudMinimap = MapMinimap.Pixels(map, HudMinimapSize);
-                b.minimapDeep = MapMinimap.Pixels(map, MinimapSize, MapMinimap.ShoalDepth);
-                b.hudMinimapDeep = MapMinimap.Pixels(map, HudMinimapSize, MapMinimap.ShoalDepth);
             }
             MapGenTimes.Mark("minimaps");
             p.Step("Ліс і камені", 0.82f);

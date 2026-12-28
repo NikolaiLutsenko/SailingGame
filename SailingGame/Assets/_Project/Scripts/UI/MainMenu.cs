@@ -387,7 +387,7 @@ namespace SailingGame.UI
 
         internal static bool HiddenInMenu(MonoBehaviour b)
         {
-            if (b is MainMenu || b is CareerScreen || b is ShipSelectWindow || b is SettingsWindow || b is CaptainBuilderWindow || b is ReplayPlayer) return false;
+            if (b is MainMenu || b is CareerScreen || b is ShipSelectWindow || b is SettingsWindow || b is CaptainBuilderWindow || b is ReplayPlayer || b is WeatherOverlay) return false;
             return b.GetType().Namespace == "SailingGame.UI" || b is PlayerShipInput || b is ShipAiming || b is BattleManager;
         }
 

@@ -19,8 +19,6 @@ namespace SailingGame.World
             (20f, 62f, 150f, 184f),     // navigable for all
         };
 
-        /// <summary>Water shallower than this grounds a big ship (ShipCollisions.shoalDepth, MECHANICS.md M16.6), m.</summary>
-        public const float ShoalDepth = 8.5f;
 
         /// <summary>
         /// The colour of the land at a point (0…255 each, before shading). v16: blended between the four map cells
@@ -66,7 +64,7 @@ namespace SailingGame.World
 
         /// <summary>RGBA pixels, row 0 = the south edge (as Texture2D rows go).</summary>
         /// <param name="danger">v16: water shallower than this is hatched and outlined in red — where the player's ship
-        /// grounds (<see cref="ShoalDepth"/> for a big ship); 0 = no marking (a frigate sails over the shoals)</param>
+        /// grounds (ShipCollisions.SafeDepth); 0 = no marking</param>
         public static Color32[] Pixels(MapData m, int px, float danger = 0f)
         {
             int hatch = Math.Max(4, px / 90);

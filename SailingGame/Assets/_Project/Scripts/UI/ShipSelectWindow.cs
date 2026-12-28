@@ -32,14 +32,13 @@ namespace SailingGame.UI
 
         public Entry[] ships = new Entry[0];
 
-        /// <summary>The chosen ship grounds on the shoals (its draft is ShipCollisions.deepDraft or more).</summary>
-        bool PlayerDrawsDeep()
+        /// <summary>The chosen ship grounds in water shallower than this, m; 0: none is chosen.</summary>
+        float PlayerGrounds()
         {
-            if (ships.Length == 0) return false;
+            if (ships.Length == 0) return 0f;
             var me = ships[Mathf.Clamp(playerIndex, 0, ships.Length - 1)];
             var hull = me != null && me.player != null ? me.player.GetComponent<ShipHull>() : null;
-            float deep = ShipCollisions.Instance != null ? ShipCollisions.Instance.deepDraft : 5f;
-            return hull != null && hull.Draft >= deep;
+            return hull != null ? ShipCollisions.SafeDepth(hull) : 0f;
         }
         public BattleManager battle;
         public ShipCamera shipCamera;
@@ -1172,9 +1171,8 @@ namespace SailingGame.UI
             }
 
             // the picture: made on the map's worker thread, here only copied into a texture
-            var px = islands.NextMinimap;
-            // v16: a ship that grounds on the shoals (M16.6) sees them marked on the map
-            if (PlayerDrawsDeep() && islands.NextMinimapDeep != null) px = islands.NextMinimapDeep;
+            // v16: the shoals the chosen ship grounds on (M16.6) are marked
+            var px = islands.NextMinimapFor(PlayerGrounds());
             if (px != null && px != shownPixels && Event.current.type == EventType.Repaint)
             {
                 if (minimap == null)
