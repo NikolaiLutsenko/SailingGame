@@ -59,7 +59,7 @@ namespace SailingGame.MapGen
             };
             var made = new float[list.Length][];
             int most = MapThreads.Options.MaxDegreeOfParallelism;
-            Parallel.For(0, list.Length, new ParallelOptions { MaxDegreeOfParallelism = most < 0 ? 8 : Math.Min(8, most) },
+            Parallel.For(0, list.Length, new ParallelOptions { MaxDegreeOfParallelism = most < 0 ? 8 : Math.Min(8, most), CancellationToken = MapThreads.Options.CancellationToken },
                 k => made[k] = Noise(MapHash.Hash(root, 100, (ulong)k), N, C, list[k].wave, list[k].beta));
             n60 = made[4]; n35 = made[5]; n30 = made[6]; n8 = made[7]; n5 = made[8];
             float[] deep70 = made[9], n120 = made[10], n45 = made[11], bars = made[12], n14 = made[13], n150 = made[14], vale = made[15];

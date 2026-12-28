@@ -372,6 +372,15 @@ namespace SailingGame.MapGen
             return 1f - d;
         }
 
+        /// <summary>1 on land, −1 at sea where the coast's noise cannot reach by <paramref name="margin"/> more, 0 where it must
+        /// be asked (always 0 without a foot). Generator units.</summary>
+        public int Surely(float px, float pz, float margin)
+        {
+            if (foot == null) return 0;
+            float d = Foot(px - x, pz - z), least = 2f * footRough + margin;   // (the two noises are 1.5 rough together at most)
+            return d > least ? 1 : d < -least ? -1 : 0;
+        }
+
         float Foot(float px, float pz)
         {
             int high = foot.Length / footWide;
@@ -479,7 +488,11 @@ namespace SailingGame.MapGen
             var land = new bool[g * g];
             for (int j = 0; j < g; j++)
                 for (int i = 0; i < g; i++)
-                    land[j * g + i] = Shape(x - half + i * step, z - half + j * step) > 0f;
+                {
+                    float px = x - half + i * step, pz = z - half + j * step;
+                    int sure = Surely(px, pz, 0f);
+                    land[j * g + i] = sure != 0 ? sure > 0 : Shape(px, pz) > 0f;
+                }
             var raw = new System.Collections.Generic.List<float>();
             for (int j = 1; j < g - 1; j++)
                 for (int i = 1; i < g - 1; i++)
@@ -826,7 +839,7 @@ namespace SailingGame.MapGen
         }
 
         /// <summary>Rolls shape parameters for an archetype. sizeScale enlarges the island (main island of a map).</summary>
-        public static Island Roll(IslandArchetype type, int id, ulong mapSeed, ThemeProfile theme, float sizeScale = 1f, float baseScale = 1f)
+        public static Island Roll(IslandArchetype type, int id, ulong mapSeed, ThemeProfile theme, float sizeScale = 1f, float baseScale = 1f, bool prepare = true)
         {
             var r = new MapRandom(MapHash.Hash(mapSeed, MapStream.Shape, (ulong)id));
             var isl = new Island
@@ -1251,6 +1264,7 @@ namespace SailingGame.MapGen
                 }
             }
 
+            if (!prepare) return isl;   // the caller changes its shape first
             isl.Prepare();
             isl.MeasureExtent();
             return isl;

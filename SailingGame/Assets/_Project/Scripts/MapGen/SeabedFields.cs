@@ -50,19 +50,24 @@ namespace SailingGame.MapGen
             var im = new float[f * f];
             float span = f * k * cell, power = -(beta + 1f) * 0.5f;
             var rng = new MapRandom(seed);
+            var fall = new double[f / 2 + 1];              // the spectrum, the same to both sides of 0
             for (int i = 0; i < f; i++)
             {
                 float fy = (i <= f / 2 ? i : i - f) / span;
+                for (int j = 0; j <= f / 2; j++)
+                {
+                    float fx = j / span;
+                    fall[j] = Math.Pow(1.0 + (fx * fx + fy * fy) * wave * wave, power);
+                }
                 for (int j = 0; j < f; j++)
                 {
-                    float fx = (j <= f / 2 ? j : j - f) / span;
                     double u = 1.0 - rng.NextFloat() * 0.99999994, v = rng.NextFloat() * 2.0 * Math.PI;
-                    double s = Math.Sqrt(-2.0 * Math.Log(u)) * Math.Pow(1.0 + (fx * fx + fy * fy) * wave * wave, power);
+                    double s = Math.Sqrt(-2.0 * Math.Log(u)) * fall[j <= f / 2 ? j : f - j];
                     re[i * f + j] = (float)(s * Math.Cos(v)); im[i * f + j] = (float)(s * Math.Sin(v));
                 }
             }
             re[0] = im[0] = 0f;
-            Transform(re, im, f);
+            Transform(re, im, f, n / k + 2);
             var z = k == 1 ? Crop(re, f, n) : Draw(re, f, n, k);
             double sum = 0, squares = 0;
             for (int c = 0; c < z.Length; c++) { sum += z[c]; squares += (double)z[c] * z[c]; }
@@ -119,8 +124,9 @@ namespace SailingGame.MapGen
             return t;
         }
 
-        /// <summary>The inverse Fourier transform of a square f × f, in place, without the scale.</summary>
-        static void Transform(float[] re, float[] im, int f)
+        /// <summary>The inverse Fourier transform of a square f × f, in place, without the scale: right in
+        /// the first <paramref name="cols"/> columns and the last, the others are not asked for.</summary>
+        static void Transform(float[] re, float[] im, int f, int cols)
         {
             for (int i = 0; i < f; i++) Line(re, im, i * f, f);
             const int block = 16;
@@ -128,6 +134,7 @@ namespace SailingGame.MapGen
             var bi = new float[f * block];
             for (int j0 = 0; j0 < f; j0 += block)
             {
+                if (j0 >= cols && j0 + block < f) continue;
                 for (int i = 0; i < f; i++)
                     for (int q = 0; q < block; q++) { br[q * f + i] = re[i * f + j0 + q]; bi[q * f + i] = im[i * f + j0 + q]; }
                 for (int q = 0; q < block; q++) Line(br, bi, q * f, f);
@@ -138,6 +145,7 @@ namespace SailingGame.MapGen
 
         static void Line(float[] re, float[] im, int o, int f)
         {
+            float[] cos = SeabedFields.cos, sin = SeabedFields.sin;   // Mono reads statics slowly
             for (int i = 1, j = 0; i < f; i++)
             {
                 int bit = f >> 1;
@@ -302,7 +310,7 @@ namespace SailingGame.MapGen
 
             public Ways(float[] cost, int h, int w, IEnumerable<int> starts)
             {
-                far = new float[h * w]; next = new int[h * w];
+                float[] far = this.far = new float[h * w]; int[] next = this.next = new int[h * w];
                 for (int k = 0; k < far.Length; k++) { far[k] = float.PositiveInfinity; next[k] = -1; }
                 var heap = new Heap(4096);
                 foreach (int s in starts) { far[s] = 0f; heap.Push(s, 0f); }
@@ -312,13 +320,13 @@ namespace SailingGame.MapGen
                     if (done[k]) continue;
                     done[k] = true; order.Add(k);
                     int i = k / w, j = k % w;
-                    for (int di = -1; di <= 1; di++)
-                        for (int dj = -1; dj <= 1; dj++)
+                    int up = i > 0 ? -1 : 0, down = i < h - 1 ? 1 : 0, left = j > 0 ? -1 : 0, right = j < w - 1 ? 1 : 0;
+                    float own = cost[k];
+                    for (int di = up; di <= down; di++)
+                        for (int dj = left, q = k + di * w + left; dj <= right; dj++, q++)
                         {
-                            int a = i + di, b = j + dj;
-                            if (di == 0 && dj == 0 || a < 0 || b < 0 || a >= h || b >= w) continue;
-                            int q = a * w + b;
-                            float e = d + (cost[k] + cost[q]) * (di != 0 && dj != 0 ? 1.414f : 1f);
+                            if (done[q]) continue;
+                            float e = d + (own + cost[q]) * (di != 0 && dj != 0 ? 1.414f : 1f);
                             if (e < far[q]) { far[q] = e; next[q] = k; heap.Push(q, e); }
                         }
                 }

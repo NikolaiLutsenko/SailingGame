@@ -12,6 +12,7 @@ namespace SailingGame.MapGen
     {
         const float Shore = 900f;      // water kept round an island, m: its shoals
         const int Align = 16;          // px: a patch can be halved four times
+        const float FarSea = 1000f;    // the mask where no coast is near
         const float Eroded = 0.8f;     // as FarLand: what erosion leaves of a mountain's height
         const float AtollIslet = 40000f;
 
@@ -86,7 +87,10 @@ namespace SailingGame.MapGen
                 for (int i = 0; i < res; i++)
                 {
                     int q = j * res + i;
-                    mask[q] = i == 0 || j == 0 || i == res - 1 || j == res - 1 ? -1f : isl.LandMask((ox + i * cell) / k, (oz + j * cell) / k, out cliff[q]);
+                    float x = (ox + i * cell) / k, z = (oz + j * cell) / k;
+                    // (the land needs its cliffs everywhere, the sea only as far as their blur below reaches)
+                    bool sea = i == 0 || j == 0 || i == res - 1 || j == res - 1 || isl.Surely(x, z, (3f * cell + 250f) / k) < 0;
+                    mask[q] = sea ? -FarSea : isl.LandMask(x, z, out cliff[q]);
                 }
             });
             bool atoll = p.type == IslandArchetype.Atoll;

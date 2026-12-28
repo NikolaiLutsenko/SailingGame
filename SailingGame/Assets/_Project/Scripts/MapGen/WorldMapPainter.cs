@@ -161,24 +161,31 @@ namespace SailingGame.MapGen
         static byte[] MakeNoise(ulong seed)
         {
             var t = new byte[Noise * Noise];
+            var knots = new float[9][];   // the values between which it goes, by the cell's power of two
+            for (int p = 3; p <= 8; p++)
+            {
+                int m = Noise >> p;
+                knots[p] = new float[m * m];
+                for (int k = 0; k < knots[p].Length; k++) knots[p][k] = (MapHash.Hash(seed ^ (ulong)(1 << p), (ulong)k) >> 40) / 16777216f;
+            }
             Parallel.For(0, Noise, MapThreads.Options, y =>
             {
                 for (int x = 0; x < Noise; x++)
                 {
                     float v = 0f, amp = 0.5f;
-                    for (int cell = 256; cell >= 8; cell /= 2, amp *= 0.6f) v += amp * Value(x, y, cell);
+                    for (int p = 8; p >= 3; p--, amp *= 0.6f) v += amp * Value(x, y, 1 << p, knots[p]);
                     t[y * Noise + x] = (byte)Math.Max(0f, Math.Min(255f, v * 210f));
                 }
             });
             return t;
 
-            float Value(int x, int y, int cell)
+            float Value(int x, int y, int cell, float[] knot)
             {
                 int m = Noise / cell, i = x / cell, j = y / cell;
                 float u = (x % cell) / (float)cell, v = (y % cell) / (float)cell;
                 u = u * u * (3f - 2f * u); v = v * v * (3f - 2f * v);
-                float H(int a, int b) => (MapHash.Hash(seed ^ (ulong)cell, (ulong)((b % m) * m + a % m)) >> 40) / 16777216f;
-                float p = H(i, j) + (H(i + 1, j) - H(i, j)) * u, q = H(i, j + 1) + (H(i + 1, j + 1) - H(i, j + 1)) * u;
+                int l = i % m, r = (i + 1) % m, a = j % m * m, b = (j + 1) % m * m;
+                float p = knot[a + l] + (knot[a + r] - knot[a + l]) * u, q = knot[b + l] + (knot[b + r] - knot[b + l]) * u;
                 return p + (q - p) * v;
             }
         }

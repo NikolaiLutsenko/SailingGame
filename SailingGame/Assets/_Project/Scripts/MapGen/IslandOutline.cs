@@ -25,7 +25,12 @@ namespace SailingGame.MapGen
             var cliff = new float[n];
             for (int j = 1; j < res - 1; j++)
                 for (int i = 1; i < res - 1; i++)
-                    m[j * res + i] = isl.LandMask((i * cell - half) / scale, (j * cell - half) / scale, out cliff[j * res + i]);
+                {
+                    // only the sign matters away from the coast
+                    float x = (i * cell - half) / scale, z = (j * cell - half) / scale;
+                    int sure = isl.Surely(x, z, 3f * cell / scale);
+                    m[j * res + i] = sure != 0 ? sure : isl.LandMask(x, z, out cliff[j * res + i]);
+                }
             for (int q = 0; q < res; q++) m[q] = m[n - 1 - q] = m[q * res] = m[q * res + res - 1] = -1f;
 
             // the terrain generator sinks these too

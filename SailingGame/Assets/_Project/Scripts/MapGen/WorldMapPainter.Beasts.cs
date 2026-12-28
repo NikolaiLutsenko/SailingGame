@@ -99,6 +99,7 @@ namespace SailingGame.MapGen
             int wind = Array.FindIndex(order, e => Of(e.name).kind == "wind");
             if (wind > 0) (order[0], order[wind]) = (order[wind], order[0]);
 
+            var lands = new Lands(w);
             // where each has room among the lands
             float half = w.size * (0.5f - 0.08f);   // off the sheet's worn edge
             var all = new Beast[order.Length];
@@ -155,10 +156,72 @@ namespace SailingGame.MapGen
             bool Free(float x, float z, float hx, float hz)
             {
                 if (Off(rose.x, rose.z) < rose.radius) return false;
-                foreach (var i in w.islands) if (Off(i.x, i.z) < i.radius) return false;
-                if (Inside(w.mainland, x, z)) return false;
-                for (int a = 0; a < w.mainland.Length; a += 2) if (Off(w.mainland[a], w.mainland[a + 1]) < BeastRoom) return false;
-                return true;
+                return lands.Clear(x, z, hx, hz);
+                float Off(float px, float pz) => Dist(Math.Max(0f, Math.Abs(px - x) - hx), Math.Max(0f, Math.Abs(pz - z) - hz));
+            }
+        }
+
+        /// <summary>Where the lands are, by squares: tens of thousands of places are asked about.</summary>
+        sealed class Lands
+        {
+            const float Square = 5000f;
+            readonly int n;
+            readonly float half;
+            readonly WorldData w;
+            readonly List<int>[] isles, coast, rows;   // the islands and the mainland's points by squares, its edges by rows
+            readonly int[] seen;                       // the last question an island was looked at for
+            int asked;
+
+            public Lands(WorldData w)
+            {
+                this.w = w;
+                half = w.size * 0.5f;
+                n = (int)Math.Ceiling(w.size / Square);
+                isles = new List<int>[n * n]; coast = new List<int>[n * n]; rows = new List<int>[n];
+                seen = new int[w.islands.Count];
+                for (int k = 0; k < w.islands.Count; k++)
+                {
+                    var i = w.islands[k];
+                    for (int b = At(i.z - i.radius); b <= At(i.z + i.radius); b++)
+                        for (int a = At(i.x - i.radius); a <= At(i.x + i.radius); a++) (isles[b * n + a] ??= new List<int>()).Add(k);
+                }
+                var m = w.mainland;
+                for (int a = 0, p = m.Length - 2; a < m.Length; p = a, a += 2)
+                {
+                    (coast[At(m[a + 1]) * n + At(m[a])] ??= new List<int>()).Add(a);
+                    for (int b = At(Math.Min(m[a + 1], m[p + 1])); b <= At(Math.Max(m[a + 1], m[p + 1])); b++) (rows[b] ??= new List<int>()).Add(a);
+                }
+            }
+
+            int At(float v) => Math.Max(0, Math.Min(n - 1, (int)((v + half) / Square)));
+
+            /// <summary>No land within this box, nor the mainland's coast near it.</summary>
+            public bool Clear(float x, float z, float hx, float hz)
+            {
+                asked++;
+                var m = w.mainland;
+                for (int b = At(z - hz - BeastRoom); b <= At(z + hz + BeastRoom); b++)
+                    for (int a = At(x - hx - BeastRoom); a <= At(x + hx + BeastRoom); a++)
+                    {
+                        if (isles[b * n + a] is List<int> near)
+                            foreach (int k in near)
+                            {
+                                if (seen[k] == asked) continue;
+                                seen[k] = asked;
+                                var i = w.islands[k];
+                                if (Off(i.x, i.z) < i.radius) return false;
+                            }
+                        if (coast[b * n + a] is List<int> points)
+                            foreach (int k in points) if (Off(m[k], m[k + 1]) < BeastRoom) return false;
+                    }
+                bool inside = false;
+                if (rows[At(z)] is List<int> edges)
+                    foreach (int a in edges)
+                    {
+                        int b = a == 0 ? m.Length - 2 : a - 2;
+                        if (m[a + 1] > z != m[b + 1] > z && x < m[a] + (m[b] - m[a]) * (z - m[a + 1]) / (m[b + 1] - m[a + 1])) inside = !inside;
+                    }
+                return !inside;
                 float Off(float px, float pz) => Dist(Math.Max(0f, Math.Abs(px - x) - hx), Math.Max(0f, Math.Abs(pz - z) - hz));
             }
         }

@@ -476,7 +476,7 @@ namespace SailingGame.UI
             seedField.text = "";
             lastDone = aheadBegun = false;   // the last save's picture, if stopped, after coming back
             int seed = aheadSeed = new System.Random().Next(1, 1000000000);
-            aheadWorld = MakeWorld(seed, MapThreads.Few);
+            aheadWorld = MakeWorld(seed, MapThreads.Half);   // nothing else is made meanwhile, and it is waited for
             Go(Page.New);
             Listen(Keyboard.current);
         }

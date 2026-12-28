@@ -93,8 +93,9 @@ namespace SailingGame.MapGen
         /// </summary>
         public Island CreateIsland()
         {
-            var isl = Island.Roll(type, 0, seed, Themes[(int)theme], sizeScale, sizeScale);
-            if (foot != null && foot.Length > 0) { Stand(isl); return isl; }
+            bool stands = foot != null && foot.Length > 0;
+            var isl = Island.Roll(type, 0, seed, Themes[(int)theme], sizeScale, sizeScale, !stands);
+            if (stands) { Stand(isl); return isl; }
             float turn = angle - isl.angle;
             isl.angle = angle;
             isl.channelAng += turn;

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using static SailingGame.MapGen.SeabedFields;
 
@@ -113,24 +114,56 @@ namespace SailingGame.MapGen
         {
             WorldPlan best = null;
             var tried = new List<string>();
-            for (int k = 0; k < Attempts; k++)
+            // the next try's floor is made while this one is planned (a plan mostly takes one core); a good plan stops it
+            var given = MapThreads.Options;
+            var stop = CancellationTokenSource.CreateLinkedTokenSource(given.CancellationToken);
+            Task<WorldSeabed> Floor(int k) => Task.Run(() =>
             {
-                trying?.Invoke(k + 1);
-                var p = new WorldPlan { seed = seed, attempt = k, seabed = WorldSeabed.Make(seed, k) };
-                p.Build();
-                if (p.faults.Count > 0) tried.Add(string.Join("; ", p.faults));
-                if (best == null || p.faults.Count < best.faults.Count) best = p;
-                if (p.faults.Count == 0) break;
+                MapThreads.InBackground(new ParallelOptions { MaxDegreeOfParallelism = given.MaxDegreeOfParallelism, CancellationToken = stop.Token });
+                return WorldSeabed.Make(seed, k);
+            });
+            Task<WorldSeabed> next = null;
+            try
+            {
+                for (int k = 0; k < Attempts; k++)
+                {
+                    trying?.Invoke(k + 1);
+                    var floor = next != null ? next.GetAwaiter().GetResult() : WorldSeabed.Make(seed, k);
+                    next = k + 1 < Attempts ? Floor(k + 1) : null;
+                    var p = new WorldPlan { seed = seed, attempt = k, seabed = floor };
+                    p.Build(true);
+                    if (p.faults.Count > 0) tried.Add(string.Join("; ", p.faults));
+                    if (!p.dropped && (best == null || p.faults.Count < best.faults.Count)) best = p;
+                    if (p.faults.Count == 0) break;
+                }
+            }
+            finally
+            {
+                stop.Cancel();
+                next?.ContinueWith(t => t.Exception, TaskContinuationOptions.OnlyOnFaulted);   // seen: nobody waits for it
+            }
+            if (best == null)                              // not one was planned to its end
+            {
+                best = new WorldPlan { seed = seed, attempt = 0, seabed = WorldSeabed.Make(seed, 0) };
+                best.Build(false);
             }
             best.tried = tried;
             return best;
         }
 
-        void Build()
+        bool dropped;                                      // a fault was seen early, the rest is not planned
+
+        /// <param name="hasty">to stop at the first fault that nothing later can mend</param>
+        void Build(bool hasty)
         {
             r = new MapRandom(MapHash.Hash((ulong)(uint)seed, 0x91A9UL + (ulong)attempt, MapStream.World));
             delta = Marked(WorldSeabed.Mouth); city = Marked(WorldSeabed.City); mine = Marked(WorldSeabed.Mine);
             Settle();
+            int ring = ports.Count(q => q.place == PortPlace.Ring);
+            if (ring < Sector + 2 * LeastRing) faults.Add($"{ring} ports in the ring");
+            JudgePlaces();
+            if (hasty && faults.Count > 0) { Drop(); return; }
+            faults.Clear();                                // Judge says it all
             Fairways();
             Part();
             Straits();
@@ -139,6 +172,8 @@ namespace SailingGame.MapGen
             {
                 var spot = gatewayAt;
                 OpenPassage(spot);
+                if (hasty && !JudgePassage(Pool(seabed.height))) { Drop(); return; }
+                faults.Clear();
                 Part();                                    // the floor is another now
                 Straits();
                 ShareOut(spot);
@@ -147,6 +182,13 @@ namespace SailingGame.MapGen
             }
             Fortify();
             Judge();
+            Forget();
+        }
+
+        void Drop() { dropped = true; Forget(); }
+
+        void Forget()
+        {
             r = default; land = null; landFar = null; landNear = null;
             passable = null; dist = null; nearest = null; cost = null;
         }
@@ -179,7 +221,8 @@ namespace SailingGame.MapGen
         static bool[] Where(int n, Func<int, bool> f)
         {
             var b = new bool[n];
-            for (int k = 0; k < n; k++) b[k] = f(k);
+            if (n == M * M) Rows(M, i => { for (int k = i * M; k < i * M + M; k++) b[k] = f(k); });
+            else for (int k = 0; k < n; k++) b[k] = f(k);
             return b;
         }
 
@@ -305,6 +348,7 @@ namespace SailingGame.MapGen
         void Fairways()
         {
             var wander = Noise(r.NextULong(), M, G, 9f, 1.4f);
+            Rows(M, i => { for (int k = i * M; k < i * M + M; k++) wander[k] = Exp(0.55f * wander[k]); });
             for (int role = 3; role >= 2; role--)
             {
                 float dug = role == 3 ? 9.4f : 6.6f, need = dug - 0.9f;
@@ -312,7 +356,7 @@ namespace SailingGame.MapGen
                 int big = Largest(Label(Where(M * M, k => g[k] < -need), M, M, false, out var lab));
                 var cost = new float[M * M];
                 for (int k = 0; k < cost.Length; k++)
-                    cost[k] = (lab[k] == big ? 0.05f : g[k] < -need ? 0.6f : g[k] < 0f ? 1.6f + 0.25f * Clamp(need + g[k], 0f, 9f) : 60f) * Exp(0.55f * wander[k]);
+                    cost[k] = (lab[k] == big ? 0.05f : g[k] < -need ? 0.6f : g[k] < 0f ? 1.6f + 0.25f * Clamp(need + g[k], 0f, 9f) : 60f) * wander[k];
                 var rim = new List<int>();
                 for (int k = 0; k < lab.Length; k++)
                     if (lab[k] == big && (k < M || k >= M * M - M || k % M == 0 || k % M == M - 1 || lab[k - 1] != big || lab[k + 1] != big || lab[k - M] != big || lab[k + M] != big)) rim.Add(k);
@@ -365,10 +409,17 @@ namespace SailingGame.MapGen
             for (int k = 0; k < seeds.Length; k++) seeds[k] = passable[k] ? seabed.zone[k / M * 2 * N + k % M * 2] : 0;
             waters = Spread(seeds);
             int count = 2;
+            var bits = new int[M * M];
             foreach (float w in new[] { 1f, 1.5f, 2f, 3f, 4.5f, 6f, 8f, 10f, 13f, 16f, 20f, 25f, 30f, 36f, 44f })
-                for (int k = 1, last = w <= 16f ? count : 1; k <= last; k++)   // a water already found is parted only by a real strait
+            {
+                int last = w <= 16f ? count : 1;                         // a water already found is parted only by a real strait
+                var cells = new List<int>[last + 1];                     // of every water; only its own are changed when it is parted
+                for (int k = 1; k <= last; k++) cells[k] = new List<int>();
+                for (int c = 0; c < waters.Length; c++) if (waters[c] > 0 && waters[c] <= last) cells[waters[c]].Add(c);
+                for (int k = 1; k <= last; k++)
                 {
-                    var part = Label(Where(M * M, c => waters[c] == k && dist[c] * G > w / 2f), M, M, false, out var bits);
+                    if (k > 1) foreach (int c in cells[k - 1]) bits[c] = 0;
+                    var part = Pieces(cells[k], k, w / 2f, bits);
                     int m = part.Length;
                     if (m < 3) continue;
                     var area = new float[m];
@@ -402,9 +453,41 @@ namespace SailingGame.MapGen
                     else if (k == Ocean) foreach (int b in edge) name[b] = k;
                     else name[good[0]] = k;
                     foreach (int b in rest) name[b] = ++count;
-                    for (int c = 0; c < waters.Length; c++) if (waters[c] == k) waters[c] = name[bits[c]];
+                    foreach (int c in cells[k]) waters[c] = name[bits[c]];
                 }
+                foreach (int c in cells[last]) bits[c] = 0;
+            }
             waters = Spread(waters);
+        }
+
+        /// <summary>As <see cref="Label"/>, of one water's cells farther than <paramref name="off"/> km from the banks, side by side.</summary>
+        int[] Pieces(List<int> cells, int water, float off, int[] label)
+        {
+            var size = new List<int> { 0 };
+            var stack = new Stack<int>();
+            foreach (int s in cells)
+            {
+                if (label[s] != 0 || !(dist[s] * G > off)) continue;
+                int id = size.Count, count = 0;
+                label[s] = id; stack.Push(s);
+                while (stack.Count > 0)
+                {
+                    int k = stack.Pop(), j = k % M;
+                    count++;
+                    if (k >= M) Visit(k - M);
+                    if (j > 0) Visit(k - 1);
+                    if (j < M - 1) Visit(k + 1);
+                    if (k < M * M - M) Visit(k + M);
+                }
+                size.Add(count);
+
+                void Visit(int q)
+                {
+                    if (label[q] != 0 || waters[q] != water || !(dist[q] * G > off)) return;
+                    label[q] = id; stack.Push(q);
+                }
+            }
+            return size.ToArray();
         }
 
         // cells that no bank fills, km/G to the nearest bank and which cell of it, and what a step through a narrow costs
@@ -883,10 +966,26 @@ int Cell(Spot s) => (int)Clamp(s.i, 0, M - 1) * M + (int)Clamp(s.j, 0, M - 1);
 
         // ---------------------------------------------------------------- is it a good world
 
+        void JudgePlaces()
+        {
+            foreach (var place in Parts.Keys) if (ports.Count(q => q.place == place) < 6) faults.Add($"{place}: few ports");
+        }
+
+        /// <summary>Is the way from the city to the ocean wide enough everywhere?</summary>
+        bool JudgePassage(float[] g)
+        {
+            float[] room = Away(Where(M * M, k => g[k] >= -PassageDepth), M);
+            int slim = passage.Where(k => Hypot(k / M - city.i, k % M - city.j) * G > 2f).OrderBy(k => room[k]).DefaultIfEmpty(-1).First();
+            passageWide = slim < 0 ? 0f : 2f * room[slim] * G - G;
+            if (gateway == null || slim < 0 || passageWide >= PassageLeast) return true;
+            faults.Add($"the way from the city to the ocean is {passageWide:0.0} km wide {Spot.Km(new Spot(slim / M, slim % M), city):0} km from the city, {Spot.Km(new Spot(slim / M, slim % M), gatewayAt):0} km from the strait");
+            return false;
+        }
+
         void Judge()
         {
             var g = Pool(seabed.height);
-            foreach (var place in Parts.Keys) if (ports.Count(q => q.place == place) < 6) faults.Add($"{place}: few ports");
+            JudgePlaces();
             if (gateway == null) faults.Add("the New World has no great strait");
             foreach (var who in new[] { Faction.FirstEmpire, Faction.SecondEmpire }) 
             {
@@ -895,11 +994,7 @@ int Cell(Spot s) => (int)Clamp(s.i, 0, M - 1) * M + (int)Clamp(s.j, 0, M - 1);
                 if (forts < LeastForts) faults.Add($"{who}: {forts} forts");
             }
             if (straits.Sum(s => s.forts.Count) < 4) faults.Add("few forts");
-            float[] room = Away(Where(M * M, k => g[k] >= -PassageDepth), M);
-            int slim = passage.Where(k => Hypot(k / M - city.i, k % M - city.j) * G > 2f).OrderBy(k => room[k]).DefaultIfEmpty(-1).First();
-            passageWide = slim < 0 ? 0f : 2f * room[slim] * G - G;
-            if (gateway != null && slim >= 0 && passageWide < PassageLeast)
-                faults.Add($"the way from the city to the ocean is {passageWide:0.0} km wide {Spot.Km(new Spot(slim / M, slim % M), city):0} km from the city, {Spot.Km(new Spot(slim / M, slim % M), gatewayAt):0} km from the strait");
+            JudgePassage(g);
             if (gateway != null && gateway.forts.Count == 0) faults.Add($"the New World's strait has no fort: {gateway.wide:0.0} km, {gateway.gates.Count} openings");
             for (int role = 3; role >= 2; role--)          // every port has a way to the ocean for its ships
             {
