@@ -51,7 +51,7 @@ namespace SailingGame.MapGen
         void Build(ulong root)
         {
             var r = new MapRandom(MapHash.Hash(root, 1));
-            // every noise from its own stream, a few at a time: each takes 32 MB while it is made
+            // every noise from its own stream, a few at a time: a short wave takes 32 MB while it is made
             var list = new (float wave, float beta)[]
             {
                 (90, 1.9f), (14, 1.5f), (90, 1.9f), (14, 1.5f), (60, 1.9f), (35, 1.9f), (30, 1.9f), (9, 1.3f), (4.5f, 1.2f),

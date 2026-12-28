@@ -302,8 +302,7 @@ namespace SailingGame.MapGen
         /// <summary>Each port of an island keeps a way to the open water; it follows what deep there is.</summary>
         void Fairways()
         {
-            var fine = Noise(r.NextULong(), N, WorldSeabed.C, 9f, 1.4f);
-            var wander = Thin(fine, N, 2, M);
+            var wander = Noise(r.NextULong(), M, G, 9f, 1.4f);
             for (int role = 3; role >= 2; role--)
             {
                 float dug = role == 3 ? 9.4f : 6.6f, need = dug - 0.9f;
@@ -649,7 +648,7 @@ int Cell(Spot s) => (int)Clamp(s.i, 0, M - 1) * M + (int)Clamp(s.j, 0, M - 1);
                 waters = Spread(split);
                 var mouths = Bounds().FindAll(g => g.from == water && g.to == own);
                 waters = kept;
-                if (mouths.Count == 0 || mouths.Count > 4 || mouths.Sum(g => g.wide) > 2f * ShipReach || mouths.Exists(g => Spot.Km(g.at, spot) < 4f || water == Inner && Spot.Km(g.at, city) < 20f)) continue;
+                if (mouths.Count == 0 || mouths.Count > 4 || mouths.Sum(g => g.wide) > 2f * ShipReach - G || mouths.Exists(g => Spot.Km(g.at, spot) < 4f || water == Inner && Spot.Km(g.at, city) < 20f)) continue;
                 foreach (var s in Group(mouths)) { s.door = true; s.owner = Faction.NewWorld; straits.Add(s); }
                 return;
             }
@@ -673,7 +672,7 @@ int Cell(Spot s) => (int)Clamp(s.i, 0, M - 1) * M + (int)Clamp(s.j, 0, M - 1);
                 if (!least) continue;
                 var (a, b) = Across(leg[q]);
                 float wide = Math.Max(G, Spot.Km(a, b) - G);
-                if (wide <= 2f * ShipReach) gaps.Add(new Gate { at = at, a = a, b = b, wide = wide, from = water, to = water });
+                if (wide <= 2f * ShipReach - G) gaps.Add(new Gate { at = at, a = a, b = b, wide = wide, from = water, to = water });
             }
             if (gaps.Count == 0) return;
             float straight = Length(new List<int>());

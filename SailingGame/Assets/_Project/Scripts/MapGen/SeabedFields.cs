@@ -37,38 +37,76 @@ namespace SailingGame.MapGen
 
         // ---------------------------------------------------------------- noise
 
-        const int F = 2048;                                // the noise is made on a larger torus: its edges do not meet
+        const int Full = 2048;                             // the noise is made on a larger torus: its edges do not meet
 
         /// <summary>Smooth noise of deviation 1 whose largest features are about <paramref name="wave"/> km:
-        /// white noise with a falling spectrum.</summary>
+        /// white noise with a falling spectrum. A long wave has next to nothing small in it, so it is made on a coarser
+        /// grid of the same span and drawn out smoothly.</summary>
         public static float[] Noise(ulong seed, int n, float cell, float wave, float beta = 1.9f)
         {
-            var re = new float[F * F];
-            var im = new float[F * F];
-            float span = F * cell, power = -(beta + 1f) * 0.5f;
+            int k = wave >= 160f * cell ? 4 : wave >= 80f * cell ? 2 : 1, f = Full / k;
+            while (f / 2 >= n / k + 4) f /= 2;             // a coarse map needs no larger torus than twice itself
+            var re = new float[f * f];
+            var im = new float[f * f];
+            float span = f * k * cell, power = -(beta + 1f) * 0.5f;
             var rng = new MapRandom(seed);
-            for (int i = 0; i < F; i++)
+            for (int i = 0; i < f; i++)
             {
-                float fy = (i <= F / 2 ? i : i - F) / span;
-                for (int j = 0; j < F; j++)
+                float fy = (i <= f / 2 ? i : i - f) / span;
+                for (int j = 0; j < f; j++)
                 {
-                    float fx = (j <= F / 2 ? j : j - F) / span;
+                    float fx = (j <= f / 2 ? j : j - f) / span;
                     double u = 1.0 - rng.NextFloat() * 0.99999994, v = rng.NextFloat() * 2.0 * Math.PI;
                     double s = Math.Sqrt(-2.0 * Math.Log(u)) * Math.Pow(1.0 + (fx * fx + fy * fy) * wave * wave, power);
-                    re[i * F + j] = (float)(s * Math.Cos(v)); im[i * F + j] = (float)(s * Math.Sin(v));
+                    re[i * f + j] = (float)(s * Math.Cos(v)); im[i * f + j] = (float)(s * Math.Sin(v));
                 }
             }
             re[0] = im[0] = 0f;
-            Transform(re, im);
-            var z = new float[n * n];
+            Transform(re, im, f);
+            var z = k == 1 ? Crop(re, f, n) : Draw(re, f, n, k);
             double sum = 0, squares = 0;
-            for (int i = 0; i < n; i++)
-                for (int j = 0; j < n; j++) { float q = re[i * F + j]; z[i * n + j] = q; }
-            for (int k = 0; k < z.Length; k++) { sum += z[k]; squares += (double)z[k] * z[k]; }
+            for (int c = 0; c < z.Length; c++) { sum += z[c]; squares += (double)z[c] * z[c]; }
             double mean = sum / z.Length;
             // the mean of a large noise over the map is a part of it; only its scale is set
             float scale = (float)(1.0 / Math.Sqrt(Math.Max(1e-30, squares / z.Length - mean * mean)));
-            for (int k = 0; k < z.Length; k++) z[k] = (float)(z[k] - mean) * scale;
+            for (int c = 0; c < z.Length; c++) z[c] = (float)(z[c] - mean) * scale;
+            return z;
+        }
+
+        static float[] Crop(float[] src, int f, int n)
+        {
+            var z = new float[n * n];
+            for (int i = 0; i < n; i++) Array.Copy(src, i * f, z, i * n, n);
+            return z;
+        }
+
+        /// <summary>The first n / k rows and columns of a torus drawn out k times by a cubic curve: no facets on slopes.</summary>
+        static float[] Draw(float[] src, int f, int n, int k)
+        {
+            var w = new float[k * 4];
+            for (int q = 0; q < k; q++)
+            {
+                float t = q / (float)k, t2 = t * t, t3 = t2 * t;
+                w[q * 4] = 0.5f * (-t3 + 2f * t2 - t); w[q * 4 + 1] = 0.5f * (3f * t3 - 5f * t2 + 2f);
+                w[q * 4 + 2] = 0.5f * (-3f * t3 + 4f * t2 + t); w[q * 4 + 3] = 0.5f * (t3 - t2);
+            }
+            int rows = n / k + 3;                          // one before the first and two after the last
+            var mid = new float[rows * n];
+            for (int i = 0; i < rows; i++)
+            {
+                int row = (i - 1 + f) % f * f;
+                for (int j = 0; j < n; j++)
+                {
+                    int c = j / k, q = j % k * 4;
+                    mid[i * n + j] = src[row + (c - 1 + f) % f] * w[q] + src[row + c] * w[q + 1] + src[row + (c + 1) % f] * w[q + 2] + src[row + (c + 2) % f] * w[q + 3];
+                }
+            }
+            var z = new float[n * n];
+            for (int i = 0; i < n; i++)
+            {
+                int a = i / k * n, q = i % k * 4;
+                for (int j = 0; j < n; j++) z[i * n + j] = mid[a + j] * w[q] + mid[a + n + j] * w[q + 1] + mid[a + 2 * n + j] * w[q + 2] + mid[a + 3 * n + j] * w[q + 3];
+            }
             return z;
         }
 
@@ -76,33 +114,33 @@ namespace SailingGame.MapGen
 
         static float[] Table(bool c)
         {
-            var t = new float[F / 2];
-            for (int k = 0; k < t.Length; k++) { double a = 2.0 * Math.PI * k / F; t[k] = (float)(c ? Math.Cos(a) : Math.Sin(a)); }
+            var t = new float[Full / 2];
+            for (int k = 0; k < t.Length; k++) { double a = 2.0 * Math.PI * k / Full; t[k] = (float)(c ? Math.Cos(a) : Math.Sin(a)); }
             return t;
         }
 
-        /// <summary>The inverse Fourier transform of a square F × F, in place, without the scale.</summary>
-        static void Transform(float[] re, float[] im)
+        /// <summary>The inverse Fourier transform of a square f × f, in place, without the scale.</summary>
+        static void Transform(float[] re, float[] im, int f)
         {
-            for (int i = 0; i < F; i++) Line(re, im, i * F);
+            for (int i = 0; i < f; i++) Line(re, im, i * f, f);
             const int block = 16;
-            var br = new float[F * block];
-            var bi = new float[F * block];
-            for (int j0 = 0; j0 < F; j0 += block)
+            var br = new float[f * block];
+            var bi = new float[f * block];
+            for (int j0 = 0; j0 < f; j0 += block)
             {
-                for (int i = 0; i < F; i++)
-                    for (int q = 0; q < block; q++) { br[q * F + i] = re[i * F + j0 + q]; bi[q * F + i] = im[i * F + j0 + q]; }
-                for (int q = 0; q < block; q++) Line(br, bi, q * F);
-                for (int i = 0; i < F; i++)
-                    for (int q = 0; q < block; q++) { re[i * F + j0 + q] = br[q * F + i]; im[i * F + j0 + q] = bi[q * F + i]; }
+                for (int i = 0; i < f; i++)
+                    for (int q = 0; q < block; q++) { br[q * f + i] = re[i * f + j0 + q]; bi[q * f + i] = im[i * f + j0 + q]; }
+                for (int q = 0; q < block; q++) Line(br, bi, q * f, f);
+                for (int i = 0; i < f; i++)
+                    for (int q = 0; q < block; q++) { re[i * f + j0 + q] = br[q * f + i]; im[i * f + j0 + q] = bi[q * f + i]; }
             }
         }
 
-        static void Line(float[] re, float[] im, int o)
+        static void Line(float[] re, float[] im, int o, int f)
         {
-            for (int i = 1, j = 0; i < F; i++)
+            for (int i = 1, j = 0; i < f; i++)
             {
-                int bit = F >> 1;
+                int bit = f >> 1;
                 for (; (j & bit) != 0; bit >>= 1) j ^= bit;
                 j ^= bit;
                 if (i < j)
@@ -111,10 +149,10 @@ namespace SailingGame.MapGen
                     t = im[o + i]; im[o + i] = im[o + j]; im[o + j] = t;
                 }
             }
-            for (int len = 2; len <= F; len <<= 1)
+            for (int len = 2; len <= f; len <<= 1)
             {
-                int half = len >> 1, step = F / len;
-                for (int i = o; i < o + F; i += len)
+                int half = len >> 1, step = Full / len;
+                for (int i = o; i < o + f; i += len)
                     for (int k = 0, w = 0; k < half; k++, w += step)
                     {
                         int a = i + k, b = a + half;
