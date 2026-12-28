@@ -636,6 +636,14 @@ namespace SailingGame.World
             View("cut_right", land + 45f);
             View("cut_above", land, 700f);
             View("far_above", bestYaw, 620f);
+            // #355: -voyageWoods - the woods to 5 km alone
+            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyageWoods") >= 0)
+            {
+                for (float until = Time.realtimeSinceStartup + 25f; Time.realtimeSinceStartup < until;) yield return null;   // the new land's wood grows
+                views.Clear();
+                foreach (float up in new[] { 22f, 150f })
+                    if (WoodsView(ship.position, up, out var woods)) views.Add(($"woods{up:F0}m", woods));
+            }
             string shots = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "far", $"{seed}_{Arg("-voyageAt", "big")}_{hour:0}h"));
             Directory.CreateDirectory(shots);
             // -voyageShots <file>: only pictures, a line each: name; x y z; pitch yaw; fov; time; state; clouds (asset names of
@@ -648,6 +656,55 @@ namespace SailingGame.World
             }
             yield return sweep.ViewBench(views, shots);
             GameTime.Release(this);
+        }
+
+        /// <summary>#355: the place within 500 m of the ship and the way to look with the most trees 1 to 5.5 km off that no land hides.</summary>
+        static bool WoodsView(Vector3 ship, float up, out SailingGame.CameraControl.CameraPose pose)
+        {
+            pose = default;
+            var flora = FindFirstObjectByType<IslandFlora>();
+            var map = IslandMap.Instance.Map;
+            if (flora == null || flora.Current == null || map == null) return false;
+            Vector3 off = flora.MapOffset;
+            var trees = new List<IslandFlora.Instance>();
+            foreach (var it in flora.Current.items) if (it.proto < IslandFlora.BushBase && it.id % 16u == 0u) trees.Add(it);
+            int most = 0;
+            var ring = new int[36];
+            string bands = "";
+            for (int gx = -1; gx <= 1; gx++)
+                for (int gz = -1; gz <= 1; gz++)
+                {
+                    var eye = new Vector3(ship.x + gx * 350f, up, ship.z + gz * 350f);
+                    if (map.Sample(eye.x - off.x, eye.z - off.z) > up - 15f) continue;
+                    System.Array.Clear(ring, 0, ring.Length);
+                    var seen = new List<(int way, float d)>();
+                    foreach (var t in trees)
+                    {
+                        float dx = t.x + off.x - eye.x, dz = t.z + off.z - eye.z, d = Mathf.Sqrt(dx * dx + dz * dz), rise = t.y + 15f - eye.y;
+                        if (d < 200f || d > 5500f) continue;
+                        bool hidden = false;
+                        for (float r = 100f; r < d - 60f && !hidden; r += 60f)
+                            hidden = map.Sample(eye.x + dx * r / d - off.x, eye.z + dz * r / d - off.z) > eye.y + rise * r / d;
+                        if (hidden) continue;
+                        int way = (int)(Mathf.Repeat(Mathf.Atan2(dx, dz) * Mathf.Rad2Deg, 360f) / 10f) % 36;
+                        seen.Add((way, d));
+                        if (d > 1000f) ring[way]++;
+                    }
+                    for (int w = 0; w < 36; w++)
+                    {
+                        int sum = 0;
+                        for (int k = -4; k <= 4; k++) sum += ring[(w + k + 36) % 36];
+                        if (sum <= most) continue;
+                        most = sum;
+                        pose = new SailingGame.CameraControl.CameraPose(eye, Quaternion.Euler(up > 100f ? 4f : 0f, w * 10f + 5f, 0f), 60f);
+                        var n = new int[4];
+                        foreach (var (way, d) in seen)
+                            if (Mathf.Min((way - w + 36) % 36, (w - way + 36) % 36) <= 4) n[d < 500f ? 0 : d < 1000f ? 1 : d < 2500f ? 2 : 3] += 16;
+                        bands = $"to 500 m {n[0]}, to 1000 {n[1]}, to 2500 {n[2]}, to 5500 {n[3]}";
+                    }
+                }
+            Debug.Log($"[Capture] woods from {up:F0} m up: trees no land hides {bands}");
+            return most > 0;
         }
 
         static string QuayShot(string name, Transform quay, Vector3 camera, Vector3 aim, float fov)

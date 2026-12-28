@@ -1165,6 +1165,7 @@ namespace SailingGame.World
             public Material[] mats;             // per submesh
             public Vector3 lodDist;
             public bool noShadow;
+            public bool single;   // #355: a scanned tree: one mesh from the camera to the picture (the user: the jumps between two were seen)
         }
 
         Proto[] protos;
@@ -1314,12 +1315,14 @@ namespace SailingGame.World
         void FreeMeshes()
         {
             imp?.Dispose(); imp = null;
+            bushImp?.Dispose(); bushImp = null;
             foreach (var m in tinted) if (m != null) DestroyImmediate(m);
             tinted.Clear();
             if (protos == null) return;
             var done = new HashSet<Mesh>();
             foreach (var p in protos)
-                if (p != null) foreach (var m in p.lods) if (m != null && done.Add(m)) DestroyImmediate(m);
+                if (p != null)
+                    foreach (var m in p.lods) if (m != null && done.Add(m)) DestroyImmediate(m);
             protos = null;
         }
 
@@ -1363,7 +1366,6 @@ namespace SailingGame.World
             // IslandArtBuilder.EnsureFloraExtras; the palm's / tree's leaf if missing); the cloud forest's leaves darker
             // and bluer, its bark mossy
             Material leafFan = Extra("FloraLeafFan", leafPalm), leafPand = Extra("FloraLeafPandanus", leafPalm);
-            Material leafCas = Extra("FloraLeafCasuarina", leafTree);
             Material barkCloud = TintBy(barkTree, new Color(0.62f, 0.72f, 0.55f));
             for (int kd = 2; kd < KindCount; kd++)
                 for (int v = 0; v < KindVariants; v++)
@@ -1375,7 +1377,7 @@ namespace SailingGame.World
                         KPandanus => new[] { barkPalm, Tint(leafPand, tv) },
                         KUmbrella => new[] { barkTree, Tint(leafTree, (tv + 3) % Variants) },
                         KCloud => new[] { barkCloud, TintBy(leafBush, new Color(0.66f, 0.8f, 0.7f) * LeafTints[tv]) },
-                        _ => new[] { barkTree, Tint(leafCas, tv) },
+                        _ => new[] { barkTree, Tint(leafTree, tv) },
                     };
                     var p = new Proto { mats = mats, lodDist = treeLod };
                     for (int l = 0; l < 3; l++)
@@ -1506,8 +1508,11 @@ namespace SailingGame.World
             }
             else if (foliage) Debug.LogWarning("[Flora] FloraFoliage material missing (Resources): URP Lit kept");
 
-            fades = new MaterialPropertyBlock[4];   // trees 0, 1; bushes 0, 1
+            fades = new MaterialPropertyBlock[5];   // trees 0, 1; bushes 0, 1; trees of one mesh
             for (int l = 0; l < 4; l++) { fades[l] = new MaterialPropertyBlock(); fades[l].SetVector("_FloraFade", FadeOf(l & 1, l < 2 ? MidFrom : BushMidFrom)); }
+            Vector4 goes = FadeOf(1);
+            fades[4] = new MaterialPropertyBlock();
+            fades[4].SetVector("_FloraFade", new Vector4(0f, 0f, goes.z, goes.w));
             rp = new RenderParams[ProtoCount * 2 * 3];
             for (int p = 0; p < ProtoCount; p++)
                 for (int s = 0; s < 2; s++)
@@ -1522,7 +1527,7 @@ namespace SailingGame.World
                             receiveShadows = true,
                             layer = gameObject.layer,
                             worldBounds = new Bounds(Vector3.zero, Vector3.one * 1e6f),
-                            matProps = impostors && p < RockBase && l < 2 ? fades[p < BushBase ? l : l + 2] : null,
+                            matProps = impostors && p < RockBase && l < 2 ? fades[protos[p].single ? 4 : p < BushBase ? l : l + 2] : null,
                         };
                 }
 
@@ -1539,20 +1544,28 @@ namespace SailingGame.World
             // impostors of every palm, tree and bush (slices in proto order: they are the first protos)
             impSlice = new int[ProtoCount];
             for (int p = 0; p < ProtoCount; p++) impSlice[p] = -1;
-            if (impostors)
+            if (impostors) TakePictures();
+        }
+
+        void TakePictures()
+        {
+            imp = new FloraImpostors(128);
+            bushImp = new FloraImpostors(64);
+            if (imp.Ok && bushImp.Ok)
             {
-                imp = new FloraImpostors();
-                if (imp.Ok)
+                void Bake(FloraImpostors to, int first, int end, System.Func<int, bool> softWood)
                 {
-                    int n = RockBase;   // palms, trees, bushes
+                    int n = end - first;
                     var meshes = new Mesh[n];
                     var mats = new Material[n][];
-                    for (int p = 0; p < n; p++) { meshes[p] = protos[p].lods[0]; mats[p] = protos[p].mats; impSlice[p] = p; }
-                    imp.Bake(meshes, mats, p => p >= TreeBase && p < BushBase && !IsPalm(p), WindFlex);   // the broadleaves and the pine; palms keep their trunks
-                    for (int p = 0; p < RockBase; p++) leafBaked[p] = LeafColour(p);
+                    for (int k = 0; k < n; k++) { var pr = protos[first + k]; meshes[k] = pr.lods[0]; mats[k] = pr.mats; impSlice[first + k] = k; }
+                    to.Bake(meshes, mats, softWood, k => WindFlex(first + k));
                 }
-                else { imp.Dispose(); imp = null; }
+                Bake(bushImp, BushBase, RockBase, null);
+                Bake(imp, 0, BushBase, p => p >= TreeBase && !IsPalm(p));   // the broadleaves and the pine; palms keep their trunks
+                for (int p = 0; p < RockBase; p++) leafBaked[p] = LeafColour(p);
             }
+            else { imp.Dispose(); bushImp.Dispose(); imp = bushImp = null; }
         }
 
         // ------------------------------------------------------------------ #333: levels that dissolve into one another
@@ -1602,7 +1615,7 @@ namespace SailingGame.World
             void Set(int proto, string name, Vector3 stretch, Color tint)
             {
                 var leaf = Resources.Load<Texture2D>("Trees/" + name + "_leaf");
-                var mesh = FloraMeshes.Scanned(name, 0, stretch);
+                var mesh = FloraMeshes.Scanned(name, 1, stretch);   // 150 tufts, not 400 (#355): the picture is taken of the same, or a wave runs over the wood
                 if (leaf == null || mesh == null || leafTree == null || barkTree == null) { Debug.LogWarning($"[Flora] tree {name} missing (Resources/Trees)"); return; }
                 protos[proto] = new Proto
                 {
@@ -1610,8 +1623,8 @@ namespace SailingGame.World
                                    Mat(name, leafTree, leaf, Resources.Load<Texture2D>("Trees/" + name + "_normal"), tint) },
                     lodDist = treeLod,
                 };
-                protos[proto].lods[0] = mesh;
-                protos[proto].lods[1] = protos[proto].lods[2] = FloraMeshes.Scanned(name, 1, stretch);
+                protos[proto].lods[0] = protos[proto].lods[1] = protos[proto].lods[2] = mesh;
+                protos[proto].single = true;
             }
             Set(TreeBase + 0, "tree_small_02", new Vector3(1f, 1f, 1f), Lin(0.64f, 0.76f, 1.01f));   // tints: the scans are lighter and yellower than the island's own green under the game's sun
             Set(TreeBase + 1, "tree_small_02", new Vector3(-1.2f, 0.92f, 1.1f), Lin(0.50f, 0.68f, 0.89f));
@@ -1637,7 +1650,8 @@ namespace SailingGame.World
             Set(u + 2, "jacaranda_tree", new Vector3(0.9f, 1.05f, 0.95f), Lin(0.40f, 0.64f, 1.04f));
         }
 
-        FloraImpostors imp;
+        FloraImpostors imp, bushImp;   // the palms' and trees' pictures; the bushes', smaller (#355). Both or none
+        FloraImpostors Pictures(int proto) => proto >= BushBase ? bushImp : imp;
         int[] impSlice;
         bool farBaked;
 
@@ -1688,7 +1702,7 @@ namespace SailingGame.World
                 Color g = new Color(c.x, c.y, c.z).gamma;
                 g.a = m.GetColor("_BaseColor").a;
                 m.SetColor("_BaseColor", g);
-                if (b.w > 0f) imp?.Tint(p, new Vector4(c.x / Mathf.Max(b.x, 1e-3f), c.y / Mathf.Max(b.y, 1e-3f), c.z / Mathf.Max(b.z, 1e-3f), 1f));
+                if (b.w > 0f) Pictures(p)?.Tint(impSlice[p], new Vector4(c.x / Mathf.Max(b.x, 1e-3f), c.y / Mathf.Max(b.y, 1e-3f), c.z / Mathf.Max(b.z, 1e-3f), 1f));
             }
         }
 
@@ -2023,6 +2037,7 @@ namespace SailingGame.World
             MarkInner();
             MarkHills(cp);
             imp?.Begin(cp);
+            bushImp?.Begin(cp);
             for (int p = 0; p < 4; p++) side[p] = new Vector4(planes[p].normal.x, planes[p].normal.y, planes[p].normal.z, planes[p].distance);
             Light sunLight = RenderSettings.sun;
             Vector3 toSun = sunLight != null ? -sunLight.transform.forward : Vector3.up;
@@ -2059,6 +2074,7 @@ namespace SailingGame.World
                 {
                     float l1 = ld.y;
                     int sl = plant ? impSlice[run.proto] : -1;
+                    var pictures = Pictures(run.proto);
                     var items = data.items;
                     Bounds box = protos[run.proto].lods[0].bounds;
                     float boxR = box.extents.magnitude * 1.1f + MaxWindLean * WindFlex(run.proto) * Mathf.Max(0f, box.max.y);
@@ -2076,12 +2092,13 @@ namespace SailingGame.World
                             // #333 (the user): deep in the wood no bush and no trunk is drawn past InnerFrom
                             bool deep = inner[q] && d > InnerFrom * (1f + 0.25f * Hash01(it.id, 334));
                             if (deep && run.proto >= BushBase) continue;
-                            float size = it.scale * SizeOf(it.id, run.proto), de = d / Mathf.Clamp(size, 1f, Reach), dm = d / Mathf.Clamp(size, 1f, MidReach);
+                            float size = it.scale * SizeOf(it.id, run.proto), farBy = Mathf.Clamp(size, 1f, Reach), midBy = Mathf.Clamp(size, 1f, MidReach);
+                            float de = d / farBy, dm = d / midBy, spareFar = spare / farBy, spareMid = spare / midBy;   // #355: the spare in the plant's own units: metres × its size sent 32–52 m of meshes already gone
                             // #333: plant by plant against the view (a 400 m chunk with one corner in it was drawn whole)
                             var mid = new Vector3(it.x + offset.x, it.y + boxY * size, it.z + offset.z);
                             float r = boxR * size;
                             if (d < castTo && InView(mid, r, toSun * (3f * r / Mathf.Max(toSun.y, 0.15f))))
-                                imp.AddShadow(it.x + offset.x, it.y, it.z + offset.z, size, it.yaw, sl);
+                                pictures.AddShadow(it.x + offset.x, it.y, it.z + offset.z, size, it.yaw, sl);
                             if (!InView(mid, r, Vector3.zero) || BehindHill(mid.x, mid.y + r, mid.z, cp)) continue;
                             // the plant's own place in the bands (the shaders: FloraFade): a level all dissolved is not sent at
                             // all, its vertices were paid for nothing. By the hash's wrap a rounding could differ: the whole band
@@ -2089,9 +2106,10 @@ namespace SailingGame.World
                             bool sure = h > 0.01f && h < 0.99f;
                             float inAt = sure ? h * 0.85f : 0f, outAt = sure ? h * 0.85f + 0.15f : 1f;
                             float midAt = (run.proto < BushBase ? MidFrom : BushMidFrom) - MidHalf, farAt = FarFrom - FarHalf;
-                            if (de >= farAt + 2f * FarHalf * inAt - spare && d < ld.z && FarKeep(it.id, d, it.x + offset.x, it.z + offset.z, run.proto, out float seen)) imp.Add(it.x + offset.x, it.y, it.z + offset.z, it.scale * SizeOf(it.id, run.proto), it.yaw, sl, seen);
-                            if (dm < midAt + 2f * MidHalf * outAt + spare) Push(run.proto * 3, q, deep);
-                            if (dm >= midAt + 2f * MidHalf * inAt - spare && de < farAt + 2f * FarHalf * outAt + spare) Push(run.proto * 3 + 1, q, deep);
+                            if (de >= farAt + 2f * FarHalf * inAt - spareFar && d < ld.z && FarKeep(it.id, d, it.x + offset.x, it.z + offset.z, run.proto, out float seen)) pictures.Add(it.x + offset.x, it.y, it.z + offset.z, it.scale * SizeOf(it.id, run.proto), it.yaw, sl, seen);
+                            bool one = protos[run.proto].single;
+                            if (!one && dm < midAt + 2f * MidHalf * outAt + spareMid) Push(run.proto * 3, q, deep);
+                            if ((one || dm >= midAt + 2f * MidHalf * inAt - spareMid) && de < farAt + 2f * FarHalf * outAt + spareFar) Push(run.proto * 3 + 1, q, deep);
                             continue;
                         }
                         int lv = d < ld.x ? 0 : d < l1 ? 1 : d < ld.z ? 2 : -1;
@@ -2118,7 +2136,7 @@ namespace SailingGame.World
                             if (!FarKeep(it.id, Mathf.Sqrt(dx * dx + dz * dz), it.x + offset.x, it.z + offset.z, run.proto, out float seen)) continue;
                             float size = it.scale * SizeOf(it.id, run.proto);
                             if (BehindHill(it.x + offset.x, it.y + tall * size, it.z + offset.z, cp)) continue;
-                            imp.Add(it.x + offset.x, it.y, it.z + offset.z, size, it.yaw, sl, seen);
+                            Pictures(run.proto).Add(it.x + offset.x, it.y, it.z + offset.z, size, it.yaw, sl, seen);
                         }
                         continue;
                     }
@@ -2153,6 +2171,7 @@ namespace SailingGame.World
                         imp.Add(it.x, it.y - BeyondSunk * protos[it.proto].lods[0].bounds.max.y * it.scale * SizeOf(it.id, it.proto), it.z, it.scale * SizeOf(it.id, it.proto), it.yaw, impSlice[it.proto], seenFar);
                 }
             imp?.Upload();
+            bushImp?.Upload();
         }
 
         // ---- #333 (the user): the trees behind a hill ----
@@ -2418,7 +2437,7 @@ namespace SailingGame.World
         public string Describe()
         {
             if (protos == null) return "not built";
-            var sb = new System.Text.StringBuilder(imp != null ? imp.Describe() : "no impostors");
+            var sb = new System.Text.StringBuilder(imp != null ? "trees " + imp.Describe() + "; bushes " + bushImp.Describe() : "no impostors");
             for (int kind = 0; kind < 3; kind++)
                 for (int l = 0; l < 3; l++)
                 {
@@ -2441,17 +2460,19 @@ namespace SailingGame.World
         /// <summary>#351, PerfSweep: a pass (its LightMode) of the plants' meshes or of the impostors on or off.</summary>
         public void SweepPass(string pass, bool ofImpostors, bool on)
         {
-            if (ofImpostors) { imp?.SweepPass(pass, on); return; }
+            if (ofImpostors) { imp?.SweepPass(pass, on); bushImp?.SweepPass(pass, on); return; }
             if (protos == null) return;
             for (int p = 0; p < RockBase; p++)
+            {
                 foreach (var m in protos[p].mats) if (m != null) m.SetShaderPassEnabled(pass, on);
+            }
         }
 
         void Draw()
         {
             if (SweepHidden) return;
-            if (!SweepImpostorsHidden && !SweepBareLand) imp?.Draw(gameObject.layer);
-            if (shadowLods > 0 && !SweepNoShadows && !SweepNoPlantShadows && !SweepBareLand) imp?.DrawShadows(gameObject.layer);
+            if (!SweepImpostorsHidden && !SweepBareLand) { imp?.Draw(gameObject.layer); bushImp?.Draw(gameObject.layer); }
+            if (shadowLods > 0 && !SweepNoShadows && !SweepNoPlantShadows && !SweepBareLand) { imp?.DrawShadows(gameObject.layer); bushImp?.DrawShadows(gameObject.layer); }
             for (int p = SweepBareLand ? RockBase : 0; p < ProtoCount; p++)
                 for (int l = 0; l < 3; l++)
                 {

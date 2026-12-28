@@ -1207,6 +1207,13 @@ namespace SailingGame.Core
             list.Add(new Step { name = "floraLandInSsao", off = () => LandDepth.On = false, on = () => LandDepth.On = true });
             list.Add(new Step { name = "floraShadowsPlants", off = () => SailingGame.World.IslandFlora.SweepNoPlantShadows = true, on = () => SailingGame.World.IslandFlora.SweepNoPlantShadows = false });
             list.Add(new Step { name = "floraShadowsStones", off = () => SailingGame.World.IslandFlora.SweepNoStoneShadows = true, on = () => SailingGame.World.IslandFlora.SweepNoStoneShadows = false });
+            foreach (int within in new[] { 0, 500, 1000, 2500 })   // #355: the pictures past so many metres left out (0: all)
+                list.Add(new Step
+                {
+                    name = "floraPictures" + within,
+                    off = () => SailingGame.World.FloraImpostors.SweepWithin = within,
+                    on = () => SailingGame.World.FloraImpostors.SweepWithin = float.MaxValue,
+                });
             Parts("floraNear", SailingGame.World.IslandFlora.Part.NearTrees);
             Parts("floraMid", SailingGame.World.IslandFlora.Part.MidTrees);
             Parts("floraTrees", trees);

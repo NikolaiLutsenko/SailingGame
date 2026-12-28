@@ -31,6 +31,17 @@ Shader "Hidden/SailingGame/FloraImpostor"
     // out of the shadow map by it, and the crowns, and the ground (IslandTerrain.shader), darken by the same
     float4 _FloraShade;
     half FloraShadowGone(float3 at) { return (half)smoothstep(0.0, 1.0, saturate((distance(at, _WorldSpaceCameraPos) - _FloraShade.x) * _FloraShade.y)); }
+    float _ImpForest;   // #355: how much of the forest's shade on the low parts of a plant (FloraFoliage.shader: the same rule)
+    float4 _FoliageParams;   // IslandFlora.FoliageParams (x: the sun through the leaves)
+    TEXTURE2D(_IslandAOTex); SAMPLER(sampler_IslandAOTex);
+    float _WoodsThin;   // IslandGround.hlsl
+    float4 _IslandAOParams;
+    float4 _IslandMapOrigin;
+    half ForestCover(float2 foot)
+    {
+        if (_IslandAOParams.x <= 0.0) return 0.0h;
+        return SAMPLE_TEXTURE2D_LOD(_IslandAOTex, sampler_IslandAOTex, (foot - _IslandMapOrigin.xz) * _IslandAOParams.x, 0).b * (1.0h - (half)_WoodsThin);
+    }
     float _CrownDepth;   // #333: the inside and the bottom of a crown darker still: its own shade to this power more
     half FloraDepth(half shade) { return pow(max(shade, 0.05h), (half)_CrownDepth); }
     // #333 (the user: "a middle shade: the lower leaves darker, the tops lit"): by the height in the plant, 0 foot … 1 top;
@@ -125,6 +136,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
             nointerpolation float4 frame01 : TEXCOORD3;   // frames' grid cells
             nointerpolation float4 frame2w : TEXCOORD4;   // xy frame 2, z slice, w yaw
             nointerpolation float3 weights : TEXCOORD5;
+            nointerpolation half cover : TEXCOORD9;   // the forest round the plant
             half fogFactor    : TEXCOORD6;
             nointerpolation half2 fade : TEXCOORD7;
             nointerpolation float3 tufts : TEXCOORD12;
@@ -230,6 +242,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
             o.positionCS = float4(cs.xy, csNear.z / csNear.w * cs.w, cs.w);
             o.positionWS = P;
             o.crown = float4(c, (P.y - a.y) / top, V.y * R * 0.6 / top);
+            o.cover = ForestCover(a.xz);
             o.fogFactor = ComputeFogFactor(cs.z);
             return o;
         }
@@ -338,8 +351,6 @@ Shader "Hidden/SailingGame/FloraImpostor"
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "../WeatherFog.hlsl"
-            float4 _FoliageParams;   // IslandFlora.FoliageParams (x: the sun through the leaves)
-
             half4 frag(Varyings i) : SV_Target
             {
                 half3 albedo; half alpha, shade; float3 nOS;
@@ -358,6 +369,10 @@ Shader "Hidden/SailingGame/FloraImpostor"
                 else sun = GetMainLight(TransformWorldToShadowCoord(i.positionWS), i.positionWS, half4(1, 1, 1, 1));
                 sun.shadowAttenuation = min(sun.shadowAttenuation, LandShade(i.positionWS));
                 half height = (half)saturate(i.crown.z + i.crown.w * sqrt(saturate(1.0 - dot(i.crown.xy, i.crown.xy))));
+                half low = 1.0h - height;
+                half forest = 1.0h - (half)(_ImpForest * _FoliageParams.y) * saturate(i.cover * 1.5h) * low * low;
+                half wood = 1.0h - (half)_ImpForest * smoothstep(0.1h, 0.75h, i.cover) * (half)_FloraShade.w * saturate(1.3h - 2.0h * height);
+                albedo *= FloraDepth(shade * forest) / FloraDepth(shade);
                 half3 diffuse = albedo * (0.96h * FloraTops(height, FloraShadowGone(i.positionWS)));
                 // (no sun.distanceAttenuation: it comes from the per-object unity_LightData, which a procedural draw never gets —
                 // it read 0 and the impostors were lit by the sky alone, ≈ 3 × darker than the meshes)
@@ -367,12 +382,12 @@ Shader "Hidden/SailingGame/FloraImpostor"
                 half3 sunC = sun.color * CloudGapTint(cloud);
                 // the colour holds the crown's whole shade; the sun takes only a part of it on a mesh's leaves (z): the same here,
                 // or the flat trees are darker and harder than the solid ones beside them
-                half sunShade = lerp(1.0h, shade, (half)_FoliageParams.z) / shade;
+                half sunShade = wood * lerp(1.0h, shade * forest, (half)_FoliageParams.z) / shade;
                 half onSun = sunShade * FloraSunLeft(i.positionWS) * min(sun.shadowAttenuation, cloud);
-                half3 col = diffuse * (sunC * (saturate(dot(n, sun.direction)) * onSun) + SampleSH(n) * (half)_LeafSky);
+                half3 col = diffuse * (sunC * (saturate(dot(n, sun.direction)) * onSun) + SampleSH(n) * ((half)_LeafSky * forest));
                 half toSun = saturate(dot(-GetWorldSpaceNormalizeViewDir(i.positionWS), sun.direction));
                 half through = (half)_FoliageParams.x * (toSun * toSun * toSun * toSun * 0.8h + 0.05h * saturate(-dot(n, sun.direction)));
-                col += diffuse * sunC * half3(1.0h, 1.05h, 0.55h) * (through * onSun * (0.3h + 0.7h * shade));
+                col += diffuse * sunC * half3(1.0h, 1.05h, 0.55h) * (through * onSun * (0.3h + 0.7h * shade * forest));
                 if (_ImpDebug > 0.5) return half4(_ImpDebug < 1.5 ? albedo : _ImpDebug < 2.5 ? n * 0.5h + 0.5h : saturate(dot(n, sun.direction)).xxx, 1.0h);
                 col = LandFog(LandVapour(col, i.positionWS), GetWorldSpaceNormalizeViewDir(i.positionWS), InitializeInputDataFog(float4(i.positionWS, 1.0), i.fogFactor));   // M19.18: the land's haze, as the terrain under it
                 // never a NaN or a blinding value into the MSAA resolve and the bloom (as SailCanvas, Splinter)

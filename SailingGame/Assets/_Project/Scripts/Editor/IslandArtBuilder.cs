@@ -136,6 +136,14 @@ namespace SailingGame.EditorTools
             flora.barkTree = Lit("Flora_BarkTree", "Bark_Tree", false, 0.08f);
             flora.leafTree = Lit("Flora_LeafTree", "Leaf_Broadleaf", true, 0f, 0.75f);
             flora.leafBush = Lit("Flora_LeafBush", "Leaf_Bush", true, 0f, 0.8f);
+            // #355: all their plants wear the scanned trees' pictures (IslandFlora.ScannedTrees): only the settings are
+            // taken from these three, a picture left in would be loaded into the video memory for nothing
+            foreach (var m in new[] { flora.barkTree, flora.leafTree, flora.leafBush })
+            {
+                m.SetTexture("_BaseMap", null);
+                m.SetTexture("_BumpMap", null);
+                EditorUtility.SetDirty(m);
+            }
             flora.rock = new[]
             {
                 Lit("Rock_Limestone", "Ground_Rock", false, 0.1f, 0.8f),   // 2026-12-09: 0.7 → 0.8, the cliff masses cover the walls and must match the terrain beside them
@@ -374,7 +382,7 @@ namespace SailingGame.EditorTools
             (string mat, string tex, float bright)[] list =
             {
                 ("FloraLeafFan", "Leaf_FanPalm", 0.85f), ("FloraLeafPandanus", "Leaf_Pandanus", 0.85f),
-                ("FloraLeafCasuarina", "Leaf_Casuarina", 0.9f), ("FloraGrassTuft", "Leaf_GrassTuft", 0.8f),
+                ("FloraGrassTuft", "Leaf_GrassTuft", 0.8f),
             };
             foreach (var (name, tex, bright) in list)
             {

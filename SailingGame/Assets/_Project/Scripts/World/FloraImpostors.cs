@@ -13,9 +13,11 @@ namespace SailingGame.World
     /// </summary>
     public sealed class FloraImpostors : System.IDisposable
     {
-        public const int Grid = 8, Frame = 128, MaxSlices = 40;   // M19.24: 33 plants (was 18)
+        public const int Grid = 8, MaxSlices = 40;   // M19.24: 33 plants (was 18)
         const float Cutout = 0.4f;
-        const int DeepestMip = 3;
+        /// <summary>#355: a view's side, px — 128 a tree; 64 a bush, 15–25 px tall where its picture begins.</summary>
+        readonly int frame;
+        readonly int deepestMip;   // a view is 16 px there: deeper the views run into one another
         /// <summary>#295: beyond this, m, an impostor shows its one nearest baked view, not three blended (Ryan Brucks'
         /// octahedral impostors, Fortnite: one frame far away): a third of the texture reads a pixel. A plant there is
         /// ≈ 25 px tall, a view's step 1–3 px of it.</summary>
@@ -24,7 +26,7 @@ namespace SailingGame.World
         /// <summary>#295: the atlases as BC3, a quarter of the video memory (≈ 207 → ≈ 52 MB for 33 plants), encoded on the
         /// GPU as they are baked (BlockCompress.compute). Off (-impostorRaw, or a card that cannot): plain RGBA.</summary>
         public static bool Compress = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-impostorRaw") < 0;
-        const int Mips = DeepestMip + 1;   // the shader reads no deeper
+        int Mips => deepestMip + 1;   // the shader reads no deeper
 
         Texture albedo, normal;
         readonly Material capture, draw;
@@ -46,8 +48,10 @@ namespace SailingGame.World
         public bool Ok { get; private set; }
         public int Count => count;
 
-        public FloraImpostors()
+        public FloraImpostors(int frame)
         {
+            this.frame = frame;
+            deepestMip = Mathf.Max(0, Mathf.RoundToInt(Mathf.Log(frame / 16f, 2f)));
             var cs = Resources.Load<Shader>("FloraImpostorCapture");
             var ds = Resources.Load<Shader>("FloraImpostor");
             if (cs == null || ds == null || !cs.isSupported || !ds.isSupported) return;
@@ -75,13 +79,16 @@ namespace SailingGame.World
 
         /// <summary>#346: the leaves' relief in the pictures (× the near leaves' own) and the dark between the twigs. The
         /// user's, in the game (2026-12-26).</summary>
-        const float Relief = 1.11f, Hollow = 0.5f;
+        const float Relief = 1.11f, Hollow = 0.3f;
+        /// <summary>#355, the user's: how much the wood in a crown is painted over by the leaves' colour (1: the twigs were gone from the
+        /// picture); the forest's shade on the low parts of a plant, a share of the mesh's own.</summary>
+        const float SoftWood = 0.3f, ForestShade = 0.2f;
 
         /// <summary>Bake the plants: per slice its LOD0 mesh and its materials, one per submesh.</summary>
         public void Bake(Mesh[] meshes, Material[][] mats, System.Func<int, bool> softWood, System.Func<int, float> flexibility)
         {
             if (!Ok) return;
-            int slices = Mathf.Min(meshes.Length, MaxSlices), size = Grid * Frame;
+            int slices = Mathf.Min(meshes.Length, MaxSlices), size = Grid * frame;
             var encoder = Compress ? Resources.Load<ComputeShader>("BlockCompress") : null;
             bool packed = encoder != null && SystemInfo.supportsComputeShaders && encoder.HasKernel("CSMain") &&
                           SystemInfo.IsFormatSupported(GraphicsFormat.RGBA_DXT5_UNorm, GraphicsFormatUsage.Sample) &&
@@ -92,7 +99,7 @@ namespace SailingGame.World
             normal = Atlas("Flora impostors (normal)", size, slices, packed);
             long bytes = 0;
             for (int m = 0; m < Mips; m++) bytes += 2L * slices * (size >> m) * (size >> m) * (packed ? 1 : 4);
-            Debug.Log($"[Flora] impostors: {slices} plants, {size} px, {(packed ? "BC3" : "RGBA32")}, {bytes / 1048576} MB of video memory");
+            Debug.Log($"[Flora] impostors: {slices} plants, {size} px ({frame} a view), {(packed ? "BC3" : "RGBA32")}, {bytes / 1048576} MB of video memory");
 
             // one plant at a time: baked here with its mips, then encoded (or copied) into its slice
             // (the colour gamma-encoded by the bake shader itself)
@@ -114,7 +121,7 @@ namespace SailingGame.World
             bool measured = measure != null && SystemInfo.supportsComputeShaders && measure.HasKernel("CSMain");
             int measureKernel = measured ? measure.FindKernel("CSMain") : 0;
             var none = new uint[MaxSlices * Grid * Grid * 5];
-            for (int k = 0; k < none.Length; k += 5) { none[k] = none[k + 2] = measured ? (uint)Frame : 0u; none[k + 1] = none[k + 3] = measured ? 0u : (uint)Frame - 1; }
+            for (int k = 0; k < none.Length; k += 5) { none[k] = none[k + 2] = measured ? (uint)frame : 0u; none[k + 1] = none[k + 3] = measured ? 0u : (uint)frame - 1; }
             rects = new GraphicsBuffer(GraphicsBuffer.Target.Structured, none.Length, 4);
             rects.SetData(none);
             if (!measured) Debug.LogWarning("[Flora] FloraBounds missing (Resources): the impostors' quads are not trimmed");
@@ -149,7 +156,7 @@ namespace SailingGame.World
                                 new Vector4(r.z, u.z, -f.z, 0f),
                                 new Vector4(-Vector3.Dot(r, eye), -Vector3.Dot(u, eye), Vector3.Dot(f, eye), 1f));
                             var proj = Matrix4x4.Ortho(-R, R, -R, R, R * 0.5f, R * 3.5f);
-                            cmd.SetViewport(new Rect(i * Frame, j * Frame, Frame, Frame));
+                            cmd.SetViewport(new Rect(i * frame, j * frame, frame, frame));
                             cmd.SetViewProjectionMatrices(view, proj);
                             var m = mats[s];
                             for (int sub = 0; sub < mesh.subMeshCount && sub < m.Length; sub++)
@@ -172,7 +179,7 @@ namespace SailingGame.World
                                 var bump = src.HasProperty("_BumpMap") ? src.GetTexture("_BumpMap") : null;
                                 if (bump != null) props.SetTexture("_BumpMap", bump);
                                 props.SetFloat("_Relief", bump != null ? Relief * src.GetFloat("_BumpScale") : 0f);
-                                props.SetFloat("_SoftWood", sub == 0 && m.Length > 1 && softWood != null && softWood(s) ? 1f : 0f);
+                                props.SetFloat("_SoftWood", sub == 0 && m.Length > 1 && softWood != null && softWood(s) ? SoftWood : 0f);
                                 cmd.DrawMesh(mesh, Matrix4x4.identity, capture, sub, 0, props);   // the block is copied here
                             }
                         }
@@ -184,7 +191,7 @@ namespace SailingGame.World
                     cmd.SetComputeBufferParam(measure, measureKernel, "_Rects", rects);
                     cmd.SetComputeIntParam(measure, "_First", s * Grid * Grid * 5);
                     cmd.SetComputeIntParam(measure, "_Grid", Grid);
-                    cmd.SetComputeIntParam(measure, "_Frame", Frame);
+                    cmd.SetComputeIntParam(measure, "_Frame", frame);
                     cmd.DispatchCompute(measure, measureKernel, size / 8, size / 8, 1);
                 }
                 for (int t = 0; t < 2; t++)
@@ -218,8 +225,9 @@ namespace SailingGame.World
             mpb.SetBuffer("_ImpRect", rects);
             mpb.SetVectorArray("_ImpBounds", bounds);
             mpb.SetVectorArray("_ImpTint", tints);
-            mpb.SetVector("_ImpParams", new Vector4(Grid, Frame, Cutout, DeepestMip));
+            mpb.SetVector("_ImpParams", new Vector4(Grid, frame, Cutout, deepestMip));
             mpb.SetFloat("_ImpOneFrom", OneFrameFrom);
+            mpb.SetFloat("_ImpForest", ForestShade);
             mpb.SetVector("_FloraFade", IslandFlora.FadeOf(2));
             // -impostorDebug N: 1 colour unlit, 2 normals, 3 sunlight (checking the bake in a build)
             var args = System.Environment.GetCommandLineArgs();
@@ -228,7 +236,7 @@ namespace SailingGame.World
         }
 
         /// <summary>An empty atlas on the GPU only: no copy of it in the program's memory.</summary>
-        static Texture2DArray Atlas(string name, int size, int slices, bool packed)
+        Texture2DArray Atlas(string name, int size, int slices, bool packed)
         {
             var t = new Texture2DArray(size, size, slices, packed ? GraphicsFormat.RGBA_DXT5_UNorm : GraphicsFormat.R8G8B8A8_UNorm,
                                        TextureCreationFlags.MipChain, Mips)
@@ -291,9 +299,12 @@ namespace SailingGame.World
             int n = 0;
             for (int k = 0; k < r.Length; k += 5)
                 if (r[k + 4] > 0) { box += (r[k + 1] - r[k] + 1.0) * (r[k + 3] - r[k + 2] + 1.0); full += r[k + 4]; n++; }
-            double all = System.Math.Max(1, n) * (double)Frame * Frame;
+            double all = System.Math.Max(1, n) * (double)frame * frame;
             return System.FormattableString.Invariant($"{count} impostors, {castCount} casting; of a view the plant's box is {box / all:P0}, the plant itself {full / all:P0}");
         }
+
+        /// <summary>#355, PerfSweep: only the plants nearer than this, m, are drawn.</summary>
+        public static float SweepWithin = float.MaxValue;
 
         public void SweepPass(string pass, bool on) { if (draw != null) draw.SetShaderPassEnabled(pass, on); }
 
@@ -308,7 +319,9 @@ namespace SailingGame.World
                 receiveShadows = false,
                 matProps = mpb,
             };
-            Graphics.RenderPrimitives(rp, MeshTopology.Triangles, 6, count);
+            // the list lies nearest first and bandCount[b] is the end of band b (Upload)
+            int shown = SweepWithin >= Bands * BandM ? count : SweepWithin < BandM ? 0 : bandCount[(int)(SweepWithin / BandM) - 1];
+            if (shown > 0) Graphics.RenderPrimitives(rp, MeshTopology.Triangles, 6, shown);
         }
 
         // #333: the plants that cast a shadow, near ones drawn as meshes too: a list of their own
@@ -334,7 +347,7 @@ namespace SailingGame.World
                 castMpb.SetTexture("_ImpAlbedo", albedo);
                 castMpb.SetBuffer("_ImpRect", rects);
                 castMpb.SetVectorArray("_ImpBounds", bounds);
-                castMpb.SetVector("_ImpParams", new Vector4(Grid, Frame, Cutout, DeepestMip));
+                castMpb.SetVector("_ImpParams", new Vector4(Grid, frame, Cutout, deepestMip));
             }
             if (castBuffer == null || castBuffer.count < castCount * 2)
             {
