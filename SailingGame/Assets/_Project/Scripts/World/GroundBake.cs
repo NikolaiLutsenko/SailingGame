@@ -599,14 +599,14 @@ namespace SailingGame.World
             if (cam == null || Event.current.type != EventType.Repaint) return;
             Vector2 at = Cursor.lockState == CursorLockMode.Locked || Mouse.current == null
                 ? new Vector2(Screen.width, Screen.height) * 0.5f : Mouse.current.position.ReadValue();
-            float far = Reach(cam.ScreenPointToRay(at));
+            float far = CursorRayDistance(cam.ScreenPointToRay(at));
             style ??= new GUIStyle(GUI.skin.box) { fontSize = 18, alignment = TextAnchor.MiddleCenter };
             string text = far < 0f ? "—" : far < 100f ? $"{far:F1} м" : $"{far:F0} м";
             GUI.Box(new Rect(Mathf.Min(at.x + 22f, Screen.width - 100f), Mathf.Min(Screen.height - at.y + 14f, Screen.height - 30f), 96f, 28f), text, style);
         }
 
         /// <summary>To the nearest of the land, the sea and what has a collider, m; −1: the sky.</summary>
-        static float Reach(Ray ray)
+        internal static float CursorRayDistance(Ray ray)
         {
             const float Most = 15000f;
             float best = Physics.Raycast(ray, out var hit, Most, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore) ? hit.distance : Most;

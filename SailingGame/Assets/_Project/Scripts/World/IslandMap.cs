@@ -44,6 +44,7 @@ namespace SailingGame.World
         public TerrainLayer[] layerAssets = new TerrainLayer[0];
         public GameObject quayPreviewModel;
         public GameObject stoneQuaySegment, timberPierSegment, harborFittings;
+        public GameObject harborTimberBay, harborBoathouse, harborBarrels, harborCrate;
         [Tooltip("Our one-pass terrain shader's material (SailingGame/IslandTerrain, made by IslandArtBuilder; PLAN_TerrainAAA.md " +
                  "step 1). Empty or without its texture arrays = URP Terrain/Lit (terrainMaterial). -terrainLegacy forces the old one")]
         public Material customTerrainMaterial;

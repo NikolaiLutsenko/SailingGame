@@ -1,9 +1,14 @@
 using SailingGame.AI;
+using SailingGame.CameraControl;
 using SailingGame.Combat;
+using SailingGame.Core;
+using SailingGame.UI.Toolkit;
 using SailingGame.Weather;
 using SailingGame.Wind;
+using SailingGame.World;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using HudLabel = UnityEngine.UIElements.Label;
 
 namespace SailingGame.UI
 {
@@ -54,6 +59,13 @@ namespace SailingGame.UI
         const float Step = 0.2f, Settle = 0.5f;
 
         GUIStyle text, bold, title, button, slotButton, lastSlotButton;
+        HudLabel diagnosticsHud;
+        bool showDiagnostics, showShipDistance;
+        float diagnosticsSeconds;
+        int diagnosticsFrames;
+        const string EmptyDiagnostics = "FPS —   ·   Від камери —";
+        bool DiagnosticsVisible => showDiagnostics && !Looks.Off && (!MainMenu.Wanted || CareerScreen.OnMap);
+
         readonly FrameTiming[] timing = new FrameTiming[1];
         float gpuMs;
 
@@ -78,7 +90,8 @@ namespace SailingGame.UI
 
         void Awake()
         {
-            SailingGame.Core.GuiPainter.Add(this, () => IsOpen, DrawGui);
+            (showDiagnostics, showShipDistance) = QuickStart.Diagnostics;
+            GuiPainter.Add(this, () => IsOpen, DrawGui);
             pages = new[]
             {
                 new SettingsPage("Збережені сцени", DrawScenes),
@@ -88,7 +101,8 @@ namespace SailingGame.UI
                 new SettingsPage("Хмари", DrawClouds),
                 new SettingsPage("Море", DrawSea),
                 new SettingsPage("Снаряди", DrawProjectiles),
-                new SettingsPage("Тіні", (x, y, width) => CheckList.DrawShadows(x, y, width, Lh, text, button))
+                new SettingsPage("Тіні", (x, y, width) => CheckList.DrawShadows(x, y, width, Lh, text, button)),
+                new SettingsPage("Дев-фічі", DrawDiagnosticsSettings)
             };
         }
 
@@ -118,7 +132,19 @@ namespace SailingGame.UI
             }
         }
 
-        void OnDisable() => IsOpen = false;
+        void OnEnable()
+        {
+            if (showDiagnostics) HudRoot.Late(UpdateDiagnosticsHud);
+        }
+
+        void OnDisable()
+        {
+            IsOpen = false;
+            HudRoot.Unlate(UpdateDiagnosticsHud);
+            diagnosticsHud?.Show(false);
+        }
+
+        void OnDestroy() => diagnosticsHud?.RemoveFromHierarchy();
 
         static void Open()
         {
@@ -127,6 +153,94 @@ namespace SailingGame.UI
         }
 
         const int CareerPage = 2;
+        int DiagnosticsPage => pages.Length - 1;
+
+        float DrawDiagnosticsSettings(float x, float y, float width)
+        {
+            bool show = PadNav.Toggle(new Rect(x, y, width, Lh), showDiagnostics,
+                "Показувати FPS і відстань від камери до точки під курсором", GUI.skin.toggle);
+            y += Lh + 4f;
+            bool shipDistance = PadNav.Toggle(new Rect(x, y, width, Lh), showShipDistance,
+                "Також показувати відстань від корабля", GUI.skin.toggle);
+            if (show != showDiagnostics || shipDistance != showShipDistance)
+                QuickStart.SaveDiagnostics(show, shipDistance);
+            showShipDistance = shipDistance;
+
+            if (show != showDiagnostics)
+            {
+                showDiagnostics = show;
+                diagnosticsSeconds = 0f;
+                diagnosticsFrames = 0;
+                if (show)
+                {
+                    diagnosticsHud?.Set(EmptyDiagnostics, Color.white);
+                    HudRoot.Late(UpdateDiagnosticsHud);
+                }
+                else
+                {
+                    HudRoot.Unlate(UpdateDiagnosticsHud);
+                    diagnosticsHud?.Show(false);
+                }
+            }
+            return y + Lh;
+        }
+
+        void UpdateDiagnosticsHud()
+        {
+            bool visible = DiagnosticsVisible;
+            diagnosticsHud?.Show(visible);
+            if (!visible) return;
+
+            using var perf = PerfTimer.Measure("HUD.DevDiagnostics");
+            if (diagnosticsHud == null)
+            {
+                var layer = HudRoot.Layer(HudLayer.Popups);
+                if (layer == null) return;
+                diagnosticsHud = Ui.Text(layer, 13, anchor: TextAnchor.MiddleLeft, name: "dev-diagnostics");
+                diagnosticsHud.Fill(Back);
+                diagnosticsHud.style.paddingLeft = 8f;
+                diagnosticsHud.Set(EmptyDiagnostics, Color.white);
+            }
+            diagnosticsHud.Place(12f, 50f, showShipDistance ? 322f : 192f, 24f); // Below the menu button.
+
+            diagnosticsSeconds += Time.unscaledDeltaTime;
+            diagnosticsFrames++;
+            if (diagnosticsSeconds < 0.25f) return;
+
+            float fps = diagnosticsFrames / diagnosticsSeconds;
+            diagnosticsSeconds = 0f;
+            diagnosticsFrames = 0;
+            var view = UnityEngine.Camera.main;
+            bool hit = TryCursorPoint(view, out Vector3 point);
+            string distance = hit ? $"{Vector3.Distance(view.transform.position, point):0} м" : "—";
+            string status = $"FPS {fps:0}   ·   Від камери {distance}";
+            if (showShipDistance)
+            {
+                string shipDistance = hit && view.TryGetComponent(out ShipCamera shipCamera) && shipCamera.Target != null
+                    ? $"{Vector3.Distance(shipCamera.Target.position, point):0} м" : "—";
+                status += $"   ·   Від корабля {shipDistance}";
+            }
+            diagnosticsHud.Set(status, Color.white);
+        }
+
+        static bool TryCursorPoint(UnityEngine.Camera view, out Vector3 point)
+        {
+            point = default;
+            var mouse = Mouse.current;
+            if (CareerScreen.OnMap || mouse == null || Cursor.lockState == CursorLockMode.Locked ||
+                view == null)
+                return false;
+
+            Vector2 screenPoint = mouse.position.ReadValue();
+            if (!view.pixelRect.Contains(screenPoint)) return false;
+
+            Ray ray = view.ScreenPointToRay(screenPoint);
+            float hitDistance = GroundBake.CursorRayDistance(ray);
+            if (hitDistance < 0f) return false;
+
+            point = ray.GetPoint(hitDistance);
+            return true;
+        }
 
         /// <summary>The career's ship changed by hand (#362): on the map at once, up close — back on the map.</summary>
         float DrawCareer(float x, float y, float width)
@@ -207,20 +321,22 @@ namespace SailingGame.UI
         void DrawPageList(Rect area)
         {
             const float row = Lh + 6f;
-            bool onMap = CareerScreen.OnMap;   // nothing else is there to set
-            if (onMap) selectedPage = CareerPage;
+            bool onMap = CareerScreen.OnMap;
+            if (onMap && selectedPage != DiagnosticsPage) selectedPage = CareerPage;
             float innerWidth = area.width - 16f;
             int first = PadNav.Count;
-            pageListScroll = GUI.BeginScrollView(area, pageListScroll, new Rect(0f, 0f, innerWidth, pages.Length * row));
+            pageListScroll = GUI.BeginScrollView(area, pageListScroll, new Rect(0f, 0f, innerWidth, (onMap ? 2 : pages.Length) * row));
+            float y = 0f;
             for (int i = 0; i < pages.Length; i++)
             {
-                if (onMap && i != CareerPage) continue;
+                if (onMap && i != CareerPage && i != DiagnosticsPage) continue;
                 GUI.color = selectedPage == i ? Gold : Color.white;
-                if (PadNav.Button(new Rect(0f, i * row, innerWidth, row - 4f), pages[i].Name, button) && selectedPage != i)
+                if (PadNav.Button(new Rect(0f, y, innerWidth, row - 4f), pages[i].Name, button) && selectedPage != i)
                 {
                     selectedPage = i;
                     GUIUtility.keyboardControl = 0;
                 }
+                y += row;
             }
             GUI.color = Color.white;
             GUI.EndScrollView();

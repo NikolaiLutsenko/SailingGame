@@ -708,7 +708,7 @@ namespace SailingGame.World
                 var terrain = islandMap.Land;
                 var quay = quaySite.district == null
                     ? QuayPreview.Place(islandMap.quayPreviewModel, terrain, new Vector3(quaySite.x - mx, 0f, quaySite.z - mz), quaySite)
-                    : QuayPreview.PlaceDistrict(islandMap, terrain, quaySite.district, mx, mz);
+                    : QuayPreview.PlaceDistrict(islandMap, terrain, quaySite.district, mx, mz, legacyBoardwalk: true);
                 if (quay != null)
                 {
                     if (quaySite.district != null) islandMap.SetHarborSurf(new[] { quaySite.district }, mx, mz);

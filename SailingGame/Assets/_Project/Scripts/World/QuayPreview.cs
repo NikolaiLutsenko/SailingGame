@@ -25,7 +25,8 @@ namespace SailingGame.World
             public string shipClass;
         }
 
-        internal static Transform PlaceDistrict(IslandMap island, LandGround terrain, HarborDistrict plan, float mx, float mz)
+        internal static Transform PlaceDistrict(IslandMap island, LandGround terrain, HarborDistrict plan, float mx, float mz,
+                                                bool legacyBoardwalk = false)
         {
             if (terrain == null || island.stoneQuaySegment == null || island.timberPierSegment == null || island.harborFittings == null)
             {
@@ -39,21 +40,18 @@ namespace SailingGame.World
                     -a.width * .5f, a.width * .5f, -a.length * .5f, a.length * .5f);
             }
 
-            float turning = Depth(plan.navigation[0]), route = float.PositiveInfinity;
-            for (int i = 1; i < plan.navigation.Length; i++) route = Mathf.Min(route, Depth(plan.navigation[i]));
-            float large = float.PositiveInfinity, small = float.PositiveInfinity;
-            foreach (var berth in plan.Berths())
+            bool generated = plan.timberLayout != null && island.harborTimberBay != null;
+            bool timberQuay = plan.depth > 0f && plan.depth < 6.2f && island.harborTimberBay != null;
+            if (!generated)
             {
-                float depth = Depth(berth);
-                if (berth.width >= 90) large = Mathf.Min(large, depth);
-                else small = Mathf.Min(small, depth);
-            }
-            Debug.Log(FormattableString.Invariant(
-                $"[Harbor] minimum terrain depths: turning {turning:F2} m, approach {route:F2} m, berths {Mathf.Min(large, small):F2} m"));
-            if (Mathf.Min(turning, route, large, small) < HarborChannel.RequiredDepth)
-            {
-                Debug.LogError("[Harbor] design depth failed on the final heightmap");
-                return null;
+                float minimum = float.PositiveInfinity;
+                foreach (var area in plan.navigation) minimum = Mathf.Min(minimum, Depth(area));
+                foreach (var berth in plan.Berths()) minimum = Mathf.Min(minimum, Depth(berth));
+                if (minimum < plan.RequiredDepth)
+                {
+                    Debug.LogWarning(FormattableString.Invariant($"[Harbor] design depth failed on the final heightmap: {minimum:F2} m"));
+                    return null;
+                }
             }
             var group = new GameObject("Harbor district");
             var fittings = new Dictionary<string, GameObject>();
@@ -71,8 +69,9 @@ namespace SailingGame.World
             int stone = 0, timber = 0, decorative = 0, links = 0, wings = 0;
             foreach (var pier in plan.piers)
             {
+                if (generated && pier.timber) continue;
                 string name = pier.decorative ? $"Decorative landing {++decorative}" :
-                              pier.timber ? $"Timber pier {++timber}" : $"Stone quay {++stone}";
+                              pier.timber ? $"Timber pier {++timber}" : timberQuay ? "Timber quay" : $"Stone quay {++stone}";
                 var frame = new GameObject(name).transform;
                 frame.SetParent(group.transform, false);
                 frame.SetPositionAndRotation(new Vector3(pier.x - mx, 0f, pier.z - mz), Quaternion.Euler(0, pier.yaw, 0));
@@ -80,6 +79,12 @@ namespace SailingGame.World
                 {
                     string landing = pier.landing == 3 ? "RuinedLanding" : pier.landing == 2 ? "LandingF" : "LandingT";
                     Fit(landing, frame, Vector3.zero, Vector3.one);
+                    continue;
+                }
+                if (!pier.timber && timberQuay)
+                {
+                    HarborDecks.PlaceQuay(island, terrain, frame, pier.smallStone ? 66f : 101f);
+                    main ??= frame;
                     continue;
                 }
                 var model = UnityEngine.Object.Instantiate(pier.timber ? island.timberPierSegment : island.stoneQuaySegment, frame, false);
@@ -114,11 +119,25 @@ namespace SailingGame.World
                     for (int i = 0; i < count; i++)
                         Fit("QuayJoin", frame, new Vector3((i + .5f) * span - join.width * .5f, 0f, 0f), new Vector3(span / 4f, 1, 1));
                 }
-            if (fittings.TryGetValue("Dock_Platform_4m.025", out var platform) &&
+            if (generated)
+            {
+                fittings.TryGetValue("Boat_Rowboat.002", out var rowboat);
+                firstTimber = HarborDecks.Place(island, terrain, plan.timberLayout, group.transform, mx, mz, rowboat);
+                int large = 0, medium = 0, small = 0, central = 0;
+                foreach (var berth in plan.timberLayout.moorings)
+                {
+                    if (berth.shipClass >= 2) { large++; if (berth.central) central++; }
+                    else if (berth.shipClass == 1) medium++;
+                    else small++;
+                }
+                Debug.Log($"[Harbor] port {plan.portId}: {plan.timberLayout.runs.Length} generated deck runs, " +
+                          $"{large} ships of the line ({central} central), {medium} frigates, {small} small craft");
+            }
+            else if (legacyBoardwalk && fittings.TryGetValue("Dock_Platform_4m.025", out var platform) &&
                 fittings.TryGetValue("Timber pile extension", out var pile))
                 HarborBoardwalk.Place(group.transform, terrain, plan, mx, mz, platform, pile);
             string ground = stone > 0 ? FormattableString.Invariant($", lowest ground behind stone quays {bank:F2} m") : "";
-            Debug.Log($"[Harbor] {stone} stone quays, {links} links, {timber} timber piers, {wings} wings, {decorative} decorative landings{ground}");
+            if (!generated) Debug.Log($"[Harbor] {stone} stone quays, {links} links, {timber} timber piers, {wings} wings, {decorative} decorative landings{ground}");
             if (plan.town != null && plan.town.width > 0 && plan.town.length > 0)
             {
                 var town = plan.town;

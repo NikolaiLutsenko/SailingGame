@@ -23,6 +23,25 @@ namespace SailingGame.MapGen
             /// <summary>Share of land, 0…1; its height, m, 0 at sea; its woods, 0…1; the sea's height, m, 0 on land.</summary>
             public float[] land, high, wood, deep;
 
+            /// <summary>Keep the part a tile can draw, plus the samples its blur reads.</summary>
+            public Patch Window(int left, int bottom, int right, int top, int halo)
+            {
+                int x = Math.Max(0, left - x0 - halo), y = Math.Max(0, bottom - y0 - halo);
+                int side = Math.Min(res, Math.Max(Math.Min(res, right - x0 + halo) - x, Math.Min(res, top - y0 + halo) - y));
+                if (side == res) return this;
+                x = Math.Min(x, res - side);
+                y = Math.Min(y, res - side);
+                return new Patch { x0 = x0 + x, y0 = y0 + y, res = side, land = Copy(land), high = Copy(high), wood = Copy(wood), deep = Copy(deep) };
+
+                float[] Copy(float[] values)
+                {
+                    var result = new float[side * side];
+                    for (int row = 0; row < side; row++)
+                        Array.Copy(values, (row + y) * res + x, result, row * side, side);
+                    return result;
+                }
+            }
+
             /// <summary>The same for a sheet half as large.</summary>
             public Patch Half() => new Patch { x0 = x0 / 2, y0 = y0 / 2, res = res / 2, land = Half(land), high = Half(high), wood = Half(wood), deep = Half(deep) };
 
@@ -69,16 +88,42 @@ namespace SailingGame.MapGen
             for (int i = 0; i < order.Length; i++) { order[i] = i; size[i] = -w.islands[i].radius; }
             Array.Sort(size, order);
             var all = new Patch[order.Length];
-            Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(order, true), MapThreads.Options, i => all[i] = Raise(w.islands[i], w.size, n, s));
+            Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(order, true), MapThreads.Options, i =>
+            {
+                var source = new Source(w.islands[i], s);
+                all[i] = source.Raise(w.size, n, source.Area(w.size, n));
+            });
             return all;
         }
 
-        static Patch Raise(IslandPassport p, float size, int n, MapGenSettings s)
+        public sealed class Source
         {
-            var isl = p.CreateIsland();
-            float k = s.worldScale, cell = size / n, reach = isl.BoundRadius * k + Shore;
-            int x0 = Floor((p.x - reach) / cell + n * 0.5f), y0 = Floor((p.z - reach) / cell + n * 0.5f);
-            int res = ((int)Math.Ceiling(2f * reach / cell) / Align + 2) * Align, count = res * res;
+            readonly IslandPassport p;
+            readonly Island isl;
+            readonly MapGenSettings settings;
+
+            public Source(IslandPassport passport, MapGenSettings settings)
+            {
+                p = passport;
+                isl = p.CreateIsland();
+                this.settings = settings;
+            }
+
+            public (int x, int y, int side) Area(float size, int n)
+            {
+                float cell = size / n, reach = isl.BoundRadius * settings.worldScale + Shore;
+                int x = Floor((p.x - reach) / cell + n * 0.5f), y = Floor((p.z - reach) / cell + n * 0.5f);
+                return (x, y, ((int)Math.Ceiling(2f * reach / cell) / Align + 2) * Align);
+            }
+
+            public Patch Raise(float size, int n, (int x, int y, int side) area) => WorldRelief.Raise(p, isl, size, n, settings, area);
+        }
+
+        static Patch Raise(IslandPassport p, Island isl, float size, int n, MapGenSettings s, (int x, int y, int side) area)
+        {
+            float k = s.worldScale, cell = size / n;
+            var (x0, y0, res) = area;
+            int count = res * res;
             float ox = (x0 + 0.5f - n * 0.5f) * cell - p.x, oz = (y0 + 0.5f - n * 0.5f) * cell - p.z;   // the first pixel's middle from the island's
             var mask = new float[count];
             var cliff = new float[count];

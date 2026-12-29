@@ -9,20 +9,16 @@ using UnityEngine;
 
 namespace SailingGame.UI
 {
-    /// <summary>
-    /// Paints the career map's fine picture into its file (MECHANICS.md M22.7, #327), if it is not there yet: ahead of time
-    /// on a few cores, for the last save while the main menu is open and for a new world while its name is typed; on half of
-    /// them once a map waits for it. One picture at a time: another world's stops the one before. Main thread only, but <see cref="Files"/>.
-    /// </summary>
+    /// <summary>Caches the small overview of the career map and prepares it ahead while the menu is open.</summary>
     static class CareerChartMaker
     {
-        /// <summary>The picture's side, px: 24 m a pixel, at 1080p the closest view hardly stretches it.</summary>
-        public const int Size = 8192;
+        public const int Size = 1024;
 
         sealed class Job
         {
             public WorldData world;
-            public Task<(byte[] packed, WorldMapPainter.Rose rose)> task;
+            public Task<(byte[] packed, WorldMapPainter.Rose rose, string file, bool cached)> task;
+            public Task<string> file;
             public CancellationTokenSource stop;
             public ParallelOptions cores;
         }
@@ -62,12 +58,13 @@ namespace SailingGame.UI
         /// <summary>The picture is painted for a map that is open: not to be stopped.</summary>
         public static bool Wanted { get; private set; }
 
-        /// <summary>The fine picture of this world, from its file or painted into it. A map asks for it.</summary>
-        public static Task<(byte[] packed, WorldMapPainter.Rose rose)> Want(WorldData world)
+        /// <summary>The overview, from its file or painted into it. A map asks for it.</summary>
+        public static Task<(byte[] packed, WorldMapPainter.Rose rose, string file, bool cached)> Want(WorldData world, out Task<string> cacheFile)
         {
             var j = Begin(world);
             Wanted = true;
             j.cores.MaxDegreeOfParallelism = Math.Max(2, Environment.ProcessorCount / 2);
+            cacheFile = j.file;
             return j.task;
         }
 
@@ -77,7 +74,7 @@ namespace SailingGame.UI
             if (job == null || !Same(job.world, world)) return;
             Wanted = false;
             job.cores.MaxDegreeOfParallelism = MapThreads.Few;
-            if (job.task.IsCompleted) job = null;   // 43 MB
+            if (job.task.IsCompleted) job = null;
         }
 
         /// <summary>Paints it before it is asked for.</summary>
@@ -119,21 +116,22 @@ namespace SailingGame.UI
             var shared = Files;
             var stop = new CancellationTokenSource();
             var cores = new ParallelOptions { MaxDegreeOfParallelism = MapThreads.Few, CancellationToken = stop.Token };
+            var key = Task.Run(async () => (await shared).FileOf(world), stop.Token);
             return job = new Job
             {
-                world = world, stop = stop, cores = cores,
-                task = Task.Run(() =>
+                world = world, stop = stop, cores = cores, file = key,
+                task = Task.Run(async () =>
                 {
+                    string file = await key;
                     MapThreads.InBackground(cores);
                     var s = shared.Result;
-                    string file = s.FileOf(world);
                     var kept = CareerChartFile.Read(file, Size, out var rose);
-                    if (kept != null) return (kept, rose);
+                    if (kept != null) return (kept, rose, file, true);
                     var t = System.Diagnostics.Stopwatch.StartNew();
-                    var made = WorldMapPainter.Chart(world, Size, Size, s.engravings, out rose);
+                    var made = WorldMapPainter.Chart(world, Size, Size / 2, s.engravings, out rose);
                     CareerChartFile.Write(file, made, rose);
-                    Debug.Log($"[Career] the map of seed {world.seed} painted into its file in {t.Elapsed.TotalSeconds:F1} s");
-                    return (made, rose);
+                    Debug.Log($"[Career] overview for seed {world.seed} painted and cached in {t.Elapsed.TotalMilliseconds:F0} ms");
+                    return (made, rose, file, false);
                 }, stop.Token),
             };
         }

@@ -24,8 +24,10 @@ namespace SailingGame.MapGen
         }
 
         /// <summary>Marks the cells whose middle is on the land inside these rings (even-odd: lakes and lagoons stay water).</summary>
-        public static void Fill(float[][] rings, float size, int res, byte[] cells, byte value)
+        public static void Fill(float[][] rings, float size, int res, byte[] cells, byte value, int left = 0, int bottom = 0, int width = 0)
         {
+            if (width == 0) width = res;
+            int right = left + width, top = bottom + width;
             var cross = new Dictionary<int, List<float>>();
             float k = res / size, half = res * 0.5f - 0.5f;
             foreach (var r in rings)
@@ -34,7 +36,7 @@ namespace SailingGame.MapGen
                     int b = a + 2 < r.Length ? a + 2 : 0;
                     float x0 = r[a] * k + half, y0 = r[a + 1] * k + half, x1 = r[b] * k + half, y1 = r[b + 1] * k + half;
                     if (y0 > y1) { (x0, x1) = (x1, x0); (y0, y1) = (y1, y0); }
-                    for (int y = Math.Max(0, (int)Math.Ceiling(y0)); y < y1 && y < res; y++)
+                    for (int y = Math.Max(bottom, (int)Math.Ceiling(y0)); y < y1 && y < top; y++)
                     {
                         if (!cross.TryGetValue(y, out var l)) cross[y] = l = new List<float>();
                         l.Add(x0 + (x1 - x0) * (y - y0) / (y1 - y0));
@@ -45,7 +47,7 @@ namespace SailingGame.MapGen
                 var l = row.Value;
                 l.Sort();
                 for (int q = 0; q + 1 < l.Count; q += 2)
-                    for (int x = Math.Max(0, (int)Math.Ceiling(l[q])); x <= l[q + 1] && x < res; x++) cells[row.Key * res + x] = value;
+                    for (int x = Math.Max(left, (int)Math.Ceiling(l[q])); x <= l[q + 1] && x < right; x++) cells[(row.Key - bottom) * width + x - left] = value;
             }
         }
 

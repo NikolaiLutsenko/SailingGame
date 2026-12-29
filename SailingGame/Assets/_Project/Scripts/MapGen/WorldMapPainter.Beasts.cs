@@ -394,7 +394,7 @@ namespace SailingGame.MapGen
             float strong = Small(e.name) ? 0.75f : 0.62f;   // the small are of thin lines
             float px = 1f / (b.k * s.k);   // its px in one of the sheet
             float left = s.At(b.x) - e.width * 0.5f / px, low = s.At(b.z) - e.height * 0.5f / px;
-            int x0 = Math.Max(0, (int)left), x1 = Math.Min(s.n, (int)(left + e.width / px) + 2), y0 = Math.Max(0, (int)low), y1 = Math.Min(s.n, (int)(low + e.height / px) + 2);
+            int x0 = Math.Max(s.left, (int)left), x1 = Math.Min(s.Right, (int)(left + e.width / px) + 2), y0 = Math.Max(s.bottom, (int)low), y1 = Math.Min(s.Top, (int)(low + e.height / px) + 2);
             if (x0 >= x1 || y0 >= y1) return;
             Parallel.For(y0, y1, MapThreads.Options, y =>
             {
@@ -402,8 +402,8 @@ namespace SailingGame.MapGen
                 {
                     float u = (x + 0.5f - left) * px;
                     e.At(b.mirrored ? e.width - u : u, (y + 0.5f - low) * px, px, out float ink, out float body);
-                    if (s.land[y * s.n + x] == 3) continue;   // behind another
-                    if (body > 0.5f) s.land[y * s.n + x] = 3;
+                    if (s.land[s.Index(x, y)] == 3) continue;   // behind another
+                    if (body > 0.5f) s.land[s.Index(x, y)] = 3;
                     s.Ink(x, y, ink * strong);
                 }
             });

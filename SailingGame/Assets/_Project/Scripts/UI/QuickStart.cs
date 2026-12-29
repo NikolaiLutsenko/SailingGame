@@ -74,6 +74,8 @@ namespace SailingGame.UI
         {
             public bool enabled;    // quick start: the next launch begins the last slot played
             public bool record;     // keep the last MaxSlots battles, not one
+            public bool devDiagnostics;
+            public bool devShipDistance;
             public long last;       // the slot played last
             public int career;      // the career's save slot being played; 0: none, or a battle since
             public Slot[] slots = new Slot[0];
@@ -185,6 +187,15 @@ namespace SailingGame.UI
 
         public static IReadOnlyList<Slot> Slots => Data.slots;
         public static long LastPlayed => Data.last;
+
+        internal static (bool visible, bool shipDistance) Diagnostics => (Data.devDiagnostics, Data.devShipDistance);
+
+        internal static void SaveDiagnostics(bool visible, bool shipDistance)
+        {
+            Data.devDiagnostics = visible;
+            Data.devShipDistance = shipDistance;
+            Write();
+        }
 
         /// <summary>The career's save slot being played, 0 for none. Written as it changes, not at the exit: a killed game keeps it too.</summary>
         public static int CareerPlayed
