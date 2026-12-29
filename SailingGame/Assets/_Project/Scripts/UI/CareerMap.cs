@@ -912,8 +912,8 @@ namespace SailingGame.UI
                 target = PaperAt(zoomTo, center.x, center.y);
                 if (following && pointer.HasValue)
                 {
-                    Vector2 ship = center / world.size;
-                    pointer = target.center + new Vector2(ship.x, -ship.y) * target.width;
+                    Vector2 middle = center / world.size;
+                    pointer = target.center + new Vector2(middle.x, -middle.y) * target.width;
                 }
             }
             tiles.Draw(paper, target, ScreenArea, pointer);
