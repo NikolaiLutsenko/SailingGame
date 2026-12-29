@@ -19,6 +19,9 @@ namespace SailingGame.World
     /// </summary>
     public partial class IslandMap
     {
+        /// <summary>The heights' range in the world's windows, m: one for all, or the same land would have other numbers in each.</summary>
+        const float WorldLow = -80f, WorldHigh = 920f;
+
         public const long PlacesLimit = 2L << 30, IslandsLimit = 1L << 30, TilesLimit = 3L << 30;   // the user's: 6 GB in all. A window ≈ 35 MB, an island ≈ 1 MB (368 in a world)
 
         /// <summary>The files' folder, one for all the copies of the game on the machine. First asked on the main thread (StartPlace).</summary>
@@ -43,7 +46,7 @@ namespace SailingGame.World
             takeNext = true;
             placeNext = place;
             voyageNext = new Voyage { world = world, place = place, st = st, hr = hr, ar = ar, blur = blur, fs = fs, key = key, dir = dir };
-            FarIslands.Prepare(world, place, st, pending, i => IslandOf(world, i, st, key, dir));
+            FarIslands.Prepare(world, place, st, pending, i => IslandOf(world, i, st, key, dir), i => HasIsland(world, i, key, dir));
             Built Make() => BuildPlace(world, place, st, hr, ar, blur, fs, p, key, dir, channel, district, ports);
         }
 
@@ -311,11 +314,7 @@ namespace SailingGame.World
         static string IslandFile(WorldData world, int index, string key, string dir) =>
             key != null ? Path.Combine(dir, $"island_{CodeTag}_{HashOf(key, world, new List<int> { index }, ""):x16}.map") : null;
 
-        /// <summary>Worker thread: one island from its file, or made and written.</summary>
-        static MapData IslandOf(WorldData world, int index, MapGenSettings st, string key, string dir)
-        {
-            lock (gates.GetOrAdd(index, _ => new object())) return IslandAlone(world, index, st, key, dir);
-        }
+        static bool HasIsland(WorldData world, int index, string key, string dir) => key != null && File.Exists(IslandFile(world, index, key, dir));
 
         static MapData IslandAlone(WorldData world, int index, MapGenSettings st, string key, string dir)
         {

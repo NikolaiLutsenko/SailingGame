@@ -109,7 +109,8 @@ half3 LandFogColor(float3 viewDirWS) { return LandFogColor(viewDirWS, 0.0h); }
 half3 LandFog(half3 color, float3 viewDirWS, float fogCoord)
 {
     half3 fogC = LandFogColor(viewDirWS);
-    half k = ComputeFogIntensity(fogCoord);
+    // past 5 km half as fast, as the far islands' (FarIslands.hlsl, FarClear): or the land changes when it takes a model's place (#358)
+    half k = ComputeFogIntensity(fogCoord - 0.5 * max(fogCoord - 5000.0 * unity_FogParams.x, 0.0));
     return lerp(fogC, color, lerp(k, 1.0h, (half)_LandHaze.y));
 }
 

@@ -13,10 +13,14 @@ namespace SailingGame.MapGen
     /// </summary>
     public sealed class FarLand
     {
-        /// <summary>The farthest coast shown, m.</summary>
-        public const float Reach = 40000f;
-        /// <summary>An island with its coast this near the terrain is a model, a farther one is in the horizon only, m.</summary>
-        public const float ModelReach = 6000f;
+        /// <summary>The farthest coast with a model, m. Past 48 km they are wholly under the sea and rise out of it till 40 (FarIsland.shader,
+        /// FAR_RISE): at 40 km they came whole in a frame (the user, 2026-12-30).</summary>
+        public const float Reach = 50000f;
+        /// <summary>An island with its coast this near the terrain has its real ground at once, a farther one when its file is read
+        /// (<see cref="ToRefine"/>); the land's map goes as far, m.</summary>
+        public const float NearReach = 6000f;
+        /// <summary>TEMP (#358, to measure): -farBand: the farther ones as silhouettes, as they were.</summary>
+        public static readonly float ModelReach = Array.IndexOf(Environment.GetCommandLineArgs(), "-farBand") >= 0 ? NearReach : Reach;
         /// <summary>Bearings round the horizon, ridges one behind another at a bearing, floats a texel.</summary>
         public const int Columns = 8192, Ridges = 6, Channels = 4;
         public const int Rows = Ridges;
@@ -82,6 +86,52 @@ namespace SailingGame.MapGen
             /// <summary>Nothing of it is outside the hole.</summary>
             public bool Inside(Hole hole) =>
                 !All && Math.Max(Math.Abs(x - hole.x), Math.Abs(z - hole.z)) + radius < hole.half;
+
+            /// <summary>The side of a block of <see cref="Groves"/>, m; the usual way between two of them.</summary>
+            public const float GroveBlock = 800f, GroveStep = 7f;
+
+            /// <summary>The woods as big branches, each for a few trees (#358; World/FarBranches), about the island's middle: x, the
+            /// model's surface, z, the size (1: usual) and the slope's normal, x and z, each. In blocks, in each in a random order: any first part of it stands evenly.</summary>
+            /// <param name="starts">where each block begins in the list, and its end</param>
+            public float[] Groves(out List<int> starts)
+            {
+                starts = new List<int>();
+                var list = new List<float>();
+                if (thick == null) { starts.Add(0); return Array.Empty<float>(); }
+                int a0 = (int)Math.Floor(x0 / GroveBlock), a1 = (int)Math.Floor((x0 + (res - 1) * cell) / GroveBlock), b0 = (int)Math.Floor(z0 / GroveBlock), b1 = (int)Math.Floor((z0 + (res - 1) * cell) / GroveBlock);
+                int across = (int)(GroveBlock / GroveStep);
+                float step = GroveBlock / across;
+                var block = new List<(uint order, float x, float y, float z, float size)>();
+                for (int b = b0; b <= b1; b++)
+                    for (int a = a0; a <= a1; a++)
+                    {
+                        block.Clear();
+                        for (int n = 0; n < across * across; n++)
+                        {
+                            ulong hash = MapHash.Hash(0x358UL, ((ulong)(uint)a << 32) | (uint)b, (ulong)(uint)n);
+                            float u = (hash & 0xFFFF) / 65535f, w = ((hash >> 16) & 0xFFFF) / 65535f, c = ((hash >> 32) & 0xFF) / 255f, s = ((hash >> 40) & 0xFF) / 255f;
+                            float px = a * GroveBlock + (n % across + u) * step, pz = b * GroveBlock + (n / across + w) * step, top = At(px, pz);
+                            if (top < 4f) continue;
+                            int q = (int)((pz - z0) / cell + 0.5f) * res + (int)((px - x0) / cell + 0.5f);
+                            // rock, sand, meadow and ash have none, a thin wood has few and small ones
+                            float woods = 1f - (rock[q] + sand[q] + grass[q]) / 255f;
+                            float stands = Math.Min(1f, thick[q]) * MapMath.Smoothstep(0.1f, 0.6f, woods) + 0.3f * grass[q] / 255f;   // lone trees on a meadow
+                            if (ash != null) stands *= 1f - ash[q];
+                            if (c >= stands) continue;
+                            block.Add(((uint)(hash >> 32) * 2654435761u, px - x, top, pz - z, (0.7f + 0.6f * s) * (0.75f + 0.25f * Math.Min(1.4f, thick[q]))));
+                        }
+                        if (block.Count == 0) continue;
+                        block.Sort((p, q) => p.order.CompareTo(q.order));
+                        starts.Add(list.Count / 6);
+                        foreach (var g in block)
+                        {
+                            float e = (At(g.x + x + 20f, g.z + z) - At(g.x + x - 20f, g.z + z)) / 40f, n = (At(g.x + x, g.z + z + 20f) - At(g.x + x, g.z + z - 20f)) / 40f, l = MathF.Sqrt(1f + e * e + n * n);
+                            list.Add(g.x); list.Add(g.y); list.Add(g.z); list.Add(g.size); list.Add(-e / l); list.Add(-n / l);
+                        }
+                    }
+                starts.Add(list.Count / 6);
+                return list.ToArray();
+            }
 
             /// <summary>The whole island as triangles about its middle: x, y, z and normal x, y, z per vertex, its cover
             /// (rock, sand, grass, the light left in the valleys), how wet it is with the highest ground round it, m, and the noise its woods stand by, and the indices.</summary>
@@ -171,6 +221,24 @@ namespace SailingGame.MapGen
             return list;
         }
 
+        /// <summary>The islands not by their real terrain yet that are to have models round this hole, or come soon to have.</summary>
+        public List<int> ToModel(Hole hole)
+        {
+            var list = new List<int>();
+            foreach (var i in isles.Values) if (!i.real && i.From(hole) < NearReach + 1500f) list.Add(i.index);
+            return list;
+        }
+
+        /// <summary>The nearest of the islands not by its real terrain yet that <paramref name="has"/> it; −1: none.</summary>
+        public int ToRefine(Hole hole, Func<int, bool> has, HashSet<int> not)
+        {
+            var list = new List<Isle>();
+            foreach (var i in isles.Values) if (!i.real && !not.Contains(i.index) && !i.Inside(hole) && i.From(hole) < Reach) list.Add(i);
+            list.Sort((a, b) => a.From(hole).CompareTo(b.From(hole)));
+            foreach (var i in list) if (has(i.index)) return i.index;
+            return -1;
+        }
+
         Isle Raise(int index)
         {
             var p = world.islands[index];
@@ -232,7 +300,12 @@ namespace SailingGame.MapGen
         /// <summary>The island by its own terrain (<see cref="WorldTerrain.MakeIsland"/>), every third cell: at a hole's rim the
         /// two meet.</summary>
         /// <param name="ash">0…1 per cell of the map: a volcano's bare ash and crater; null: none</param>
-        public void Refine(int index, MapData map, float[] ash)
+        public void Refine(int index, MapData map, float[] ash) => Take(ByLand(index, map, ash));
+        /// <summary>The island as another is of its number; not if it is forgotten meanwhile.</summary>
+        public void Take(Isle isle) { if (isles.ContainsKey(isle.index)) isles[isle.index] = isle; }
+
+        /// <summary>For Refine, without touching the land (any thread).</summary>
+        public Isle ByLand(int index, MapData map, float[] ash)
         {
             const int step = 3;
             var p = world.islands[index];
@@ -292,7 +365,7 @@ namespace SailingGame.MapGen
                     isle.grass[q] = (byte)(255f * grassy / all * (1f - burnt));
                     isle.wet[q] = (byte)(255f * (wet != null ? wet[from] : 0.5f));
                 }
-            isles[index] = isle;
+            return isle;
         }
 
         /// <summary>How thick the woods of the islands with models stand, 1 the usual: by the terrain's own mask in the hole, so a
@@ -303,7 +376,7 @@ namespace SailingGame.MapGen
         {
             foreach (var isle in isles.Values)
             {
-                if (isle.noise != null || isle.Inside(hole) || isle.From(hole) >= ModelReach) continue;   // it stands in the world: once is enough
+                if (isle.noise != null || isle.From(hole) >= ModelReach) continue;   // it stands in the world: once is enough
                 var t = new float[isle.res * isle.res]; var noise = new float[isle.res * isle.res];
                 Parallel.For(0, isle.res, MapThreads.Options, j =>
                 {
@@ -322,14 +395,15 @@ namespace SailingGame.MapGen
         }
 
         /// <summary>A tree past the hole's rim: world x, z, the ground there, m, and where it grows (0 woods, 1 grass, 2 sand).</summary>
-        public struct FringeTree { public float x, z, y, thick; public byte on; public uint dice; }
+        public struct FringeTree { public float x, z, y, thick; public byte on, ridge; public uint dice; }
         /// <summary>The terrain's own islands get models too, for a comparison with their trees (FarIslands: -voyageFarOver).</summary>
         public static bool All;
         static readonly float SteepFrom = MapMath.Smoothstep(1f, 1.9f, 1.3f);
-        const float FringeWide = 700f, FringeStep = 8f;
+        internal const float FringeWide = 4000f;   // #358: the window ends 3.7–5 km from the ship, the trees stand to 7–8 (IslandFlora.WoodsFrom)
+        const float FringeStep = 8f;
 
-        /// <summary>The terrain's trees going on past its edge, fewer and fewer: without them the woods end in a straight line,
-        /// models on one side and their picture on the other.</summary>
+        /// <summary>The terrain's trees going on past its edge, over the models: which of them are drawn goes by the way from the ship, as on the
+        /// terrain. None past the strip's end.</summary>
         public List<FringeTree> Fringe(Hole hole)
         {
             var list = new List<FringeTree>();
@@ -346,8 +420,7 @@ namespace SailingGame.MapGen
                         if (past < 8f || past > FringeWide) continue;
                         ulong hash = MapHash.Hash(0x307UL, ((ulong)(uint)i << 32) | (uint)j);
                         float a = (hash & 0xFFFF) / 65535f, b = ((hash >> 16) & 0xFFFF) / 65535f, c = ((hash >> 32) & 0xFFFF) / 65535f;
-                        float keep = 1f - past / FringeWide;
-                        keep = (float)Math.Pow(keep, 1.5);
+                        float keep = Math.Min(1f, (FringeWide - past) / 500f);
                         if (c > keep) continue;
                         float x = (i + a) * FringeStep, z = (j + b) * FringeStep, h = isle.At(x, z);
                         if (h < 1.5f) continue;
@@ -356,7 +429,7 @@ namespace SailingGame.MapGen
                         byte on = isle.sand[q] > 128 ? (byte)2 : isle.grass[q] > 115 ? (byte)1 : (byte)0;
                         if (c > keep * (on == 0 ? 1f : on == 1 ? 0.25f : 0.1f)) continue;
                         if (on == 0) h -= Crowns * MapMath.Smoothstep(2f, 8f, h);
-                        list.Add(new FringeTree { x = x, z = z, y = h, thick = isle.thick != null ? isle.thick[q] : 1f, on = on, dice = (uint)(hash >> 40) });
+                        list.Add(new FringeTree { x = x, z = z, y = h, thick = isle.thick != null ? isle.thick[q] : 1f, on = on, dice = (uint)(hash >> 40), ridge = World.IslandFlora.RidgeAt(isle.At, x, z) });
                     }
             }
             return list;
@@ -364,7 +437,7 @@ namespace SailingGame.MapGen
 
         /// <summary>The map of the land that has models: texels a side, its side, m (about the hole's middle).</summary>
         public const int LandSize = 1024;
-        public static float LandSide(Hole hole) => 2f * (hole.half + ModelReach);
+        public static float LandSide(Hole hole) => 2f * (hole.half + NearReach);
         /// <summary>The side of the wide map, all the land of the horizon, m.</summary>
         public const float WideSide = 88000f;
 
@@ -523,7 +596,7 @@ namespace SailingGame.MapGen
         /// The horizon round (<paramref name="ox"/>, <paramref name="oz"/>): <see cref="Rows"/> × <see cref="Columns"/> ×
         /// <see cref="Channels"/> floats; column 0 looks south, then west, north, east. The layers (<see cref="Layers"/>) nearest first: the slope up
         /// to the top (seen from sea level, the Earth's curve taken off), the distance of it, km, how the sun lights the face,
-        /// the distance of the shore before it, km. An island that has a model (nearer the hole than <see cref="ModelReach"/>) is in
+        /// the distance of the shore before it, km. An island that has a model (nearer the hole than <see cref="Reach"/>) is in
         /// the last row only. <paramref name="top"/>, <paramref name="ridgeTop"/>: the highest slope of all and of the ridges.
         /// </summary>
         /// <param name="eye">the camera's height, m: what stands highest against the sky is another place from above than from the sea</param>

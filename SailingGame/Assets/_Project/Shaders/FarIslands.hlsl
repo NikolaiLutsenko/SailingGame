@@ -67,7 +67,8 @@ half FarClear(float way)
 
 half3 FarHaze(half3 color, float3 V, float way)
 {
-    return lerp(LandFogColor(V, (half)smoothstep(3000.0, 9000.0, way)), color, FarClear(way));
+    // bluer only past where the terrain gives way to the models, slowly: beside it they were blue and it grey (#358)
+    return lerp(LandFogColor(V, (half)smoothstep(15000.0, 35000.0, way)), color, FarClear(way));
 }
 
 // Depth past the camera's far plane: kept in order, before the sea there (OceanPinToFarPlane pins it at 1e-7)
@@ -93,7 +94,9 @@ half FarSunShade(float3 at)
         float t = ways[i], over = at.y + rise * t - _FarLand.SampleLevel(sampler_LinearClamp, uv + step * t, log2(1.0 + t / 90.0)).x;
         lit = min(lit, over / (6.0 + 0.05 * t) + 0.75);
     }
-    return (half)saturate(lit);
+    // past the map nothing is known: its edge was drawn out over all the farther islands
+    float2 off = abs(uv - 0.5);
+    return (half)lerp(1.0, saturate(lit), saturate((0.49 - max(off.x, off.y)) * 40.0));
 }
 
 float4 _FarMurk;   // FarIslands.Murk (x: how thick at the thickest, y: its brightness); none in foggy weather, LandVapour is there then

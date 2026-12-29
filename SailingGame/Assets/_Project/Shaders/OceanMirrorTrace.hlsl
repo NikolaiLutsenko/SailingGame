@@ -133,7 +133,7 @@ void OceanTraceScene(float3 posWS, float3 Rm, float dist, half mirSeen, half3 mi
     // screen, and where the depth there is the same point, the island's own colour from the frame
     [branch] if (mirSeen > 0.0h && _OceanIslandMirror > 0.5 && _MirrorMapInfo.x > 0.5 && _MirrorMaxInfo.x > 0.5 && Rm.y < 0.3 && dist < 6000.0)
     {
-        float hitT = MirrorTraceLand(posWS, Rm, 2650.0);
+        float hitT = MirrorTraceLand(posWS, Rm, 15000.0);   // to the map's edge: at 2650 m the career's mountains lost their tops in the mirror (#358)
         [branch] if (hitT > 0.0)
         {
             float3 qh = posWS + Rm * hitT;

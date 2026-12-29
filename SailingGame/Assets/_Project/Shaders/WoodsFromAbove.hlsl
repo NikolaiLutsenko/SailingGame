@@ -100,4 +100,67 @@ half3 WoodsLit(Woods o, float3 V, half facing, half3 sunC, half3 sky, float px, 
     wood += o.leaves * sunC * half3(1.0h, 1.05h, 0.55h) * ((half)_FoliageParams.x * toSun * toSun * toSun * toSun * 0.8h * onSun * (0.3h + 0.7h * o.shade));
     return wood * WOODS_LIGHT;
 }
+
+// #358 (the user: from afar a wood is a jumble of pixels, the lightest beside the darkest): where the trees have gone (_WoodsSwap, IslandFlora)
+// every cell of a slope, about a pixel, has its own light and colour, nothing smoothed between them. Tuned by the user on pictures of the
+// real wood (Tools/IslandStand/grain.py, the same formulas). at — the scene; dx, dy — of at on the screen
+float4 _WoodsFar;    // global (IslandFlora): the picture under the far woods too, from x m, whole 1 / y further; zw: the ship, world xz
+float4 _WoodsSwap;   // global (IslandFlora): x the trees' end, m from the ship, y 1 / the way they go over, w from where they thin out: the picture and its grain lie under them from there
+float4 _WoodsGrain;  // global (IslandFlora): x how strong the light differs, y not read any more, z red beside green, w how many of the cells are rock
+float4 _WoodsEdge;   // global (IslandFlora): x a cell, pixels; the woods' edge on the sky: y how much wider, pixels, z how thick there; w: the part of the cells two wide (crowns are wider than high: the real wood has short level strokes)
+float4 _WoodsHue;    // global (IslandFlora): rgb × the woods' colour there; w how much groups of 4 × 4 cells differ
+float4 _WoodsTone;   // global (IslandFlora): × x the sun, y the sky on them there: the picture was lighter than the trees
+half WoodsUnder(float3 at) { return (half)saturate((distance(at.xz, _WoodsFar.zw) - _WoodsSwap.w) / 500.0); }
+half WoodsGone(float3 at)
+{
+    half left = (half)saturate((_WoodsSwap.x - distance(at.xz, _WoodsFar.zw)) * _WoodsSwap.y);
+    return 1.0h - left * left;   // IslandFlora.FarKeep
+}
+half2 WoodsTone(float3 at) { return lerp(half2(1, 1), (half2)_WoodsTone.xy, WoodsUnder(at)); }
+// A wood seen along the ground shows its crowns' shaded sides, not their tops: with a high sun _WoodsSide.x of its light is left, coming in
+// from the cosine y between the ground and the eye. On a steep slope the tops of the nearer trees hide the sides of the farther ones
+float4 _WoodsSide;   // global (IslandFlora); z: how strong the grain is while the trees still stand on it — they have a contrast of their own (the user: too much of it at 5 km)
+half WoodsSide(float3 at, float facing, float sunUp)
+{
+    return lerp(1.0h, (half)_WoodsSide.x, (half)((1.0 - smoothstep(0.05, _WoodsSide.y, facing)) * smoothstep(0.35, 0.8, sunUp)) * WoodsUnder(at));
+}
+float3 WoodsDice(int2 cell, uint which)
+{
+    uint3 h = uint3(asuint(cell), which) * 1664525u + 1013904223u;
+    h.x += h.y * h.z; h.y += h.z * h.x; h.z += h.x * h.y;
+    h ^= h >> 16u;
+    h.x += h.y * h.z; h.y += h.z * h.x; h.z += h.x * h.y;
+    return (h >> 8u) / 16777216.0;
+}
+// The cell of a slope, by the height and along it, as it is seen from the sea: about so many pixels each way. Of powers of two, m, so that it
+// stays in its place; where one size gives way to the next, by pieces of the land
+int2 WoodsCell(float3 at, float3 dx, float3 dy, float pixels)
+{
+    float3 n = cross(dx, dy), q = float3(at.x + _SceneWorld.x, at.y, at.z + _SceneWorld.z);
+    bool side = abs(n.x) > abs(n.z);
+    float2 p = side ? q.zy : q.xy, a = side ? dx.zy : dx.xy, b = side ? dy.zy : dy.xy;
+    float2 level = max(floor(log2(max(max(abs(a), abs(b)) * pixels, 0.01)) + WoodsDice((int2)floor(q.xz / 64.0), 9u).x), 0.0);
+    return (int2)floor(p * exp2(-level));
+}
+// rock: the cell's part that is the island's rock (the user's); turn: which way that rock leans
+half3 WoodsGrain(float3 at, float3 dx, float3 dy, out half rock, out half3 turn)
+{
+    rock = 0.0h;
+    turn = 0.0h;
+    half far = WoodsUnder(at);
+    [branch] if (far <= 0.0h) return 1.0h;
+    int2 cell = WoodsCell(at, dx, dy, _WoodsEdge.x);
+    int shift = WoodsDice(int2(0, cell.y), 11u).x < 0.5 ? 1 : 0, pair = (cell.x + shift) >> 1;
+    if (WoodsDice(int2(pair, cell.y), 12u).x < _WoodsEdge.w) cell.x = pair * 2 - shift;
+    half3 dice = (half3)(WoodsDice(cell, 1u) - WoodsDice(cell, 2u));   // −1…1, mostly near 0
+    // the user, 2026-12-29: no light pixels: the lighter half two fifths as strong, the mean kept (+ 0.1)
+    half light = max(1.0h + (half)_WoodsGrain.x * 1.6h * (min(dice.x, 0.4h * dice.x) + 0.1h) + (half)(_WoodsHue.w * (WoodsDice(cell >> 2, 4u).x - WoodsDice(cell >> 2, 7u).x)), 0.0h), r = dice.y * (half)_WoodsGrain.z;
+    half gone = WoodsGone(at), whole = lerp((half)_WoodsSide.z, 1.0h, gone * gone);
+    light = lerp(1.0h, light, whole);
+    rock = saturate(1.4h * (half)_WoodsGrain.w * dice.z) * far * whole;
+    turn = (half3)WoodsDice(cell, 8u) * 2.0h - 1.0h;
+    half3 hue = lerp(half3(1, 1, 1), half3(max(1.0h + r, 0.8h), 1.0h - 0.3h * r, 1.0h), whole);
+    return lerp(half3(1, 1, 1), (half3)_WoodsHue.rgb * hue * (light / dot(hue, half3(0.25h, 0.7h, 0.05h))), far);
+}
+half3 WoodsGrain(float3 at, float3 dx, float3 dy) { half rock; half3 turn; return WoodsGrain(at, dx, dy, rock, turn); }   // where the real rocks stand
 #endif

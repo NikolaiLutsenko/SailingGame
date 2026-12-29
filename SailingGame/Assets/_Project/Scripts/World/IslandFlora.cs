@@ -133,6 +133,8 @@ namespace SailingGame.World
             public float x, y, z, yaw, tiltX, tiltZ, scale;
             /// <summary>#333: a forest tree's own number 1…255: drawn while the forest density / 3 × 255 reaches it; 0 — always.</summary>
             public byte share;
+            /// <summary>#358: how much its place is a ridge, 0…255 (RidgeAt): there the far trees go last, whoever looks from where.</summary>
+            public byte ridge;
             /// <summary>What its size and its going with the distance are drawn by: on a battle map its index, in the world its own,
             /// the same in every window that holds it (#347).</summary>
             public uint id;
@@ -142,6 +144,8 @@ namespace SailingGame.World
         public sealed class Data
         {
             public Instance[] items;
+            /// <summary>The plants of a run lie by their dice (KeepDice).</summary>
+            public bool byDice;
             /// <summary>Per chunk: [first, end) runs of one prototype each.</summary>
             public List<(int chunk, int proto, int start, int count)> runs = new List<(int, int, int, int)>();
             public int chunksX;
@@ -187,7 +191,7 @@ namespace SailingGame.World
         /// drawn (Instance.share, 1…255): two thirds, ≈ 110–130 a hectare. #351 (the user): three quarters and half of those are
         /// the lower levels (GameSettings.TreeDensity).</summary>
         internal static int TreesDrawn => Core.GameSettings.TreeDensity switch { 1 => 85, 2 => 128, _ => MostDrawn };
-        const int MostDrawn = 170;
+        internal const int MostDrawn = 170;
 
         /// <summary>Always the whole forest; what of it is drawn is chosen at once, in the battle too (GameSettings.Trees).</summary>
         public Settings Capture()
@@ -1044,13 +1048,35 @@ namespace SailingGame.World
                 ref var it = ref d.items[n];
                 it.id = m.world ? (uint)MapHash.Hash((uint)System.BitConverter.SingleToInt32Bits(it.yaw), it.proto) : (uint)n;   // #375: not by its size, whose last bits are the window's
             }
+            // #358: in the order the far ones go (FarKeep), so that a gather looks only at those that are left. Not on a battle's map: there a plant's number is its place
+            d.byDice = m.world;
+            var dice = m.world ? new float[keyed.Length] : null;
+            if (m.world) for (int n = 0; n < keyed.Length; n++) dice[n] = KeepDice(d.items[n].id);
+            if (m.world)
+                System.Threading.Tasks.Parallel.For(0, (d.items.Length + 4095) / 4096, MapGen.MapThreads.Options, part =>
+                {
+                    for (int n = part * 4096, end = System.Math.Min(d.items.Length, n + 4096); n < end; n++)
+                        if (d.items[n].proto < BushBase) d.items[n].ridge = RidgeAt(m.Sample, d.items[n].x, d.items[n].z);
+                });
             for (int n = 0; n < keyed.Length;)
             {
                 int key = keyed[n].key, start = n;
                 while (n < keyed.Length && keyed[n].key == key) n++;
+                if (m.world && key % ProtoCount < RockBase) System.Array.Sort(dice, d.items, start, n - start);
                 d.runs.Add((key / ProtoCount, key % ProtoCount, start, n - start));
             }
             return d;
+        }
+
+        /// <summary>The land falls away to both sides across the place: 0 by RidgeFrom m or less, 255 by RidgeTo, RidgeWide m off. By the land alone:
+        /// by the camera's horizon (it was so) hundreds of trees came and went with every 12 m of her way.</summary>
+        internal static byte RidgeAt(System.Func<float, float, float> height, float x, float z)
+        {
+            const float RidgeWide = 160f, RidgeFrom = 15f, RidgeTo = 40f, Slant = RidgeWide * 0.7071f;
+            float most = Mathf.Max(
+                Mathf.Max(-Mathf.Max(height(x - RidgeWide, z), height(x + RidgeWide, z)), -Mathf.Max(height(x, z - RidgeWide), height(x, z + RidgeWide))),
+                Mathf.Max(-Mathf.Max(height(x - Slant, z - Slant), height(x + Slant, z + Slant)), -Mathf.Max(height(x - Slant, z + Slant), height(x + Slant, z - Slant))));
+            return (byte)(255f * Mathf.Clamp01((most + height(x, z) - RidgeFrom) / (RidgeTo - RidgeFrom)));
         }
 
         /// <summary>Coral meshes (FloraMeshes.Reef, radius-1 units): the top's height over the origin and the radius.</summary>
@@ -1220,7 +1246,8 @@ namespace SailingGame.World
         internal void Grow(Vector2 middle, float half)
         {
             newMiddle = middle;
-            newHalf = half;
+            newHalf = shownHalf = half;
+            leaving = Beyond;   // the new window's own strip comes after this
             newSpan = Mathf.Max(Mathf.Abs(offset.x - middle.x), Mathf.Abs(offset.z - middle.y));
             newFrom = Mathf.Max(Time.time, 1e-3f);
             PushGrown();
@@ -1230,6 +1257,7 @@ namespace SailingGame.World
         {
             float t = newFrom > 0f ? (Time.time - newFrom) / Mathf.Max(GrowFor, 0.01f) : 1f;
             if (t >= 1f) newFrom = 0f;
+            if (newFrom <= 0f) leaving = null;
             grownNow = Mathf.Lerp(GrowStart, newSpan + GrowSoft, t);
             Shader.SetGlobalVector(WoodsNewId, newFrom > 0f ? new Vector4(newMiddle.x, newMiddle.y, newHalf, grownNow) : Vector4.zero);
             Shader.SetGlobalFloat(WoodsNewSoftId, 1f / GrowSoft);
@@ -1260,6 +1288,7 @@ namespace SailingGame.World
         void Carry(Vector3 by)
         {
             offset += by;
+            if (leaving != null && leaving != Beyond) leaving.Move(by);
             newMiddle += new Vector2(by.x, by.z);
             windPhase = Mathf.Repeat(windPhase + by.x * windPer.x + by.z * windPer.y, 2f * Mathf.PI);   // the gust goes on through the wood
             if (world != null)
@@ -1275,8 +1304,13 @@ namespace SailingGame.World
 
         void FreeMeshes()
         {
+            gatheredFor = null;   // the lists go with them
+            gathering = false;
             imp?.Dispose(); imp = null;
             bushImp?.Dispose(); bushImp = null;
+            branches?.Dispose();
+            if (Branches == branches) Branches = null;
+            branches = null;
             foreach (var m in tinted) if (m != null) DestroyImmediate(m);
             tinted.Clear();
             if (protos == null) return;
@@ -1496,6 +1530,10 @@ namespace SailingGame.World
             counts = new int[ProtoCount * 3];
             bareBuffers = new Matrix4x4[ProtoCount * 3][];
             bareCounts = new int[ProtoCount * 3];
+            shownBuffers = new Matrix4x4[ProtoCount * 3][];
+            shownCounts = new int[ProtoCount * 3];
+            shownBare = new Matrix4x4[ProtoCount * 3][];
+            shownBareCounts = new int[ProtoCount * 3];
 
             NoteLeafColours();
             VaryLeaves();
@@ -1506,6 +1544,14 @@ namespace SailingGame.World
             impSlice = new int[ProtoCount];
             for (int p = 0; p < ProtoCount; p++) impSlice[p] = -1;
             if (impostors) TakePictures();
+            Shader.SetGlobalVector("_WoodsGrain", new Vector4(0.52f, 0.1f, 0.44f, 1f));   // WoodsFromAbove.hlsl; the user's numbers
+            Shader.SetGlobalVector("_WoodsEdge", new Vector4(1f, 3f, 0.6f, 0.4f));
+            Shader.SetGlobalVector("_WoodsHue", new Vector4(1.04f, 1f, 0.98f, 0.18f));
+            Shader.SetGlobalVector("_WoodsSide", new Vector4(0.85f, 0.6f, 0.33f, 0f));
+            Shader.SetGlobalVector("_WoodsTone", new Vector4(0.97f, 0.97f, 0f, 0f));
+            foreach (var p in protos)
+                foreach (var m in p.lods)
+                    if (m != null && m.isReadable) m.UploadMeshData(true);
         }
 
         void TakePictures()
@@ -1525,6 +1571,13 @@ namespace SailingGame.World
                 Bake(bushImp, BushBase, RockBase, null);
                 Bake(imp, 0, BushBase, p => p >= TreeBase && !IsPalm(p));   // the broadleaves and the pine; palms keep their trunks
                 for (int p = 0; p < RockBase; p++) leafBaked[p] = LeafColour(p);
+                // #358: the branches of the woods from 5 km
+                branches = new FloraImpostors(64);
+                var cut = System.Array.ConvertAll(FarBranches.Trees, p => protos[p].lods[0]);
+                for (int k = 0; k < cut.Length; k++) cut[k] = FarBranches.Cut(cut[k], k);
+                branches.Bake(cut, System.Array.ConvertAll(FarBranches.Trees, p => protos[p].mats), _ => true, _ => 0f);
+                for (int k = 0; k < cut.Length; k++) if (cut[k] != null) Destroy(cut[k]);
+                Branches = branches;
             }
             else { imp.Dispose(); bushImp.Dispose(); imp = bushImp = null; }
         }
@@ -1612,6 +1665,8 @@ namespace SailingGame.World
         }
 
         FloraImpostors imp, bushImp;   // the palms' and trees' pictures; the bushes', smaller (#355). Both or none
+        FloraImpostors branches;
+        internal static FloraImpostors Branches { get; private set; }
         FloraImpostors Pictures(int proto) => proto >= BushBase ? bushImp : imp;
         int[] impSlice;
         bool farBaked;
@@ -1663,7 +1718,10 @@ namespace SailingGame.World
                 Color g = new Color(c.x, c.y, c.z).gamma;
                 g.a = m.GetColor("_BaseColor").a;
                 m.SetColor("_BaseColor", g);
-                if (b.w > 0f) Pictures(p)?.Tint(impSlice[p], new Vector4(c.x / Mathf.Max(b.x, 1e-3f), c.y / Mathf.Max(b.y, 1e-3f), c.z / Mathf.Max(b.z, 1e-3f), 1f));
+                if (b.w <= 0f) continue;
+                var tint = new Vector4(c.x / Mathf.Max(b.x, 1e-3f), c.y / Mathf.Max(b.y, 1e-3f), c.z / Mathf.Max(b.z, 1e-3f), 1f);
+                Pictures(p)?.Tint(impSlice[p], tint);
+                for (int k = 0; k < FarBranches.Kinds; k++) if (FarBranches.Trees[k] == p) branches?.Tint(k, tint);
             }
         }
 
@@ -1768,7 +1826,8 @@ namespace SailingGame.World
             Shader.SetGlobalVector(ReachId, new Vector4(MidReach, Reach, (MidFrom - MidHalf + FarFrom - FarHalf) * 0.5f, 0f));
             Shader.SetGlobalFloat(WoodsPictureId, Core.GameSettings.Trees ? 0f : 1f);   // IslandTerrain.shader: the woods' picture for the trees
             focus = Focus(cam.transform.position);
-            Shader.SetGlobalVector(WoodsFarId, new Vector4(WoodsFull - PictureGoes, 1f / PictureGoes, focus.x, focus.y));
+            Shader.SetGlobalVector(WoodsFarId, new Vector4(WoodsFull, 1f / PictureGoes, focus.x, focus.y));
+            Shader.SetGlobalVector(WoodsSwapId, new Vector4(WoodsFrom, 1f / Mathf.Max(WoodsFrom - WoodsFull, 1f), MapGen.FarLand.FringeWide, WoodsFull));
             bool growing = newFrom > 0f;
             if (growing) PushGrown();
             Shader.SetGlobalFloat(WoodsThinId, 1f - TreesDrawn / (float)MostDrawn);   // the shade and the soil under them
@@ -1782,19 +1841,30 @@ namespace SailingGame.World
 
             Vector3 cp = cam.transform.position;
             Vector3 cf = cam.transform.forward;
+            // the list drawn is good for regatherMove and regatherTurn from where it was gathered; the next is begun before that and goes on by a
+            // little a frame. Too late for that (the camera thrown round, another window): all of it at once
+            float spent = Mathf.Max((cp - shownPos).magnitude / regatherMove, Vector3.Angle(cf, shownFwd) / regatherTurn);
+            bool now = gatheredFor != data || gatherTrees != Core.GameSettings.TreeDensity || gatherWoods.x != WoodsFrom || gatherWoods.y != WoodsFull ||
+                       spent > 1f || Mathf.Abs(cam.fieldOfView - shownFov) > 1f;
             // the worker's horizon is ready and the camera stands: gather once more, with the hills
-            bool stale = gatheredFor != data || !hills && horizonTask != null && horizonTask.IsCompleted || gatherTrees != Core.GameSettings.TreeDensity || (cp - gatherPos).sqrMagnitude > regatherMove * regatherMove ||
-                         Vector3.Angle(cf, gatherFwd) > regatherTurn || Mathf.Abs(cam.fieldOfView - gatherFov) > 1f;
-            stale |= growing && Time.time > gatherAt + GrowStep || (focus - gatherFocus).sqrMagnitude > FocusMove * FocusMove;
-            if (stale || gatherWoods.x != WoodsFrom || gatherWoods.y != WoodsFull)
+            bool next = !gathering && (!hills && horizonTask != null && horizonTask.IsCompleted || (cp - gatherPos).magnitude > 0.6f * regatherMove || Vector3.Angle(cf, gatherFwd) > 0.5f * regatherTurn ||
+                        growing && Time.time > gatherAt + GrowStep || (focus - gatherFocus).sqrMagnitude > FocusMove * FocusMove);
+            if (now || next || gathering)
             {
-                gatherAt = Time.time;
-                gatherFocus = focus;
-                gatherWoods = new Vector2(WoodsFrom, WoodsFull);
-                treeLod.z = WoodsFrom + CameraOff;
-                for (int p = 0; p < BushBase; p++) protos[p].lodDist.z = treeLod.z;
-                gatheredFor = data; gatherTrees = Core.GameSettings.TreeDensity; gatherPos = cp; gatherFwd = cf; gatherFov = cam.fieldOfView;
-                Gather(cam, cp);
+                long begun = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (now || next)
+                {
+                    gatherAt = Time.time;
+                    gatherFocus = focus;
+                    gatherWoods = new Vector2(WoodsFrom, WoodsFull);
+                    treeLod.z = WoodsFrom + CameraOff;
+                    for (int p = 0; p < BushBase; p++) protos[p].lodDist.z = treeLod.z;
+                    gatherTrees = Core.GameSettings.TreeDensity; gatherPos = cp; gatherFwd = cf; gatherFov = cam.fieldOfView;
+                    BeginGather(cam, cp);
+                }
+                bool done = GatherOn(now ? long.MaxValue : begun + (long)((GatherMs + 2f * GatherMs * spent * spent) * 0.001f * System.Diagnostics.Stopwatch.Frequency));
+                float ms = (System.Diagnostics.Stopwatch.GetTimestamp() - begun) * 1000f / System.Diagnostics.Stopwatch.Frequency;
+                Gathers = (Gathers.count + (done ? 1f : 0f), Gathers.sum + ms, Mathf.Max(Gathers.longest, ms), Gathers.whole + (now ? 1f : 0f));
             }
             PushWind();
             Draw();
@@ -1804,6 +1874,7 @@ namespace SailingGame.World
         Vector2 gatherWoods;
         float gatherAt;
         const float GrowStep = 0.5f, FocusMove = 40f;   // s; m
+        const float GatherMs = 1.5f;   // a frame; up to three times that when the camera nears the end of what the list drawn is good for
         static readonly int FloraWindId = Shader.PropertyToID("_FloraWind");
         static readonly int FloraWindStateId = Shader.PropertyToID("_FloraWindState");
         static readonly int FloraWindLeanLimitId = Shader.PropertyToID("_FloraWindLeanLimit");
@@ -1979,11 +2050,17 @@ namespace SailingGame.World
         public bool Ready => data == null || data.items.Length == 0 || gatheredFor == data;
         Vector3 gatherPos, gatherFwd;
         float gatherFov;
+        Vector3 shownPos, shownFwd;   // of the gather that is drawn
+        float shownFov;
         int gatherTrees;
         static readonly int WoodsPictureId = Shader.PropertyToID("_WoodsPicture"), WoodsThinId = Shader.PropertyToID("_WoodsThin");
 
-        /// <summary>What is in view (widened by the re-gather turn) at which level of detail, into the draw buffers.</summary>
-        void Gather(Camera cam, Vector3 cp)
+        /// <summary>For the measuring (-voyagePast): how many gathers, ms of all, the most in one frame, how many had to be made in one.</summary>
+        internal static (float count, float sum, float longest, float whole) Gathers;
+
+        /// <summary>What is in view (widened by the re-gather turn) at which level of detail, into the draw buffers.
+        /// It goes over several frames, the last whole one is drawn meanwhile (#358: 7–12 ms in one frame).</summary>
+        void BeginGather(Camera cam, Vector3 cp)
         {
             // planes of a view widened by the turn allowed before the next gather, and backed off by the move allowed
             float widen = regatherTurn * 2f + 4f;
@@ -2000,6 +2077,40 @@ namespace SailingGame.World
             imp?.Begin(cp);
             bushImp?.Begin(cp);
             for (int p = 0; p < 4; p++) side[p] = new Vector4(planes[p].normal.x, planes[p].normal.y, planes[p].normal.z, planes[p].distance);
+            atRun = atPatch = atStrip = 0;
+            jumpGather++;
+            stage = 0;
+            strip = Beyond;
+            gathering = true;
+        }
+
+        int atRun, atPatch, atStrip, stage;
+        Strip leaving;
+        float shownHalf;   // half the side of the land the window shows, m
+
+        // -voyagePast: trees whose share seen changes by more than a quarter from one gather to the next
+        internal static bool CountJumps;
+        internal static int Jumps, Compared, Thinned;   // Thinned: of those compared, neither whole nor gone
+        float[] jumpSeen; int[] jumpAt; Data jumpFor; int jumpGather;
+        void Jump(int q, float seen)
+        {
+            if (jumpFor != data) { jumpFor = data; jumpSeen = new float[data.items.Length]; jumpAt = new int[data.items.Length]; }
+            if (jumpAt[q] == jumpGather - 1)
+            {
+                Compared++;
+                if (seen > 0f && seen < 1f) Thinned++;
+                if (Mathf.Abs(seen - jumpSeen[q]) > 0.25f) Jumps++;
+            }
+            jumpSeen[q] = seen; jumpAt[q] = jumpGather;
+        }
+
+        Strip strip;
+        bool gathering;
+
+        /// <summary>Goes on with the gather till the time (Stopwatch) is out; true: whole, and drawn from now on.</summary>
+        bool GatherOn(long until)
+        {
+            Vector3 cp = gatherPos;
             Light sunLight = RenderSettings.sun;
             Vector3 toSun = sunLight != null ? -sunLight.transform.forward : Vector3.up;
             float castTo = ShadowEnd + regatherMove;
@@ -2010,10 +2121,12 @@ namespace SailingGame.World
             int lastChunk = -1;
             Bounds bounds = default;
             float dist = 0f;
-            bool visible = false;
+            bool visible = false, hidden = false;
 
-            foreach (var run in data.runs)
+            for (; stage == 0 && atRun < data.runs.Count; atRun++)
             {
+                if (System.Diagnostics.Stopwatch.GetTimestamp() > until) return false;
+                var run = data.runs[atRun];
                 int c = run.chunk;
                 if (c != lastChunk)
                 {
@@ -2023,8 +2136,10 @@ namespace SailingGame.World
                                      new Vector3(minX + ChunkSize + 25f, data.chunkMaxY[c] + FloraMeshes.TreeHeight * 1.3f * Mathf.Max(0f, TreeSize * GiantSize - 1f), minZ + ChunkSize + 25f));
                     dist = Mathf.Sqrt(bounds.SqrDistance(cp));
                     visible = dist <= far && GeometryUtility.TestPlanesAABB(planes, bounds);
+                    // a whole square behind a hill; not where its shadows may come out
+                    hidden = visible && hills && dist > castTo && HillHides(cp, new Vector3(bounds.center.x, bounds.max.y, bounds.center.z), bounds.extents.x * 1.4143f, regatherMove);
                 }
-                if (!visible) continue;
+                if (!visible || hidden && run.proto < RockBase) continue;
                 if (!trees && run.proto < BushBase) continue;
                 Vector3 ld = protos[run.proto].lodDist;
                 // #137: a chunk near enough to hold more than one level is sorted plant by plant (was: the whole 400 m
@@ -2067,7 +2182,7 @@ namespace SailingGame.World
                             bool sure = h > 0.01f && h < 0.99f;
                             float inAt = sure ? h * 0.85f : 0f, outAt = sure ? h * 0.85f + 0.15f : 1f;
                             float midAt = (run.proto < BushBase ? MidFrom : BushMidFrom) - MidHalf, farAt = FarFrom - FarHalf;
-                            if (de >= farAt + 2f * FarHalf * inAt - spareFar && d < ld.z && FarKeep(it.id, d, it.x + offset.x, it.z + offset.z, run.proto, out float seen)) pictures.Add(it.x + offset.x, it.y, it.z + offset.z, it.scale * SizeOf(it.id, run.proto), it.yaw, sl, seen);
+                            if (de >= farAt + 2f * FarHalf * inAt - spareFar && d < ld.z && FarKeep(it.id, d, it.x + offset.x, it.z + offset.z, run.proto, it.ridge, Grown(it.x + offset.x, it.z + offset.z), out float seen)) pictures.Add(it.x + offset.x, it.y, it.z + offset.z, it.scale * SizeOf(it.id, run.proto), it.yaw, sl, seen);
                             bool one = protos[run.proto].single;
                             if (!one && dm < midAt + 2f * MidHalf * outAt + spareMid) Push(run.proto * 3, q, deep);
                             if ((one || dm >= midAt + 2f * MidHalf * inAt - spareMid) && de < farAt + 2f * FarHalf * outAt + spareFar) Push(run.proto * 3 + 1, q, deep);
@@ -2092,12 +2207,29 @@ namespace SailingGame.World
                         var items = data.items;
                         bool bush = run.proto >= BushBase && dist > InnerFrom * 1.25f;
                         float tall = protos[run.proto].lods[0].bounds.max.y * 1.05f;
-                        for (int q = run.start, e = run.start + run.count; q < e; q++)
+                        // the greatest share of them kept anywhere in the square: those after it in their order are gone
+                        float nearX = Mathf.Max(0f, Mathf.Abs(cp.x - bounds.center.x) - bounds.extents.x), nearZ = Mathf.Max(0f, Mathf.Abs(cp.z - bounds.center.z) - bounds.extents.z);
+                        float flat = Mathf.Max(1f, Mathf.Sqrt(nearX * nearX + nearZ * nearZ)), most = 1f;
+                        if (run.proto >= BushBase) most = Mathf.Clamp01((BushFar - flat) / (BushFar - BushFadeFrom));
+                        else
+                        {
+                            nearX = Mathf.Max(0f, Mathf.Abs(gatherFocus.x - bounds.center.x) - bounds.extents.x); nearZ = Mathf.Max(0f, Mathf.Abs(gatherFocus.y - bounds.center.z) - bounds.extents.z);
+                            float left = Mathf.Clamp01((WoodsFrom - Mathf.Sqrt(nearX * nearX + nearZ * nearZ)) / (WoodsFrom - WoodsFull));
+                            byte ridge = 0;
+                            if (left > 0f && left < 1f) for (int q = run.start; q < run.start + run.count && ridge < 255; q++) if (items[q].ridge > ridge) ridge = items[q].ridge;
+                            most = Mathf.Min(1f, Mathf.Max(ThinMin, ThinFrom / flat)) * Left(left, ridge);
+                        }
+                        if (most <= 0f) continue;
+                        bool count = CountJumps && run.proto < BushBase;
+                        int e = data.byDice && !count ? KeptEnd(items, run.start, run.count, 1.25f * most + 1e-4f) : run.start + run.count;
+                        for (int q = run.start; q < e; q++)
                         {
                             var it = items[q];
                             if (it.share > drawn || bush && inner[q]) continue;
                             float dx = it.x + offset.x - cp.x, dz = it.z + offset.z - cp.z;
-                            if (!FarKeep(it.id, Mathf.Sqrt(dx * dx + dz * dz), it.x + offset.x, it.z + offset.z, run.proto, out float seen)) continue;
+                            bool kept = FarKeep(it.id, Mathf.Sqrt(dx * dx + dz * dz), it.x + offset.x, it.z + offset.z, run.proto, it.ridge, Grown(it.x + offset.x, it.z + offset.z), out float seen);
+                            if (count) Jump(q, kept ? seen : 0f);
+                            if (!kept) continue;
                             float size = it.scale * SizeOf(it.id, run.proto);
                             if (BehindHill(it.x + offset.x, it.y + tall * size, it.z + offset.z, cp)) continue;
                             Pictures(run.proto).Add(it.x + offset.x, it.y, it.z + offset.z, size, it.yaw, sl, seen);
@@ -2119,11 +2251,37 @@ namespace SailingGame.World
                 counts[b] = n0 + run.count;
             }
             // the woods going on past the terrain (FarIslands): impostors only, one by one — a few thousand
-            if (imp != null && Beyond != null && trees)
-                for (int q = 0; q < Beyond.Length; q++)
+            if (stage == 0) stage = 1;
+            for (; stage == 1 && atStrip < 2; atStrip++, atPatch = 0)
+            {
+                // second: those that stood where the window has come (Grow), going as its own come up
+                var strip = atStrip == 0 ? this.strip : newFrom > 0f && leaving != this.strip ? leaving : null;
+                if (imp == null || strip == null || !trees) continue;
+                float side = data.chunksX * ChunkSize * 0.5f, midX = data.origin + side + offset.x, midZ = data.origin + side + offset.z;
+                for (; stage == 1 && atPatch < strip.patches.Length; atPatch++)
                 {
-                    ref var it = ref Beyond[q];
+                    if ((atPatch & 7) == 0 && System.Diagnostics.Stopwatch.GetTimestamp() > until) return false;
+                    var patch = strip.patches[atPatch];
+                    float offX = patch.x - gatherFocus.x, offZ = patch.z - gatherFocus.y;
+                    if (atStrip == 1 && Mathf.Max(Mathf.Abs(patch.x - midX), Mathf.Abs(patch.z - midZ)) > side + Strip.Round) continue;
+                    float left = Mathf.Clamp01((WoodsFrom - Mathf.Sqrt(offX * offX + offZ * offZ) + Strip.Round) / (WoodsFrom - WoodsFull));
+                    if (left <= 0f) continue;
+                    bool any = true;
+                    var mid = new Vector3(patch.x, patch.y, patch.z);
+                    for (int p = 0; p < 4 && any; p++) any = planes[p].GetDistanceToPoint(mid) > -patch.round;
+                    if (!any) continue;
+                    float most = 1.25f * Left(left, patch.ridge);   // FarKeep: a dice over it is gone in the whole patch
+                for (int q = patch.start; q < patch.start + patch.count; q++)
+                {
+                    ref var it = ref strip.trees[q];
+                    if (KeepDice(it.id) > most) break;   // the rest of the patch have greater ones
                     if (it.share > drawn) continue;
+                    float stands = 1f;
+                    if (atStrip == 1)
+                    {
+                        if (Mathf.Max(Mathf.Abs(it.x - midX), Mathf.Abs(it.z - midZ)) > shownHalf) continue;   // the present strip has it
+                        stands = 1f - Grown(it.x, it.z);
+                    }
                     float dx = it.x - cp.x, dy = it.y - cp.y, dz = it.z - cp.z, d2 = dx * dx + dy * dy + dz * dz;
                     if (d2 > treeLod.z * treeLod.z) continue;
                     var at = new Vector3(it.x, it.y + 6f, it.z);
@@ -2131,16 +2289,47 @@ namespace SailingGame.World
                     for (int p = 0; p < 4 && seen; p++) seen = planes[p].GetDistanceToPoint(at) > -15f;
                     // set into the ground by its bare trunk: they stand apart, and from afar a trunk is thinner than a pixel —
                     // the crown was left floating in the sky. Thinned without growing: no closed canopy to keep here
-                    if (seen && FarKeep(it.id, Mathf.Sqrt(d2), it.x, it.z, it.proto, out float seenFar))
+                    if (seen && FarKeep(it.id, Mathf.Sqrt(d2), it.x, it.z, it.proto, it.ridge, stands, out float seenFar))
                         imp.Add(it.x, it.y - BeyondSunk * protos[it.proto].lods[0].bounds.max.y * it.scale * SizeOf(it.id, it.proto), it.z, it.scale * SizeOf(it.id, it.proto), it.yaw, impSlice[it.proto], seenFar);
                 }
+                }
+            }
+            if (stage == 1)
+            {
+                stage = 2;
+                imp?.Sort();
+                bushImp?.Sort();
+                if (System.Diagnostics.Stopwatch.GetTimestamp() > until) return false;
+            }
             imp?.Upload();
             bushImp?.Upload();
+            (buffers, shownBuffers) = (shownBuffers, buffers);
+            (counts, shownCounts) = (shownCounts, counts);
+            (bareBuffers, shownBare) = (shownBare, bareBuffers);
+            (bareCounts, shownBareCounts) = (shownBareCounts, bareCounts);
+            gatheredFor = data;
+            shownPos = gatherPos; shownFwd = gatherFwd; shownFov = gatherFov;
+            gathering = false;
+            strip = null;
+            return true;
+        }
+
+        /// <summary>Of plants in the order of their dice: the first whose dice is not under this.</summary>
+        static int KeptEnd(Instance[] items, int start, int count, float dice)
+        {
+            int low = start, high = start + count;
+            if (dice >= 1f) return high;
+            while (low < high)
+            {
+                int middle = (low + high) >> 1;
+                if (KeepDice(items[middle].id) < dice) low = middle + 1; else high = middle;
+            }
+            return low;
         }
 
         // ---- #333 (the user): the trees behind a hill ----
         const int Azimuths = 720, MaxRings = 128;
-        const float HillFrom = 100f, HillTo = 4600f, RingStep = 16f;
+        const float HillFrom = 100f, HillTo = 8000f, RingStep = 16f;
         /// <summary>For each direction round a place and each ring outwards: the highest slope (rise per m) at which the land up
         /// to that ring still hides what lies behind it, from anywhere within HillSpare of the place.</summary>
         sealed class Horizon
@@ -2252,6 +2441,8 @@ namespace SailingGame.World
         // ---- #333: deep in the wood ----
         Matrix4x4[][] bareBuffers;   // trees drawn without their trunks, as buffers
         int[] bareCounts;
+        Matrix4x4[][] shownBuffers, shownBare;   // drawn: the last whole gather; the others are being filled
+        int[] shownCounts, shownBareCounts;
         bool[] inner = System.Array.Empty<bool>();
         Data innerData;
         int innerTrees;
@@ -2370,35 +2561,111 @@ namespace SailingGame.World
         }
 
         /// <summary>Trees past the terrain's edge, scene coordinates (FarIslands); null: none.</summary>
-        internal static Instance[] Beyond;
+        internal static Strip Beyond;
+
+        /// <summary>#358: those trees by squares of the land and, in each, by their dice (FarKeep): a gather takes from a square only as many
+        /// as its distance leaves. The strip is 4 km wide, 115 000 trees by an island: one by one they were for a few thousand.</summary>
+        internal sealed class Strip
+        {
+            const float Side = 256f;
+            internal const float Round = 182f;   // half its diagonal
+            public struct Patch { public byte ridge; public int start, count; public float x, y, z, round; }
+            public readonly Instance[] trees;
+            public readonly Patch[] patches;
+
+            /// <param name="middle">the scene's zero in the world: the squares are the world's</param>
+            public Strip(System.Collections.Generic.List<Instance> list, Vector2 middle)
+            {
+                trees = list.ToArray();
+                var keys = new long[trees.Length];
+                long Square(in Instance t) => ((long)Mathf.FloorToInt((t.x + middle.x) / Side) + 1000000L) * 4000000L + Mathf.FloorToInt((t.z + middle.y) / Side) + 1000000L;
+                for (int i = 0; i < keys.Length; i++) keys[i] = Square(trees[i]) * 65536L + (long)(KeepDice(trees[i].id) * 65535f);
+                System.Array.Sort(keys, trees);
+                var found = new System.Collections.Generic.List<Patch>();
+                for (int i = 0, to; i < keys.Length; i = to)
+                {
+                    long square = keys[i] / 65536L;
+                    float low = float.MaxValue, high = float.MinValue;
+                    byte ridge = 0;
+                    for (to = i; to < keys.Length && keys[to] / 65536L == square; to++) { low = Mathf.Min(low, trees[to].y); high = Mathf.Max(high, trees[to].y); if (trees[to].ridge > ridge) ridge = trees[to].ridge; }
+                    float half = (high - low) * 0.5f + 20f;
+                    found.Add(new Patch
+                    {
+                        ridge = ridge, start = i, count = to - i, x = (Mathf.Floor((trees[i].x + middle.x) / Side) + 0.5f) * Side - middle.x, y = (low + high) * 0.5f,
+                        z = (Mathf.Floor((trees[i].z + middle.y) / Side) + 0.5f) * Side - middle.y, round = Mathf.Sqrt(Round * Round + half * half),
+                    });
+                }
+                patches = found.ToArray();
+            }
+
+            public void Move(Vector3 by)
+            {
+                for (int i = 0; i < trees.Length; i++) { trees[i].x += by.x; trees[i].z += by.z; }
+                for (int i = 0; i < patches.Length; i++) { patches[i].x += by.x; patches[i].z += by.z; }
+            }
+        }
+
+        /// <summary>The share of the trees left, by how near their end is (1…0): quickly fewer at first, on a ridge late.</summary>
+        static float Left(float left, byte ridge) => ridge == 0 ? left * left : Mathf.Lerp(left * left, Mathf.Sqrt(left), ridge * (1f / 255f));
+
+        /// <summary>0…1, the order the far trees go in (FarKeep).</summary>
+        static float KeepDice(uint id) => (KeepHash(id) & 0xFFFF) * (1f / 65536f);
+        static uint KeepHash(uint id) { uint h = id * 2654435761u; h ^= h >> 15; h *= 2246822519u; return h ^ h >> 13; }
+
+        /// <summary>Can a tree so far past the terrain's edge ever be seen? The ship does not come nearer to the edge than ShipToEdge.</summary>
+        internal static bool EverSeen(uint id, float past, byte ridge)
+        {
+            const float ShipToEdge = 3000f;
+            float left = Mathf.Clamp01((WoodsFrom - past - ShipToEdge) / (WoodsFrom - WoodsFull));
+            return KeepDice(id) <= 1.25f * Left(left, ridge);
+        }
+
         const float BeyondSunk = 0.4f;   // of the height
 
         /// <summary>#347 (the user: the wood came up by squares): the first trees stand from WoodsFrom, m from the ship, more and more of them nearer, all
         /// by WoodsFull. The woods' picture lies under them (IslandGround.hlsl, WoodsPictured) and goes only under the full
         /// wood, over the next PictureGoes metres.</summary>
-        internal static float WoodsFrom = 7000f, WoodsFull = 4000f;
+        internal static float WoodsFrom = 8000f, WoodsFull = 4000f;   // #358, the user, 2026-12-29: quickly fewer at first (FarKeep: a square), over the woods' picture with its grain
         const float PictureGoes = 500f;
-        static readonly int WoodsFarId = Shader.PropertyToID("_WoodsFar");
+        static readonly int WoodsFarId = Shader.PropertyToID("_WoodsFar"), WoodsSwapId = Shader.PropertyToID("_WoodsSwap");
+
+        /// <summary>#358, one rule for the trees and the branches in their place (FarBranches; FloraImpostor.shader has the same): by the distance
+        /// from the ship the woods change patch by patch — a patch's trees go as its branch comes. x, z: the scene's less SceneZero.Total.</summary>
+        internal static float SwapDice(float x, float z)
+        {
+            const float Patch = 24f;
+            uint h = (uint)Mathf.FloorToInt(x / Patch) * 2654435761u ^ (uint)Mathf.FloorToInt(z / Patch) * 2246822519u;
+            h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
+            return (h & 0xFFFF) / 65536f;
+        }
+        /// <summary>How whole a patch's trees are where so great a share of the patches (0…1) still has them; the branch has the rest.</summary>
+        static float SwapTrees(float share, float dice) => Mathf.Clamp01((1.25f * share - dice) * 4f);
 
         /// <summary>#295, distance thinning: a tree beyond <see cref="ThinFrom"/> is kept with the share ThinFrom / distance (down
         /// to <see cref="ThinMin"/>); bushes go by <see cref="BushFar"/>. Which plant stays is fixed by its id: no flicker.
         /// #333 (the user: "as if they grow out of the ground"): nothing changes its size with distance any more — the plant
         /// next to go dissolves where it stands (seen: 1 whole … 0 gone), over a quarter of the share.</summary>
-        bool FarKeep(uint index, float dist, float x, float z, int proto, out float seen)
+        bool FarKeep(uint index, float dist, float x, float z, int proto, byte ridge, float grown, out float seen)
         {
             seen = 1f;
+            uint h = KeepHash(index);
             bool bush = proto >= BushBase;
             if (dist <= (bush ? BushFadeFrom : ThinFrom)) return true;
             float keep;
             if (bush) keep = Mathf.Clamp01((BushFar - dist) / (BushFar - BushFadeFrom));
             else
             {
-                float off = Mathf.Sqrt((x - focus.x) * (x - focus.x) + (z - focus.y) * (z - focus.y));   // from the ship
-                keep = Mathf.Max(ThinMin, ThinFrom / dist) * Mathf.Clamp01((WoodsFrom - off) / Mathf.Max(WoodsFrom - WoodsFull, 1f));
+                float off = Mathf.Sqrt((x - gatherFocus.x) * (x - gatherFocus.x) + (z - gatherFocus.y) * (z - gatherFocus.y));   // from the ship
+                keep = Mathf.Max(ThinMin, ThinFrom / dist);
+                if (off >= WoodsFrom) return false;
+                if (off > WoodsFull)
+                {
+                    float left = (WoodsFrom - off) / (WoodsFrom - WoodsFull);   // WoodsFromAbove.hlsl (WoodsGone) has the same
+                    keep *= Left(left, ridge);
+                }
             }
-            float grown = bush ? 1f : Grown(x, z);
+            if (bush) grown = 1f;
             if (keep >= 1f && grown >= 1f) return true;
-            uint h = index * 2654435761u; h ^= h >> 15; h *= 2246822519u; h ^= h >> 13;
             if (keep < 1f) seen = Mathf.Clamp01((1.25f * keep - (h & 0xFFFF) * (1f / 65536f)) * 4f);
             // the wave over the new land shows the wood as thick as it is so far off, in an order of its own: the two are not one change
             if (grown < 1f) seen = Mathf.Min(seen, Mathf.Clamp01((1.25f * grown - (h >> 16) * (1f / 65536f)) * 4f));
@@ -2432,7 +2699,7 @@ namespace SailingGame.World
                     int n = 0; long verts = 0;
                     for (int p = kind == 0 ? 0 : kind == 1 ? BushBase : RockBase, e = kind == 0 ? BushBase : kind == 1 ? RockBase : ProtoCount; p < e; p++)
                     {
-                        int c = counts[p * 3 + l] + bareCounts[p * 3 + l];
+                        int c = shownCounts[p * 3 + l] + shownBareCounts[p * 3 + l];
                         n += c; verts += (long)c * protos[p].lods[l].vertexCount;
                     }
                     if (n > 0) sb.Append($"; {(kind == 0 ? "trees" : kind == 1 ? "bushes" : "stones")} level {l}: {n}, {verts / 1000}k vertices");
@@ -2464,7 +2731,7 @@ namespace SailingGame.World
             for (int p = SweepBareLand ? RockBase : 0; p < ProtoCount; p++)
                 for (int l = 0; l < 3; l++)
                 {
-                    int n = counts[p * 3 + l], bare = bareCounts[p * 3 + l];
+                    int n = shownCounts[p * 3 + l], bare = shownBareCounts[p * 3 + l];
                     if (n == 0 && bare == 0 || (SweepParts & PartOf(p, l)) != 0) continue;
                     var mesh = protos[p].lods[l];
                     for (int s = 0; s < mesh.subMeshCount; s++)
@@ -2473,10 +2740,10 @@ namespace SailingGame.World
                         if (r.material == null) continue;
                         if (SweepNoShadows || SweepNoStoneShadows && p >= RockBase || imp != null && impSlice[p] >= 0 || p < RockBase && l == 1 && ShadowEnd < MidFrom - MidHalf) r.shadowCastingMode = ShadowCastingMode.Off;
                         for (int start = 0; start < n; start += 1023)
-                            Graphics.RenderMeshInstanced(r, mesh, s, buffers[p * 3 + l], Mathf.Min(1023, n - start), start);
+                            Graphics.RenderMeshInstanced(r, mesh, s, shownBuffers[p * 3 + l], Mathf.Min(1023, n - start), start);
                         if (s == 0 && mesh.subMeshCount > 1) continue;   // the trunk
                         for (int start = 0; start < bare; start += 1023)
-                            Graphics.RenderMeshInstanced(r, mesh, s, bareBuffers[p * 3 + l], Mathf.Min(1023, bare - start), start);
+                            Graphics.RenderMeshInstanced(r, mesh, s, shownBare[p * 3 + l], Mathf.Min(1023, bare - start), start);
                     }
                 }
         }

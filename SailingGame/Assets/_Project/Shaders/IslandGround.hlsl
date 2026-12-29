@@ -30,7 +30,6 @@ struct Varyings
 #endif
 #include "WoodsFromAbove.hlsl"
 float _WoodsPicture;       // global: 1 — no trees by the player's settings, their picture instead (IslandMap)
-float4 _WoodsFar;          // global (IslandFlora): the picture under the far woods too, from x m, whole 1 / y further; zw: the ship, world xz
 float4 _WoodsNew;          // global: on the land that has just come the picture till its trees are up: xy the middle of the land before, z half its side (0: none has come), w how far past it they are, m
 float _WoodsNewSoft;
 half WoodsPictured(float2 xzWS)
@@ -830,8 +829,8 @@ half4 Land(Varyings i, const bool bake, float bakeDist, out half4 bakedA, out ha
     [branch] if (woods.covered > 0.0h)
     {
         half cloud = min(CloudShadow(i.positionWS), LandShade(i.positionWS));
-        half3 wood = WoodsLit(woods, V, woodFacing, _MainLightColor.rgb * CloudGapTint(cloud) * cloud, SampleSH((half3)(V * 0.2 + float3(0, 0.87, 0))),
-                              max(length(abs(woodDx) + abs(woodDy)), 0.01), 1.0h);
+        half3 wood = WoodsLit(woods, V, woodFacing, _MainLightColor.rgb * CloudGapTint(cloud) * (cloud * WoodsTone(i.positionWS).x), SampleSH((half3)(V * 0.2 + float3(0, 0.87, 0))) * WoodsTone(i.positionWS).y,
+                              max(length(abs(woodDx) + abs(woodDy)), 0.01), 1.0h) * WoodsGrain(i.positionWS, gPx, gPy) * WoodsSide(i.positionWS, woodFacing, _MainLightPosition.y);
         color.rgb = lerp(color.rgb, wood, woods.covered);
     }
     color.rgb = LandFog(LandVapour(color.rgb, d.positionWS), d.viewDirectionWS, d.fogCoord);   // M19.18: greyer, thinner haze on the land (WeatherFog.hlsl)
@@ -957,8 +956,8 @@ half4 GroundBaked(Varyings i)
     [branch] if (woods.covered > 0.0h)
     {
         half cloud = min(CloudShadow(i.positionWS), LandShade(i.positionWS));
-        half3 wood = WoodsLit(woods, V, facing, _MainLightColor.rgb * CloudGapTint(cloud) * cloud, SampleSH((half3)(V * 0.2 + float3(0, 0.87, 0))),
-                              max(length(abs(dx) + abs(dy)), 0.01), 1.0h);
+        half3 wood = WoodsLit(woods, V, facing, _MainLightColor.rgb * CloudGapTint(cloud) * (cloud * WoodsTone(i.positionWS).x), SampleSH((half3)(V * 0.2 + float3(0, 0.87, 0))) * WoodsTone(i.positionWS).y,
+                              max(length(abs(dx) + abs(dy)), 0.01), 1.0h) * WoodsGrain(i.positionWS, gPx, gPy) * WoodsSide(i.positionWS, facing, _MainLightPosition.y);
         color.rgb = lerp(color.rgb, wood, woods.covered);
     }
     [branch] if (BENCH_OFF(8u)) return half4(color.rgb, 1.0);

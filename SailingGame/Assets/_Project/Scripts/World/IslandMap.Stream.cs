@@ -20,9 +20,6 @@ namespace SailingGame.World
     /// </summary>
     public partial class IslandMap
     {
-        /// <summary>The heights' range in the world's windows, m: one for all, or the same land would have other numbers in each.</summary>
-        const float WorldLow = -80f, WorldHigh = 920f;
-
         // ---- the next window is made for where the ship will be once it is ready, and as much again half ahead
         const float Ahead = 1.5f, TurnedBack = 500f;   // TurnedBack: so much worse for her than the present one, m, it is let go
         const int LeastTiles = 2, MostTiles = 8;
@@ -36,8 +33,6 @@ namespace SailingGame.World
         const float LateLimit = 25f;
         /// <summary>For the check panel: off, she comes to the edge and goes to the map, as before.</summary>
         internal static bool Streaming = true;
-        /// <summary>Islands with their coast this near the ship have their files made ahead, m.</summary>
-        const float WarmWithin = 12000f;
 
         sealed class Voyage
         {
@@ -86,8 +81,7 @@ namespace SailingGame.World
         /// <summary>The cores for the window being brought; all of them when the edge is near.</summary>
         internal static int Cores = MapThreads.Half;
         static readonly ParallelOptions cores = new ParallelOptions();
-        float retryAt, warmAt;
-        Task warming;
+        float retryAt;
         internal static readonly object Wait = new object();   // nothing to do this frame: the worker is not ready
         readonly Dictionary<int, HarborDistrict> harborPlans = new Dictionary<int, HarborDistrict>();
 
@@ -257,6 +251,8 @@ namespace SailingGame.World
                 if (!Streaming || Far(then - Next) > Far(then) + TurnedBack) { StopBringing(); return; }   // turned back or aside
             }
             cores.MaxDegreeOfParallelism = edge < HurryUnder ? -1 : Mathf.Max(1, Cores);
+            // the frame goes first while there is time (#375)
+            cores.TaskScheduler = edge < HurryUnder ? TaskScheduler.Default : Core.IdleCores.Low;
             if (edge < HurryUnder) MapThreads.Hurry();
             using var perf = Core.PerfTimer.Measure("World.Stream");
             float limit = edge < NoLimitUnder ? Mathf.Max(LateLimit, FrameLimit) : FrameLimit;
@@ -275,14 +271,17 @@ namespace SailingGame.World
             }
         }
 
+        const float RocksWait = 10f;   // s: the old models do not stand longer for them
+
         /// <summary>The window just shown: its tiles come up, then the textures of the one before go.</summary>
         void Settle()
         {
             if (risen == 0f) return;
             slowest = Mathf.Max(slowest, Time.unscaledDeltaTime);
-            if (tiles.Rising) { FarIslands.HoldMelt(); return; }
+            // the rocks too: the ground under them is down already, and the island stood without them (the user, 2026-12-30: the shape jumps)
+            if (tiles.Rising || rockSkin != null && !rockSkin.Ready && Time.unscaledTime - risen < RocksWait) { FarIslands.HoldMelt(); return; }
             if (Time.frameCount % LetGoEvery != 0 || LandSkin.LetGo()) return;
-            Debug.Log(FormattableString.Invariant($"[Stream] the window's tiles are up and the old textures gone in {Time.unscaledTime - risen:F1} s, the longest frame {slowest * 1000f:F0} ms"));
+            Debug.Log(FormattableString.Invariant($"[Stream] the window's tiles are up and the old textures gone in {Time.unscaledTime - risen:F1} s, memory: heap {UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong() >> 20} of {UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong() >> 20} MB, Unity {UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() >> 20} of {UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() >> 20} MB, the longest frame {slowest * 1000f:F0} ms"));
             risen = 0f;
         }
 
@@ -296,6 +295,9 @@ namespace SailingGame.World
                 return Far(at - Next) <= far + TileSide(Map) * 0.5f || Map.size * 0.5f - WorldTerrain.RimWidth(voyage.st) - far < NoLimitUnder;
             }
         }
+
+        /// <summary>The frame the present window has been shown from.</summary>
+        internal static int WindowShownAt;
 
         /// <summary>The next window from its making to its showing, by short steps.</summary>
         IEnumerator Bring(int tilesX, int tilesZ)
@@ -322,7 +324,7 @@ namespace SailingGame.World
                 b.alpha = null;
                 return made;
             });
-            var far = FarIslands.Ahead(v.world, place, v.st, making, () => making.Result.b.map, i => IslandOf(v.world, i, v.st, v.key, v.dir), cores);
+            var far = FarIslands.Ahead(v.world, place, v.st, making, () => making.Result.b.map, i => IslandOf(v.world, i, v.st, v.key, v.dir), i => HasIsland(v.world, i, v.key, v.dir), cores);
             while (!making.IsCompleted) yield return Wait;
             var w = coming = making.Result;   // a failure is thrown here
             w.far = far;
@@ -396,8 +398,13 @@ namespace SailingGame.World
             if (Flora != null) Flora.Grow(new Vector2(before.x, before.z), half);
             far?.Show();
             w.far = null;
+            // this frame's rocks were handed over before the change (Update), by the old window's zero: with the new one they were all gone for a
+            // frame (#358, the user: the land blinked)
+            rockSkin?.Draw(Offset, gameObject.layer, Flora);
+            PushRockCover();
             (risen, slowest) = (Time.unscaledTime, 0f);
-            Debug.Log(FormattableString.Invariant($"[Stream] window {tilesX:+0;-0;0}, {tilesZ:+0;-0;0} tiles on: made in {made2} ms, brought in {ready - made2} ms, waited {clock.ElapsedMilliseconds - ready} ms; {changed.Count} tiles changed; shown in {swap.Elapsed.TotalMilliseconds:F1} ms; to the edge {edgeWas:F0} → {toEdge - Far(Here):F0} m at {pace.magnitude:F0} m/s; scene {Offset.x:F0}, {Offset.z:F0}"));
+            WindowShownAt = Time.frameCount;
+            Debug.Log(FormattableString.Invariant($"[Stream] {DateTime.Now:HH:mm:ss.f} window {tilesX:+0;-0;0}, {tilesZ:+0;-0;0} tiles on: made in {made2} ms, brought in {ready - made2} ms, waited {clock.ElapsedMilliseconds - ready} ms; {changed.Count} tiles changed; shown in {swap.Elapsed.TotalMilliseconds:F1} ms; to the edge {edgeWas:F0} → {toEdge - Far(Here):F0} m at {pace.magnitude:F0} m/s; scene {Offset.x:F0}, {Offset.z:F0}"));
         }
 
         /// <summary>What was being brought is let go; the worker's part ends by itself and is lost.</summary>
@@ -426,7 +433,6 @@ namespace SailingGame.World
             land = null;
             LandSkin.DropStrips();
             harborPlans.Clear();
-            warmed.Clear();
             sailor = null;
             pace = Vector2.zero;
             makes = 20f;
@@ -461,31 +467,5 @@ namespace SailingGame.World
         // ------------------------------------------------------------------ the islands ahead
 
         static readonly ConcurrentDictionary<int, object> gates = new ConcurrentDictionary<int, object>();   // one island is made once, whoever asks
-        readonly HashSet<int> warmed = new HashSet<int>();
-
-        /// <summary>The files of the islands she may come to, one by one, the nearest first: a big one takes half a minute.</summary>
-        void Warm()
-        {
-            if (!Streaming || Time.unscaledTime < warmAt || voyage.key == null || warming != null && !warming.IsCompleted) return;
-            warmAt = Time.unscaledTime + 2f;
-            var v = voyage;
-            float x = (float)(v.zeroX + sailor.position.x), z = (float)(v.zeroZ + sailor.position.z), best = WarmWithin;
-            int next = -1;
-            for (int i = 0; i < v.world.islands.Count; i++)
-            {
-                var p = v.world.islands[i];
-                float d = Mathf.Sqrt((p.x - x) * (p.x - x) + (p.z - z) * (p.z - z)) - p.radius;
-                if (d < best && !warmed.Contains(i)) { best = d; next = i; }
-            }
-            if (next < 0) return;
-            warmed.Add(next);
-            warming = Task.Run(() =>
-            {
-                MapThreads.InBackground();
-                if (File.Exists(IslandFile(v.world, next, v.key, v.dir))) return;
-                try { IslandOf(v.world, next, v.st, v.key, v.dir); TrimPlaces(v.dir); }
-                catch (Exception e) { Debug.LogWarning($"[Map] island {next} not made ahead: {e.GetType().Name}: {e.Message}"); }
-            });
-        }
     }
 }

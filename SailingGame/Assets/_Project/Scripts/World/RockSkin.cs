@@ -1188,6 +1188,23 @@ namespace SailingGame.World
             return (u - System.Math.Floor(u), v - System.Math.Floor(v));
         }
 
+        /// <summary>The colours of a rock, for its own shader and the far islands' (FarIsland.shader).</summary>
+        internal static void Paint(Material mat, int kind)
+        {
+            mat.SetVector("_RockTint", Tint[kind]);
+            float a = Roll[kind] * Mathf.Deg2Rad, c = Mathf.Cos(a), s = Mathf.Sin(a);
+            mat.SetVector("_RockTurn", new Vector4((float)(c / Wide), (float)(s / Wide), (float)(-s / Tall), (float)(c / Tall)));
+            mat.SetVector("_RockLook", new Vector4(Look[kind].x, Look[kind].y, Look[kind].z, 0f));
+        }
+
+        /// <summary>Where the shader's zero lies in the patches: the world's place x, z, m.</summary>
+        internal static void Lay(Material mat, int kind, double x, double z)
+        {
+            var (u0, v0) = Patch(z, 0.0, 0, kind); var (u1, v1) = Patch(x, 0.0, 1, kind); var (u2, v2) = Patch(0.8 * x + 0.6 * z, 0.8 * z - 0.6 * x, 2, kind);
+            mat.SetVector("_RockSides", new Vector4((float)u0, (float)v0, (float)u1, (float)v1));
+            mat.SetVector("_RockTop", new Vector4((float)u2, (float)v2, 0f, 0f));
+        }
+
         /// <summary>The patches' relief, m.</summary>
         static float Scan(double along, float up, int side, int kind)
         {
@@ -1374,12 +1391,9 @@ namespace SailingGame.World
                 for (int k = 0; k < 3; k++)
                 {
                     var mat = plain[k] = new Material(shader) { name = $"Rock skin {k} (runtime)", hideFlags = HideFlags.DontSave };
+                    Paint(mat, k);
                     mat.SetTexture("_Scan", Resources.Load<Texture2D>("RockScan/RockPatches"));
                     mat.SetTexture("_Grain", Resources.Load<Texture2D>("RockScan/RockGrain"));
-                    mat.SetVector("_RockTint", Tint[k]);
-                    float a = Roll[k] * Mathf.Deg2Rad, c = Mathf.Cos(a), s = Mathf.Sin(a);
-                    mat.SetVector("_RockTurn", new Vector4((float)(c / Wide), (float)(s / Wide), (float)(-s / Tall), (float)(c / Tall)));
-                    mat.SetVector(LookId, new Vector4(Look[k].x, Look[k].y, Look[k].z, 0f));
                     Core.LandDepth.Take(mat);
                 }
                 Wear(map, rocks);
@@ -1422,12 +1436,7 @@ namespace SailingGame.World
 
                 // where the scans' patches and the grain (13 m) lie in the world, by the shader's three sides
                 double X = midX, Z = midZ, U = 0.8 * X + 0.6 * Z, V = 0.8 * Z - 0.6 * X;
-                for (int k = 0; k < 3; k++)
-                {
-                    var (u0, v0) = Patch(Z, 0.0, 0, k); var (u1, v1) = Patch(X, 0.0, 1, k); var (u2, v2) = Patch(U, V, 2, k);
-                    plain[k].SetVector("_RockSides", new Vector4((float)u0, (float)v0, (float)u1, (float)v1));
-                    plain[k].SetVector("_RockTop", new Vector4((float)u2, (float)v2, 0f, 0f));
-                }
+                for (int k = 0; k < 3; k++) Lay(plain[k], k, X, Z);
                 float Grain(double u) => (float)(u / 13.0 - System.Math.Floor(u / 13.0));
                 grain = new Vector4(Grain(Z), Grain(X), Grain(U), Grain(V));
             }

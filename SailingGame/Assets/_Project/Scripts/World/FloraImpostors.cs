@@ -38,7 +38,7 @@ namespace SailingGame.World
         ushort[] band = new ushort[4096];
         int[] bandCount = new int[Bands + 1];
         Vector3 eye;
-        int count;
+        int count, shown, castShown;   // being filled (a gather goes over several frames, #358); drawn: the last one whole
         /// <summary>#295: the far plants are uploaded nearest first, by distance in bands of this many metres (a counting
         /// sort, no comparisons: the list is remade only on a re-gather). The GPU then rejects a plant hidden behind the
         /// ones nearer before its pixels are shaded, instead of shading it and painting over it.</summary>
@@ -220,13 +220,7 @@ namespace SailingGame.World
             RenderTexture.ReleaseTemporary(tN);
             RenderTexture.ReleaseTemporary(tD);
 
-            mpb.SetTexture("_ImpAlbedo", albedo);
-            mpb.SetTexture("_ImpNormal", normal);
-            mpb.SetBuffer("_ImpRect", rects);
-            mpb.SetVectorArray("_ImpBounds", bounds);
-            mpb.SetVectorArray("_ImpTint", tints);
-            mpb.SetVector("_ImpParams", new Vector4(Grid, frame, Cutout, deepestMip));
-            mpb.SetFloat("_ImpOneFrom", OneFrameFrom);
+            Wear(mpb);
             mpb.SetFloat("_ImpForest", ForestShade);
             mpb.SetVector("_FloraFade", IslandFlora.FadeOf(2));
             // -impostorDebug N: 1 colour unlit, 2 normals, 3 sunlight (checking the bake in a build)
@@ -247,6 +241,25 @@ namespace SailingGame.World
 
         readonly Vector4[] tints = NoTints();
         static Vector4[] NoTints() { var t = new Vector4[MaxSlices]; for (int i = 0; i < MaxSlices; i++) t[i] = Vector4.one; return t; }
+        /// <summary>The pictures for a drawing with places of its own (FarBranches).</summary>
+        internal void Wear(MaterialPropertyBlock p)
+        {
+            p.SetTexture("_ImpAlbedo", albedo);
+            p.SetTexture("_ImpNormal", normal);
+            p.SetBuffer("_ImpRect", rects);
+            p.SetVectorArray("_ImpBounds", bounds);
+            p.SetVectorArray("_ImpTint", tints);
+            p.SetVector("_ImpParams", new Vector4(Grid, frame, Cutout, deepestMip));
+            p.SetFloat("_ImpOneFrom", OneFrameFrom);
+        }
+
+        internal void DrawFar(MaterialPropertyBlock own, Bounds box, int shown)
+        {
+            own.SetVectorArray("_ImpTint", tints);
+            var rp = new RenderParams(draw) { worldBounds = box, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, matProps = own };
+            Graphics.RenderPrimitives(rp, MeshTopology.Triangles, 6, shown);
+        }
+
         /// <summary>#333: a slice's colour × this (linear).</summary>
         public void Tint(int slice, Vector4 rgb) { tints[slice] = rgb; mpb.SetVectorArray("_ImpTint", tints); }
 
@@ -266,9 +279,27 @@ namespace SailingGame.World
             count++;
         }
 
+        /// <summary>-blinkFrames (#358): says when more than a tenth of the plants of one list are not in the next, the window's change included.</summary>
+        internal static bool Tell;
+        System.Collections.Generic.HashSet<(int, int)> toldWas = new System.Collections.Generic.HashSet<(int, int)>(), told = new System.Collections.Generic.HashSet<(int, int)>();
+        void Told()
+        {
+            told.Clear();
+            for (int i = 0; i < count; i++) if (cpu[i * 2 + 1].z > 0.5f) told.Add((Mathf.RoundToInt(cpu[i * 2].x), Mathf.RoundToInt(cpu[i * 2].z)));
+            int gone = 0, came = 0;
+            foreach (var p in toldWas) if (!told.Contains(p)) gone++;
+            foreach (var p in told) if (!toldWas.Contains(p)) came++;
+            if (gone > 200 && gone > toldWas.Count / 10 || came > 200 && came > told.Count / 10)
+                Debug.Log($"[Blink] frame {Time.frameCount}: impostors {toldWas.Count} -> {told.Count}, {gone} gone, {came} came; {Time.frameCount - IslandMap.WindowShownAt} frames after the window");
+            (told, toldWas) = (toldWas, told);
+        }
+
+        /// <summary>What has been added is drawn from now on.</summary>
         public void Upload()
         {
             UploadShadows();
+            if (Tell) Told();
+            shown = count;
             if (!Ok || count == 0) return;
             if (buffer == null || buffer.count < count * 2)
             {
@@ -276,7 +307,12 @@ namespace SailingGame.World
                 buffer = new GraphicsBuffer(GraphicsBuffer.Target.Structured, Mathf.NextPowerOfTwo(count * 2), 16);
                 mpb.SetBuffer("_ImpInst", buffer);
             }
-            // counting sort by distance band, nearest first
+            buffer.SetData(sorted, 0, 0, count * 2);
+        }
+
+        /// <summary>Before Upload, in a frame of its own: by distance bands, nearest first.</summary>
+        public void Sort()
+        {
             System.Array.Clear(bandCount, 0, bandCount.Length);
             for (int i = 0; i < count; i++) bandCount[band[i]]++;
             for (int b = 0, at = 0; b <= Bands; b++) { int c = bandCount[b]; bandCount[b] = at; at += c; }
@@ -286,7 +322,6 @@ namespace SailingGame.World
                 sorted[to * 2] = cpu[i * 2];
                 sorted[to * 2 + 1] = cpu[i * 2 + 1];
             }
-            buffer.SetData(sorted, 0, 0, count * 2);
         }
 
         /// <summary>PerfSweep: how full the quads are, on average over the plants' views (reads the GPU back).</summary>
@@ -300,7 +335,7 @@ namespace SailingGame.World
             for (int k = 0; k < r.Length; k += 5)
                 if (r[k + 4] > 0) { box += (r[k + 1] - r[k] + 1.0) * (r[k + 3] - r[k + 2] + 1.0); full += r[k + 4]; n++; }
             double all = System.Math.Max(1, n) * (double)frame * frame;
-            return System.FormattableString.Invariant($"{count} impostors, {castCount} casting; of a view the plant's box is {box / all:P0}, the plant itself {full / all:P0}");
+            return System.FormattableString.Invariant($"{shown} impostors, {castShown} casting; of a view the plant's box is {box / all:P0}, the plant itself {full / all:P0}");
         }
 
         /// <summary>#355, PerfSweep: only the plants nearer than this, m, are drawn.</summary>
@@ -310,7 +345,7 @@ namespace SailingGame.World
 
         public void Draw(int layer)
         {
-            if (!Ok || count == 0 || albedo == null) return;
+            if (!Ok || shown == 0 || albedo == null) return;
             var rp = new RenderParams(draw)
             {
                 layer = layer,
@@ -320,8 +355,8 @@ namespace SailingGame.World
                 matProps = mpb,
             };
             // the list lies nearest first and bandCount[b] is the end of band b (Upload)
-            int shown = SweepWithin >= Bands * BandM ? count : SweepWithin < BandM ? 0 : bandCount[(int)(SweepWithin / BandM) - 1];
-            if (shown > 0) Graphics.RenderPrimitives(rp, MeshTopology.Triangles, 6, shown);
+            int some = SweepWithin >= Bands * BandM ? shown : SweepWithin < BandM ? 0 : Mathf.Min(shown, bandCount[(int)(SweepWithin / BandM) - 1]);
+            if (some > 0) Graphics.RenderPrimitives(rp, MeshTopology.Triangles, 6, some);
         }
 
         // #333: the plants that cast a shadow, near ones drawn as meshes too: a list of their own
@@ -340,6 +375,7 @@ namespace SailingGame.World
 
         void UploadShadows()
         {
+            castShown = castCount;
             if (!Ok || castCount == 0) return;
             if (castMpb == null)
             {
@@ -361,13 +397,13 @@ namespace SailingGame.World
         /// <summary>#333: the plants' shadows: each a quad turned to the sun with the plant's picture from that side.</summary>
         public void DrawShadows(int layer)
         {
-            if (!Ok || castCount == 0 || castBuffer == null) return;
+            if (!Ok || castShown == 0 || castBuffer == null) return;
             var rp = new RenderParams(draw)
             {
                 layer = layer, worldBounds = new Bounds(Vector3.zero, Vector3.one * 1e6f),
                 shadowCastingMode = ShadowCastingMode.ShadowsOnly, receiveShadows = false, matProps = castMpb,
             };
-            Graphics.RenderPrimitives(rp, MeshTopology.Triangles, 6, castCount);
+            Graphics.RenderPrimitives(rp, MeshTopology.Triangles, 6, castShown);
         }
 
         public void Dispose()

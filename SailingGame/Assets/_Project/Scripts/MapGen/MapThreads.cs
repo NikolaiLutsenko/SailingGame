@@ -30,8 +30,42 @@ namespace SailingGame.MapGen
         static long hurryUntil;
 
         /// <summary>The options for a loop of the map's making on this thread (flows into its tasks and loops).</summary>
-        public static ParallelOptions Options =>
-            background.Value == null || (background.Value == few && Stopwatch.GetTimestamp() < Interlocked.Read(ref hurryUntil)) ? all : background.Value;
+        public static ParallelOptions Options
+        {
+            get
+            {
+                var own = background.Value;
+                if (own == Idle && Volatile.Read(ref wanted) == 0) Stand();
+                else if (own == Idle) return halfIdle;
+                return own == null || (own == few && Stopwatch.GetTimestamp() < Interlocked.Read(ref hurryUntil)) ? all : own;
+            }
+        }
+
+        // ---- work nobody waits for (#375): Core.IdleCores sets how many cores it has and when it stands
+
+        /// <summary>The options of such work; the cores are changed as it goes.</summary>
+        public static readonly ParallelOptions Idle = new ParallelOptions { MaxDegreeOfParallelism = 1 };
+        static readonly ParallelOptions halfIdle = new ParallelOptions { MaxDegreeOfParallelism = Half };
+        /// <summary>It is to stand: its next loop waits.</summary>
+        public static volatile bool IdleHeld;
+        static int standing, wanted;
+        static long seen;
+
+        /// <summary>It stands now.</summary>
+        public static bool IdleStands => Volatile.Read(ref standing) > 0;
+        /// <summary>The frames go on and the cores are watched; without it for a second the work stands.</summary>
+        public static void IdleSeen() => Interlocked.Exchange(ref seen, Stopwatch.GetTimestamp());
+        /// <summary>Someone waits for what it is making: half the cores, no standing.</summary>
+        public static void IdleWanted(bool on) { if (on) Interlocked.Increment(ref wanted); else Interlocked.Decrement(ref wanted); }
+
+        static void Stand()
+        {
+            bool Must() => Volatile.Read(ref wanted) == 0 && (IdleHeld || Stopwatch.GetTimestamp() - Interlocked.Read(ref seen) > Stopwatch.Frequency);
+            if (!Must()) return;
+            Interlocked.Increment(ref standing);
+            try { while (Must()) Thread.Sleep(10); }
+            finally { Interlocked.Decrement(ref standing); }
+        }
 
         /// <summary>The work begun on this thread from now on (its tasks and loops too) is made in the background.</summary>
         public static void InBackground() => background.Value = few;
@@ -58,7 +92,7 @@ namespace SailingGame.MapGen
                         lock (helpers)
                         {
                             if (!own && at >= cores) return;   // fewer now; the loop's own thread stays to the end
-                            while (at + 1 < cores && next + 1 + at < count - 1) { at++; helpers.Add(Task.Run(() => Work(false))); }
+                            while (at + 1 < cores && next + 1 + at < count - 1) { at++; helpers.Add(Task.Factory.StartNew(() => Work(false), CancellationToken.None, TaskCreationOptions.DenyChildAttach, now.TaskScheduler ?? TaskScheduler.Default)); }
                         }
                         int q = Interlocked.Increment(ref next);
                         if (q >= count) return;

@@ -591,6 +591,7 @@ namespace SailingGame.UI
         /// time, and only after the map's own fine picture: both take the same cores.</summary>
         void LookForIsland()
         {
+            if (IslandMap.Instance != null) IslandMap.Instance.AheadOnMap(world, (float)career.x, (float)career.z);
             if (Time.unscaledTime < nextLook) return;
             nextLook = Time.unscaledTime + 0.25f;
             float x = (float)career.x, z = (float)career.z;

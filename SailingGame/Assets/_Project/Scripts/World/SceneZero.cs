@@ -28,6 +28,8 @@ namespace SailingGame.World
 
         static readonly int SeaFromId = Shader.PropertyToID("_SeaFrom");
         static Vector3 total;   // what the places have changed by since the voyage began
+        /// <summary>A place in the scene less this is the same number the whole voyage.</summary>
+        internal static Vector3 Total => total;
 
         /// <summary>The plants change their level by a grain of their place (FloraFade, IslandFlora.Gather): what to add to it.</summary>
         internal static float LevelPhase { get; private set; }

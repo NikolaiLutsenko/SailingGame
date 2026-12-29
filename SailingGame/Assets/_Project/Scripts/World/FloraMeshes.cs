@@ -111,7 +111,7 @@ namespace SailingGame.World
                 m.SetVertexBufferData(o, 0, 0, o.Length);
             }
 
-            public Mesh Build(string name, int leafSub = -1, bool packed = false)
+            public Mesh Build(string name, int leafSub = -1, bool packed = false, bool readable = false)
             {
                 if (leafSub >= 0) Shade(leafSub);
                 int subs = tris[1].Count > 0 ? 2 : 1;
@@ -127,7 +127,7 @@ namespace SailingGame.World
                 m.RecalculateTangents();
                 m.OptimizeIndexBuffers();
                 if (packed && col.Count == v.Count) Pack(m);
-                m.UploadMeshData(true);
+                m.UploadMeshData(!readable);
                 return m;
             }
         }
@@ -256,6 +256,7 @@ namespace SailingGame.World
         /// (half as many twigs, each grown, was refused by the user: the crowns changed visibly at 100 and 200 m).</remarks>
         public static Mesh Scanned(string name, int lod, Vector3 stretch)
         {
+            // a lighter level stays readable: branches are cut out of it (FarBranches.Cut), then IslandFlora frees the copy
             var file = Resources.Load<TextAsset>("Trees/" + name);
             if (file == null) return null;
             var b = new Builder();
@@ -283,7 +284,7 @@ namespace SailingGame.World
                     {
                         var all = new int[wood + leaves];
                         for (int i = 0; i < all.Length; i++) all[i] = r.ReadInt32();
-                        return ShareWood(b, all, wood, flip).Build($"{name} LOD{lod}", packed: true);
+                        return ShareWood(b, all, wood, flip).Build($"{name} LOD{lod}", packed: true, readable: true);
                     }
                     for (int s = 0; s < 2; s++)
                         for (int i = 0, n = s == 0 ? wood : leaves; i < n; i += 3)

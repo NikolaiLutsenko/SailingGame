@@ -31,10 +31,11 @@ namespace SailingGame.World
 
         /// <summary>With <see cref="IslandMap.StartPlace"/>: raises the islands round the square after its terrain is made.</summary>
         /// <param name="real">the whole island's own terrain, from its file (worker)</param>
-        internal static void Prepare(WorldData world, WorldPlace place, MapGenSettings st, Task terrain, Func<int, MapData> real)
+        internal static void Prepare(WorldData world, WorldPlace place, MapGenSettings st, Task terrain, Func<int, MapData> real, Func<int, bool> has)
         {
             if (SailingGame.Core.Looks.Off) return;
-            FarLand.All = Array.IndexOf(Environment.GetCommandLineArgs(), "-voyageFarOver") >= 0;
+            FarLand.All = Array.IndexOf(Environment.GetCommandLineArgs(), "-voyageFarOver") >= 0 || IslandStandCapture.Wanted;
+            (landReal, landHas) = (real, has);
             if (landOf != world) { land = new FarLand(world, st); landOf = world; ready = null; }
             var of = land;
             var hole = FarLand.Hole.Of(place, st);
@@ -51,8 +52,9 @@ namespace SailingGame.World
                     long raised = t.ElapsedMilliseconds;
                     var here = WorldTerrain.IslandsIn(world, place, st);
                     int refined = 0;
-                    foreach (int i in of.Cut(hole))
-                        if (here.Contains(i)) { var own = real(i); of.Refine(i, own, IslandMap.VolcanoBare(own, (ulong)own.seed)); refined++; }
+                    var cut = of.Cut(hole);
+                    foreach (int i in of.ToModel(hole))
+                        if (cut.Contains(i) && here.Contains(i) || has(i)) { var own = real(i); of.Refine(i, own, IslandMap.VolcanoBare(own, (ulong)own.seed)); refined++; }
                     Debug.Log($"[Far] {of.Count} islands raised in {raised} ms, {refined} by their terrain in {t.ElapsedMilliseconds - raised} ms");
                 }
                 return of;
@@ -72,7 +74,7 @@ namespace SailingGame.World
         /// <summary>How far the camera sees on a voyage, m: the terrain from corner to corner, and the sky of Unity a little
         /// before the far plane (8 km of the scene cut the terrain's far side off, the models past it stayed); and the whole of an
         /// island that has a model, from corner to corner: at 16 km one went and came as the camera turned (the user, 2026-12-27).</summary>
-        const float SeeFar = 36000f;
+        internal static float SeeFar = 52000f;   // past where they are all under the sea (FarIsland.shader: sunk)
         static readonly Vector3[] Around = { Vector3.up, Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
         readonly Color[] light = new Color[5];
 
@@ -89,9 +91,9 @@ namespace SailingGame.World
         Vector2 middle;             // the scene's zero, world m
         /// <summary>The hole's middle in the scene.</summary>
         Vector2 At => new Vector2(hole.x - middle.x, hole.z - middle.y);
-        sealed class Model { public FarLand.Isle isle; public GameObject go; public Mesh mesh; public float until = float.MaxValue; }   // until: it goes then
+        sealed class Model { public FarLand.Isle isle; public GameObject go; public Mesh mesh; public FarBranches branches; public FarEdge edge; public float until = float.MaxValue, hidden = float.MaxValue, swap = float.MaxValue; public bool leaves; }   // until: it goes then; hidden: the terrain shows it since then
         readonly List<Model> models = new List<Model>();
-        Material[] grounds;
+        Material[] grounds, edges;   // edges: the same with the pass Edge alone (FarEdge)
         readonly List<UnityEngine.Object> own = new List<UnityEngine.Object>();
         Texture2D now, was;
         Material band;
@@ -104,7 +106,7 @@ namespace SailingGame.World
         bool begun, shown;
         static readonly int HollowId = Shader.PropertyToID("_LandHollow"), HollowRectId = Shader.PropertyToID("_LandHollowRect");
         Task<Survey> mapping;
-        IslandFlora.Instance[] fringe;
+        IslandFlora.Strip fringe;
         int bakes;
         Task<Baked> lost;     // a horizon being baked for a hole that has moved on
 
@@ -115,12 +117,13 @@ namespace SailingGame.World
             public byte[] hollows;      // FarLand.Hollows
             public Color32[] chart;     // MapMinimap.Far
             public float top;
-            public IslandFlora.Instance[] fringe;
+            public IslandFlora.Strip fringe;
             public readonly List<Form> forms = new List<Form>();
         }
-        sealed class Form { public FarLand.Isle isle; public Vector3[] at, normal, wet; public Color32[] cover; public int[] indices; }
+        sealed class Form { public FarLand.Isle isle; public Vector3[] at, normal, wet; public Color32[] cover; public int[] indices; public Vector4[] groves; public Vector2[] slopes; public List<int> blocks; }
 
-        static bool Modelled(FarLand.Isle isle, FarLand.Hole hole) => !isle.Inside(hole) && isle.From(hole) < FarLand.ModelReach;
+        /// <summary>Those on the terrain too: for their branches past the trees; the model itself is hidden then.</summary>
+        static bool Modelled(FarLand.Isle isle, FarLand.Hole hole) => isle.From(hole) < FarLand.ModelReach;
 
         /// <summary>Worker, with the land locked.</summary>
         /// <param name="have">isles whose models are there already</param>
@@ -135,39 +138,54 @@ namespace SailingGame.World
             s.land = Halves(near);
             s.chart = MapMinimap.Far(near, FarLand.LandSize, FarLand.LandSide(hole));
             s.top = Mathf.Max(s.top, top2);
-            ulong plants = terrain != null ? IslandFlora.FloraSeed(terrain) : 0;
-            float nx = terrain != null ? terrain.noiseX : 0f, nz = terrain != null ? terrain.noiseZ : 0f;
-            of.Thicken(hole, (x, z, moist) => FarWoods.Thick(plants, x + nx, z + nz, moist), (x, z) => IslandFlora.ForestNoise(plants, x + nx, z + nz));
+            Thicken(of, hole, terrain);
             var trees = of.Fringe(hole);
             // in a glade none, in a thin wood few: as on the terrain
             trees.RemoveAll(t => t.on == 0 && ((t.dice * 2654435761u) >> 16) / 65536f > t.thick);
-            s.fringe = new IslandFlora.Instance[trees.Count];
-            for (int i = 0; i < s.fringe.Length; i++)
+            var strip = new List<IslandFlora.Instance>(trees.Count / 2);
+            foreach (var t in trees)
             {
-                var t = trees[i];
-                s.fringe[i] = new IslandFlora.Instance
+                if (!IslandFlora.EverSeen(t.dice, Mathf.Max(Mathf.Abs(t.x - hole.x), Mathf.Abs(t.z - hole.z)) - hole.half, t.ridge)) continue;
+                strip.Add(new IslandFlora.Instance
                 {
                     proto = (ushort)FarWoods.Pick(t.on, t.dice), share = t.on == 0 ? (byte)(1 + (t.dice * 40503u >> 8) % 255) : (byte)0, x = t.x - middle.x, y = t.y - 0.3f, z = t.z - middle.y,
-                    yaw = t.dice % 360, scale = 0.7f + 0.6f * ((t.dice >> 9) & 255) / 255f, id = (uint)i,
-                };
+                    yaw = t.dice % 360, scale = 0.7f + 0.6f * ((t.dice >> 9) & 255) / 255f, id = t.dice, ridge = t.ridge,   // the same in every window
+                });
             }
+            s.fringe = new IslandFlora.Strip(strip, middle);
             foreach (var isle in of.Isles)
             {
                 if (!Modelled(isle, hole) || have != null && have.Contains(isle)) continue;
-                isle.Model(out var floats, out var cover, out var moist, out var indices);
-                if (indices.Length == 0) continue;
-                int n = floats.Length / 6;
-                var f = new Form { isle = isle, at = new Vector3[n], normal = new Vector3[n], wet = new Vector3[n], cover = new Color32[n], indices = indices };
-                for (int i = 0; i < n; i++)
-                {
-                    f.wet[i] = new Vector3(moist[i * 3], moist[i * 3 + 1], moist[i * 3 + 2]);
-                    f.at[i] = new Vector3(floats[i * 6], floats[i * 6 + 1], floats[i * 6 + 2]);
-                    f.normal[i] = new Vector3(floats[i * 6 + 3], floats[i * 6 + 4], floats[i * 6 + 5]);
-                    f.cover[i] = new Color32(cover[i * 4], cover[i * 4 + 1], cover[i * 4 + 2], cover[i * 4 + 3]);
-                }
-                s.forms.Add(f);
+                if (FormOf(isle) is Form f) s.forms.Add(f);
             }
             return s;
+        }
+
+        static void Thicken(FarLand of, FarLand.Hole hole, MapData terrain)
+        {
+            ulong plants = terrain != null ? IslandFlora.FloraSeed(terrain) : 0;
+            float nx = terrain != null ? terrain.noiseX : 0f, nz = terrain != null ? terrain.noiseZ : 0f;
+            of.Thicken(hole, (x, z, moist) => FarWoods.Thick(plants, x + nx, z + nz, moist), (x, z) => IslandFlora.ForestNoise(plants, x + nx, z + nz));
+        }
+
+        static Form FormOf(FarLand.Isle isle)
+        {
+            isle.Model(out var floats, out var cover, out var moist, out var indices);
+            if (indices.Length == 0) return null;
+            int n = floats.Length / 6;
+            var f = new Form { isle = isle, at = new Vector3[n], normal = new Vector3[n], wet = new Vector3[n], cover = new Color32[n], indices = indices };
+            for (int i = 0; i < n; i++)
+            {
+                f.wet[i] = new Vector3(moist[i * 3], moist[i * 3 + 1], moist[i * 3 + 2]);
+                f.at[i] = new Vector3(floats[i * 6], floats[i * 6 + 1], floats[i * 6 + 2]);
+                f.normal[i] = new Vector3(floats[i * 6 + 3], floats[i * 6 + 4], floats[i * 6 + 5]);
+                f.cover[i] = new Color32(cover[i * 4], cover[i * 4 + 1], cover[i * 4 + 2], cover[i * 4 + 3]);
+            }
+            var groves = isle.Groves(out f.blocks);
+            f.groves = new Vector4[groves.Length / 6];
+            f.slopes = new Vector2[f.groves.Length];
+            for (int i = 0; i < f.groves.Length; i++) (f.groves[i], f.slopes[i]) = (new Vector4(groves[i * 6], groves[i * 6 + 1], groves[i * 6 + 2], groves[i * 6 + 3]), new Vector2(groves[i * 6 + 4], groves[i * 6 + 5]));
+            return f;
         }
 
         /// <summary>The damp air over the far woods: how thick at its thickest (0…1) and its brightness (a share of the sky's
@@ -199,6 +217,10 @@ namespace SailingGame.World
         /// <summary>The camera was put elsewhere at once (#326): the horizon is baked anew there and comes in with no fade.</summary>
         internal static void Jump() { if (current != null) current.jumped = true; }
         /// <summary>The horizon shown is of where the camera was put.</summary>
+        /// <summary>For the stand (IslandStandCapture).</summary>
+        internal static void Tune(string name, Vector4 to) { if (current != null) foreach (var g in current.grounds) g.SetVector(name, to); if (current != null) foreach (var g in current.edges) g.SetVector(name, to); }
+        /// <summary>The noisy pixels over the woods' edge (FarIsland.shader, the pass Edge), for the measuring.</summary>
+        internal static bool SweepNoEdge;
         internal static bool Settled => current == null || !current.jumped;
 
         static Vector3 Sun
@@ -265,12 +287,14 @@ namespace SailingGame.World
                 else Take(baking.Result, (baking.Result.at - at).sqrMagnitude < BakeEvery * BakeEvery);
                 baking = null;
             }
+            RefineNext();
             bool turned = Vector3.Angle(sun, bakedSun) > 0.3f;
-            if (baking == null && (bakes == 0 || turned || jumped || (fade >= 1f && ((at - bakedAt).sqrMagnitude > BakeEvery * BakeEvery || Mathf.Abs(eye - bakedEye) > 5f + 0.1f * bakedEye))))
+            if (baking == null && (bakes == 0 || restale && fade >= 1f || turned || jumped || (fade >= 1f && ((at - bakedAt).sqrMagnitude > BakeEvery * BakeEvery || Mathf.Abs(eye - bakedEye) > 5f + 0.1f * bakedEye))))
             {
                 bakedAt = at;
                 bakedEye = eye;
                 bakedSun = sun;
+                restale = false;
                 bool first = bakes++ == 0;
                 baking = Bake(mine.Result, hole, middle, at, eye, sun, first || turned, !first && !jumped);
             }
@@ -281,12 +305,20 @@ namespace SailingGame.World
             Shader.SetGlobalVector(InfoId, new Vector4(on ? 1f : 0f, fade, top, mirrored && !SweepFlipUnread ? 1f : 0f));
             Shader.SetGlobalVector(FlipInfoId, new Vector4(Mathf.Max(top, highest) * 1.1f + 0.03f + eye / 1500f, 0f));
             bandRenderer.enabled = on && highest > FarLand.Nothing;
-            band.SetVector(BandId, new Vector4(-Mathf.Max(cam.transform.position.y, 0f) / FarLand.ModelReach - 0.002f, highest * 1.05f + 0.002f));
+            band.SetVector(BandId, new Vector4(-Mathf.Max(cam.transform.position.y, 0f) / FarLand.NearReach - 0.002f, highest * 1.05f + 0.002f));
             for (int i = models.Count - 1; i >= 0; i--)
             {
                 var m = models[i];
-                if (Time.time > m.until) { Remove(m); models.RemoveAt(i); }
-                else if (m.go.activeSelf == (SweepHidden || SweepNoModels)) m.go.SetActive(!m.go.activeSelf);
+                if (Time.unscaledTime > m.until) { Remove(m); models.RemoveAt(i); }
+                else if (!SweepHidden && !SweepNoModels)
+                {
+                    if (m.go.activeSelf != Time.unscaledTime < m.hidden) m.go.SetActive(!m.go.activeSelf);
+                    m.branches?.Draw(m.go.transform.position, cam.transform.position);
+                    float s = Swapped(m);
+                    m.edge.Show(m.go.activeSelf && !SweepNoEdge && Counts(m), cam.transform.position);
+                    if (m.swap != float.MaxValue) PushSwap(m, s);
+                }
+                else if (m.go.activeSelf) m.go.SetActive(false);
             }
         }
 
@@ -327,6 +359,107 @@ namespace SailingGame.World
             if (bakes <= 2) Debug.Log($"[Far] horizon{(b.shade != null ? " and shadow" : "")} in {b.ms} ms, top {Mathf.Atan(b.top) * Mathf.Rad2Deg:F1}°, sun {Mathf.Asin(b.sun.y) * Mathf.Rad2Deg:F0}°, {models.Count} models");
         }
 
+        // ---- #358 (the user: the shape jumps): another model of the same island comes as the old one goes, pixel by pixel
+
+        static readonly int SwapId = Shader.PropertyToID("_FarSwap");
+        MaterialPropertyBlock swapping;
+
+        /// <summary>How far its coming or going is, 0…1.</summary>
+        static float Swapped(Model m) => m.swap == float.MaxValue ? 1f : Mathf.Clamp01((Time.unscaledTime - m.swap) / Mathf.Max(MeltFor, 0.01f));
+        /// <summary>Of the two, the one that the sea mirrors and that has the edge.</summary>
+        static bool Counts(Model m) => m.swap == float.MaxValue || Swapped(m) >= 0.5f != m.leaves;
+
+        void PushSwap(Model m, float s)
+        {
+            var r = m.go.GetComponent<MeshRenderer>();
+            if (s >= 1f && !m.leaves) { m.swap = float.MaxValue; r.SetPropertyBlock(null); return; }
+            swapping ??= new MaterialPropertyBlock();
+            swapping.SetFloat(SwapId, m.leaves ? -Mathf.Max(s, 1e-4f) : Mathf.Max(s, 1e-4f));   // FarIsland.shader, Cut
+            r.SetPropertyBlock(swapping);
+        }
+
+        /// <summary>In place of the models of its island there are; those that are going already are gone.</summary>
+        void Swap(Model to)
+        {
+            bool land = to.isle.Inside(hole), any = false;   // the terrain itself is there, or comes
+            foreach (var m in models)
+            {
+                if (m == to || m.isle.index != to.isle.index) continue;
+                if (m.leaves || !m.go.activeSelf) { m.until = 0f; continue; }
+                m.leaves = any = true;
+                m.until = Time.unscaledTime + MeltFor;
+                if (land) m.hidden = m.until;   // melts off it (_FarHoleWas; HoldMelt)
+                else m.swap = Time.unscaledTime;
+            }
+            if (!any || land) return;
+            to.swap = Time.unscaledTime;
+            PushSwap(to, 0f);
+        }
+
+        // ---- the farther models by the islands' real terrain, one by one as their files are there (#358)
+
+        static Func<int, MapData> landReal;
+        static Func<int, bool> landHas;
+        Task<Form> refining;
+        readonly HashSet<int> notRefined = new HashSet<int>();   // could not be read
+        float refineAt;
+        int refined;
+
+        /// <summary>One at a time, on few cores; the horizon is baked anew when there is none left for now.</summary>
+        void RefineNext()
+        {
+            if (refining != null)
+            {
+                if (!refining.IsCompleted) return;
+                if (refining.IsFaulted) Debug.LogWarning("[Far] an island not refined: " + refining.Exception?.InnerException);
+                bool more = !refining.IsFaulted && refining.Result != null;
+                if (more)
+                {
+                    refined++;
+                    var f = refining.Result;
+                    if (Modelled(f.isle, hole))
+                    {
+                        var m = Shape(f, true);
+                        models.Add(m);
+                        Swap(m);
+                        Debug.Log($"[Far] island {f.isle.index} by its real terrain now, {f.isle.From(hole):F0} m past the window");
+                    }
+                }
+                refining = null;
+                refineAt = Time.unscaledTime + (more ? 0f : 5f);
+                if (!more && refined > 0)
+                {
+                    Debug.Log($"[Far] {refined} models by their real terrain now");
+                    restale = true;
+                    refined = 0;
+                }
+            }
+            if (Time.unscaledTime < refineAt || landReal == null || landHas == null) return;
+            var of = mine.Result;
+            var round = hole;
+            var (real, has, not) = (landReal, landHas, notRefined);
+            var terrain = IslandMap.Instance != null ? IslandMap.Instance.Map : null;
+            refining = Task.Run(() =>
+            {
+                MapThreads.InBackground();
+                int i;
+                lock (of) i = of.ToRefine(round, has, not);
+                if (i < 0) return null;
+                not.Add(i);   // taken off below: if it fails, it is not tried again
+                var own = real(i);
+                var isle = of.ByLand(i, own, IslandMap.VolcanoBare(own, (ulong)own.seed));
+                lock (of)
+                {
+                    of.Take(isle);
+                    Thicken(of, round, terrain);
+                    var f = FormOf(isle);
+                    if (f != null) not.Remove(i);
+                    return f;
+                }
+            });
+        }
+        bool restale;
+
         void Awake() => SceneZero.Moved += Carry;
 
         /// <summary>The scene's zero has moved; the land and the horizon in the world have not.</summary>
@@ -336,7 +469,7 @@ namespace SailingGame.World
             var flat = new Vector2(by.x, by.z);
             middle -= flat;
             foreach (var m in models) m.go.transform.position += by;
-            for (int i = 0; i < fringe.Length; i++) { fringe[i].x += by.x; fringe[i].z += by.z; }
+            fringe.Move(by);
             holeWas += new Vector4(by.x, by.z, 0f, 0f);
             nowAt += flat;
             wasAt += flat;
@@ -399,22 +532,40 @@ namespace SailingGame.World
             var look = Resources.Load<Shader>("FarIsland");
             Texture woods = Resources.Load<Texture2DArray>("FarWoodsColor"), shape = Resources.Load<Texture2DArray>("FarWoodsShape"), queue = Resources.Load<Texture2DArray>("FarWoodsQueue");
             if (woods == null || shape == null || queue == null) Debug.LogWarning("[Far] no woods' textures (IslandArtBuilder.EnsureFarWoods)");
+            // each filled by itself: a copy of a material does not get what the shader has no Properties for, the edge came out black (#358)
+            Material Ground(int kind)
+            {
+                var g = Own(new Material(look));
+                g.SetTexture("_FarWoods", woods);
+                g.SetTexture("_FarWoodsShape", shape);
+                g.SetTexture("_FarWoodsQueue", queue);
+                g.SetVector("_FarRockLook", new Vector4(2f, 0.25f, 0.5f, 0.25f));
+                g.SetVector("_FarRockFace", new Vector4(0.85f, 0.45f, 1.24f, 1f));
+                g.SetVector("_FarRockIn", new Vector4(0.05f, 0.16f, 0.1f, 1.5f));
+                g.SetVector("_FarShade", new Vector4(0f, 0f, 1.1f, 0f));
+                g.SetVector("_FarSpecks", new Vector4(0f, 1.1f, 1.3f, 0.09f));
+                RockSkin.Paint(g, kind);   // the near rocks' own colours (#358)
+                g.SetTexture("_RockFar", Resources.Load<Texture2D>("RockScan/RockFar"));
+                RockSkin.Lay(g, kind, 0.0, 0.0);
+                // the terrain's layers of this rock and its sand (IslandMap.SandByDepth: basalt's beaches are golden too)
+                g.SetVector("_FarLayers", new Vector4(kind == 0 ? 3 : kind == 1 ? 6 : 7, kind == 0 ? 0 : 11, 0f, 0f));
+                return g;
+            }
             grounds = new Material[3];
+            edges = new Material[3];
             for (int kind = 0; kind < 3; kind++)
             {
-                grounds[kind] = Own(new Material(look));
-                grounds[kind].SetTexture("_FarWoods", woods);
-                grounds[kind].SetTexture("_FarWoodsShape", shape);
-                grounds[kind].SetTexture("_FarWoodsQueue", queue);
-                // the terrain's layers of this rock and its sand (IslandMap.SandByDepth: basalt's beaches are golden too)
-                grounds[kind].SetVector("_FarLayers", new Vector4(kind == 0 ? 3 : kind == 1 ? 6 : 7, kind == 0 ? 0 : 11, 0f, 0f));
+                grounds[kind] = Ground(kind);
+                grounds[kind].SetShaderPassEnabled("SRPDefaultUnlit", false);
+                edges[kind] = Ground(kind);
+                foreach (string pass in new[] { "UniversalForward", "FarFlipped", "DepthOnly", "DepthNormals" }) edges[kind].SetShaderPassEnabled(pass, false);
             }
             (landMap, lowMap) = Maps(survey);
             chart = ChartOf(survey);
             WearMaps(survey.top);
             int triangles = 0;
             foreach (var f in survey.forms) { models.Add(Shape(f, true)); triangles += f.indices.Length / 3; }
-            Debug.Log($"[Far] {models.Count} models, {triangles / 1000f:F0}k triangles, {fringe.Length} trees past the edge");
+            Debug.Log($"[Far] {models.Count} models, {triangles / 1000f:F0}k triangles, {fringe.trees.Length} trees past the edge");
         }
 
         Texture2D landMap, lowMap;
@@ -453,21 +604,26 @@ namespace SailingGame.World
             mesh.triangles = f.indices;
             mesh.UploadMeshData(true);
             var go = Renderer(mesh.name, mesh, grounds[Mathf.Min(f.isle.kind, (byte)2)], new Vector3(f.isle.x - middle.x, 0f, f.isle.z - middle.y)).gameObject;
+            var rim = Renderer("Edge", null, edges[Mathf.Min(f.isle.kind, (byte)2)], Vector3.zero);
+            rim.transform.SetParent(go.transform, false);
             go.SetActive(shown);
-            return new Model { isle = f.isle, go = go, mesh = mesh };
+            return new Model { isle = f.isle, go = go, mesh = mesh, edge = new FarEdge(f.at, f.normal, f.cover, new List<Vector3>(f.wet), f.indices, f.isle.res * f.isle.cell * 0.5f, rim), hidden = f.isle.Inside(hole) ? 0f : float.MaxValue, branches = f.groves.Length > 0 ? new FarBranches(f.groves, f.slopes, f.blocks, go.transform.position) : null };
         }
 
         static void Remove(Model m)
         {
             Destroy(m.go);
             Destroy(m.mesh);
+            m.branches?.Free();
+            m.edge?.Free();
         }
 
         // ---- the window over the world moves (IslandMap.Stream.cs): another hole, the scene's zero stays
 
         /// <summary>The far islands are still being made for the first window.</summary>
         internal static bool Pending { get; private set; }
-        /// <summary>The models on the land the terrain has just come to dissolve over it in so many s.</summary>
+        /// <summary>The models on the land the terrain has just come to dissolve over it in so many s, by the clock: by the game's time they were gone
+        /// in 0.75 s at ×4, and the shape jumped (the user, 2026-12-30).</summary>
         internal static float MeltFor = 3f;
         float melting = float.MaxValue;   // since when, s
         Vector4 holeWas;
@@ -478,10 +634,17 @@ namespace SailingGame.World
             var far = current;
             if (far == null || far.melting == float.MaxValue) return;
             foreach (var m in far.models)
-                if (m.until > Time.time && m.isle.Inside(far.hole)) m.until = Time.time + MeltFor;
-            far.melting = Time.time;
+                if (m.hidden > Time.unscaledTime && m.isle.Inside(far.hole))
+                {
+                    m.hidden = Time.unscaledTime + MeltFor;
+                    if (m.leaves) m.until = m.hidden;
+                }
+            far.melting = Time.unscaledTime;
             far.PushHole();
         }
+
+        /// <summary>The stand: the window's own land at once, no old models kept over it.</summary>
+        internal static void NoMelt() { if (current != null) current.melting = float.MaxValue; }
 
         /// <summary>The world for the minimap past the window, coarse; its corner in the scene and its side, m.</summary>
         internal static Texture2D Chart => current != null ? current.chart : null;
@@ -499,7 +662,7 @@ namespace SailingGame.World
         void PushHole()
         {
             Shader.SetGlobalVector(HoleId, new Vector4(At.x, At.y, SweepOver ? 0f : SweepNoShoals ? 1e6f : hole.half));
-            float left = melting > Time.time ? 0f : 1f - (Time.time - melting) / Mathf.Max(MeltFor, 0.01f);
+            float left = melting > Time.unscaledTime ? 0f : 1f - (Time.unscaledTime - melting) / Mathf.Max(MeltFor, 0.01f);
             Shader.SetGlobalVector(HoleWasId, left > 0f && !SweepOver ? new Vector4(holeWas.x, holeWas.y, holeWas.z, left) : Vector4.zero);
         }
 
@@ -546,16 +709,18 @@ namespace SailingGame.World
                 var s = (Survey)task.Result;
                 var old = far.At;
                 far.holeWas = new Vector4(old.x, old.y, far.hole.half, 0f);
-                far.melting = Time.time;
+                far.melting = Time.unscaledTime;
                 far.hole = hole;
                 if (far.baking != null) far.lost = far.baking;
                 foreach (var m in far.models)
                 {
-                    if (made.Exists(n => n.isle.index == m.isle.index)) m.until = 0f;   // the same island by its real terrain now
-                    else if (!Modelled(m.isle, hole)) m.until = Mathf.Min(m.until, Time.time + (m.isle.Inside(hole) ? MeltFor : FadeFor));
+                    if (m.leaves || made.Exists(n => n.isle.index == m.isle.index)) continue;   // the same island by its real terrain now (Swap)
+                    else if (!Modelled(m.isle, hole)) m.until = Mathf.Min(m.until, Time.unscaledTime + FadeFor);
                     else m.until = float.MaxValue;
+                    m.hidden = !m.isle.Inside(hole) ? float.MaxValue : Mathf.Min(m.hidden, Time.unscaledTime + MeltFor);
                 }
-                foreach (var m in made) { m.go.SetActive(true); far.models.Add(m); }
+                foreach (var m in made) { m.hidden = m.isle.Inside(hole) ? 0f : float.MaxValue; m.go.SetActive(m.hidden > 0f); far.models.Add(m); }
+                foreach (var m in made) far.Swap(m);
                 made.Clear();
                 Destroy(far.landMap);
                 Destroy(far.lowMap);
@@ -585,7 +750,7 @@ namespace SailingGame.World
         /// <param name="terrain">the next window being made; <paramref name="map"/>: its map, once it is</param>
         /// <param name="real">the whole island's own terrain, from its file (worker)</param>
         /// <returns>null: there are no far islands</returns>
-        internal static Next Ahead(WorldData world, WorldPlace place, MapGenSettings st, Task terrain, Func<MapData> map, Func<int, MapData> real, System.Threading.Tasks.ParallelOptions cores)
+        internal static Next Ahead(WorldData world, WorldPlace place, MapGenSettings st, Task terrain, Func<MapData> map, Func<int, MapData> real, Func<int, bool> has, System.Threading.Tasks.ParallelOptions cores)
         {
             var far = current;
             if (far == null || !far.begun) return null;
@@ -599,15 +764,16 @@ namespace SailingGame.World
             {
                 MapThreads.InBackground(cores);
                 await terrain;
-                List<int> cut;
-                lock (of) { of.Gather(hole); cut = of.Cut(hole); }
+                List<int> cut, all;
+                lock (of) { of.Gather(hole); cut = of.Cut(hole); all = of.ToModel(hole); }
                 var here = WorldTerrain.IslandsIn(world, place, st);
-                foreach (int i in cut)
-                    if (here.Contains(i))
+                foreach (int i in all)
+                    if (cut.Contains(i) && here.Contains(i) || has(i))
                     {
                         var own = real(i);
                         var bare = IslandMap.VolcanoBare(own, (ulong)own.seed);
-                        lock (of) of.Refine(i, own, bare);
+                        var isle = of.ByLand(i, own, bare);
+                        lock (of) of.Take(isle);
                     }
                 lock (of) return FarIslands.Look(of, hole, middle, map(), have);
             });
@@ -652,7 +818,7 @@ namespace SailingGame.World
             GeometryUtility.CalculateFrustumPlanes(camera.camera, far.seen);
             foreach (var m in far.models)
             {
-                if (!m.go.activeSelf) continue;
+                if (!m.go.activeSelf || !Counts(m)) continue;
                 var r = m.go.GetComponent<MeshRenderer>();
                 Bounds b = r.bounds;
                 b.center = new Vector3(b.center.x, -b.center.y, b.center.z);
@@ -686,7 +852,7 @@ namespace SailingGame.World
             Shader.SetGlobalVector(VapourId, Vector4.zero);
             if (IslandFlora.Beyond == fringe) IslandFlora.Beyond = null;
             foreach (var o in own) if (o != null) Destroy(o);
-            foreach (var m in models) Destroy(m.mesh);
+            foreach (var m in models) { Destroy(m.mesh); m.branches?.Free(); m.edge?.Free(); }
             Destroy(landMap);
             Destroy(lowMap);
             Destroy(chart);

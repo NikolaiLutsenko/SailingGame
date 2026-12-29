@@ -13,7 +13,15 @@ float4 _RigFadeWeights;     // per enemy: how far its spot has faded in, 0..1
 float  _RigFadeOpacity;     // what is left of the rig inside a spot, 0..1
 float  _RigFadeSoftness;    // soft edge, in half sizes
 
-static const float RigFadeBayer[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+// Even noise with no clumps and no grid (the user, 2026-12-30: "not a chessboard"): a pixel's dice less its neighbours', spread
+// evenly over 0 … 1. It stands on the screen: changing by the frame it would flicker, there is no TAA
+float RigFadeDice(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x); }
+float RigFadeNoise(float2 p)
+{
+    p = floor(p);
+    float own = RigFadeDice(p) - 0.25 * (RigFadeDice(p + float2(1, 0)) + RigFadeDice(p - float2(1, 0)) + RigFadeDice(p + float2(0, 1)) + RigFadeDice(p - float2(0, 1)));
+    return 1.0 / (1.0 + exp(-5.27 * own));   // 1.7 / its deviation, 0.323
+}
 
 void RigFadeClipWS(float4 positionCS, float3 positionWS)
 {
@@ -38,9 +46,7 @@ void RigFadeClipWS(float4 positionCS, float3 positionWS)
     if (fade <= 0.0) return;
 
     float alpha = lerp(1.0, _RigFadeOpacity, fade);
-    uint2 px = (uint2)positionCS.xy & 3u;
-    float threshold = (RigFadeBayer[px.y * 4u + px.x] + 0.5) / 16.0;
-    clip(alpha - threshold);
+    clip(alpha - RigFadeNoise(positionCS.xy));
 }
 
 // Where the world position isn't at hand: rebuilt from the pixel and its depth
