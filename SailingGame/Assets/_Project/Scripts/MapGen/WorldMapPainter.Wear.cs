@@ -61,9 +61,9 @@ namespace SailingGame.MapGen
         {
             int n = s.n;
             float to = 1024f / n;
-            Parallel.For(0, n, MapThreads.Options, y =>
+            Parallel.For(s.bottom, s.Top, MapThreads.Options, y =>
             {
-                for (int x = 0; x < n; x++)
+                for (int x = s.left; x < s.Right; x++)
                 {
                     float big = Smooth(s.noise, x * to * 0.9f + shift, y * to * 0.9f + shift * 2), small = Smooth(s.noise, x * to * 4f + 77, y * to * 4f + shift);
                     float edge = Math.Min(Math.Min(x, n - 1 - x), Math.Min(y, n - 1 - y)) / (0.10f * n);
@@ -77,8 +77,9 @@ namespace SailingGame.MapGen
 
         static void Fold(Sheet s, float px, bool upright, float at, ulong seed)
         {
-            int n = s.n, wide = (int)Math.Ceiling(46f * px) + 1;
-            Parallel.For(0, n, MapThreads.Options, t =>
+            int wide = (int)Math.Ceiling(46f * px) + 1;
+            if (at + wide + 12f * px < (upright ? s.left : s.bottom) || at - wide - 12f * px >= (upright ? s.Right : s.Top)) return;
+            Parallel.For(upright ? s.bottom : s.left, upright ? s.Top : s.Right, MapThreads.Options, t =>
             {
                 float along = t / px, mid = at + (Smooth(s.noise, along * 0.11f, seed % 1000) - 0.5f) * 16f * px + (Fibre(seed, along * 0.09f, 0.5f) - 0.5f) * 3f * px;
                 float worn = MapMath.Saturate((Smooth(s.noise, along * 0.16f, seed % 777) - 0.22f) * 2.6f);   // here more, there less
@@ -101,9 +102,11 @@ namespace SailingGame.MapGen
         static void Ring(Sheet s, float px, float x0, float y0, float radius, float much, ulong seed)
         {
             int reach = (int)(radius + 40f * px) + 2;
-            Parallel.For((int)y0 - reach, (int)y0 + reach + 1, MapThreads.Options, y =>
+            int bottom = Math.Max(s.bottom, (int)y0 - reach), top = Math.Min(s.Top, (int)y0 + reach + 1);
+            if (bottom >= top || x0 + reach < s.left || x0 - reach >= s.Right) return;
+            Parallel.For(bottom, top, MapThreads.Options, y =>
             {
-                for (int x = (int)x0 - reach; x <= (int)x0 + reach; x++)
+                for (int x = Math.Max(s.left, (int)x0 - reach); x < s.Right && x <= (int)x0 + reach; x++)
                 {
                     float ex = x - x0, ey = y - y0, d = (float)Math.Sqrt(ex * ex + ey * ey);
                     if (Math.Abs(d - radius) > 40f * px) continue;
@@ -122,8 +125,8 @@ namespace SailingGame.MapGen
         {
             float size = Math.Max(radius * px, 0.6f);
             int reach = (int)(size * 1.6f) + 2;
-            for (int y = (int)y0 - reach; y <= (int)y0 + reach; y++)
-                for (int x = (int)x0 - reach; x <= (int)x0 + reach; x++)
+            for (int y = Math.Max(s.bottom, (int)y0 - reach); y < s.Top && y <= (int)y0 + reach; y++)
+                for (int x = Math.Max(s.left, (int)x0 - reach); x < s.Right && x <= (int)x0 + reach; x++)
                 {
                     float ex = x - x0, ey = y - y0, d = (float)Math.Sqrt(ex * ex + ey * ey);
                     float edge = size * (0.80f + 0.45f * Fibre(seed, ex / size * 1.6f + 50f, ey / size * 1.6f + 50f));

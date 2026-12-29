@@ -32,6 +32,18 @@ namespace SailingGame.MapGen
             }
         }
 
+        /// <summary>One BC1 level, with size a multiple of four.</summary>
+        public static byte[] PackBase(byte[] rgb, int size)
+        {
+            int blocks = Blocks(size);
+            var packed = new byte[blocks * blocks * 8];
+            Parallel.For(0, blocks, MapThreads.Options, y =>
+            {
+                for (int x = 0; x < blocks; x++) Block(rgb, size, x, y, packed, (y * blocks + x) * 8);
+            });
+            return packed;
+        }
+
         static int Blocks(int m) => Math.Max(1, m / 4);
 
         /// <summary>Bytes of a packed picture n × n with its mips.</summary>

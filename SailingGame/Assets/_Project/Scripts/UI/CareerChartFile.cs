@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using SailingGame.MapGen;
 using UnityEngine;
@@ -6,12 +7,20 @@ using UnityEngine;
 namespace SailingGame.UI
 {
     /// <summary>
-    /// The career map's fine picture, kept beside the saves (MECHANICS.md M22.7, #327), so it is painted once. The name holds
+    /// The career map's pictures, kept beside the saves (MECHANICS.md M22.7, #327), so it is painted once. The name holds
     /// the world, the engravings and the hash of the map's code: changed ones are painted anew. The last <see cref="Kept"/> stay.
     /// </summary>
     static class CareerChartFile
     {
-        const int Kept = 5;      // as many as the save slots; 43 MB each
+        const int Kept = 5;      // as many as the save slots
+        const int TilesKept = 768;
+        static int tilesWritten;
+        const int RamTiles = 256;
+        static readonly object memory = new object();
+        static readonly LinkedList<(string path, byte[] packed)> latest = new LinkedList<(string, byte[])>();
+        static readonly Dictionary<string, LinkedListNode<(string path, byte[] packed)>> inRam =
+            new Dictionary<string, LinkedListNode<(string, byte[])>>();
+        static (string path, byte[] packed, WorldMapPainter.Rose rose) lastOverview;
         const int Magic = 0x31544843;
         const int Head = 4 * 4;
 
@@ -43,7 +52,16 @@ namespace SailingGame.UI
         public static byte[] Read(string path, int size, out WorldMapPainter.Rose rose)
         {
             rose = default;
-            if (path == null || !File.Exists(path)) return null;
+            if (path == null) return null;
+            lock (memory)
+            {
+                if (lastOverview.path == path)
+                {
+                    rose = lastOverview.rose;
+                    return lastOverview.packed;
+                }
+            }
+            if (!File.Exists(path)) return null;
             try
             {
                 byte[] packed;
@@ -55,7 +73,8 @@ namespace SailingGame.UI
                     packed = f.ReadBytes(length);
                     if (packed.Length != length) return null;
                 }
-                try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+                Touch(path);
+                lock (memory) lastOverview = (path, packed, rose);
                 return packed;
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
@@ -65,27 +84,100 @@ namespace SailingGame.UI
             }
         }
 
-        /// <summary>Written aside and then named, so a half of it is never read. Any thread.</summary>
-        public static void Write(string path, byte[] packed, WorldMapPainter.Rose rose)
+        public static string TilePath(string overview, int size, int level, int x, int y) =>
+            overview == null ? null : Path.Combine(Path.GetDirectoryName(overview), "Tiles", $"{Path.GetFileNameWithoutExtension(overview)}_{size}_{level}_{x}_{y}.tile");
+
+        public static byte[] ReadTile(string path, int length)
+        {
+            var kept = TileInRam(path);
+            if (kept != null) return kept;
+            if (path == null || !File.Exists(path)) return null;
+            try
+            {
+                byte[] bytes;
+                using (var file = new BinaryReader(File.OpenRead(path)))
+                {
+                    if (file.BaseStream.Length != length) return null;
+                    bytes = file.ReadBytes(length);
+                    if (bytes.Length != length) return null;
+                }
+                Touch(path);
+                RememberTile(path, bytes);
+                return bytes;
+            }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return null; }
+        }
+
+        public static byte[] TileInRam(string path)
+        {
+            if (path == null) return null;
+            lock (memory)
+            {
+                if (!inRam.TryGetValue(path, out var tile)) return null;
+                latest.Remove(tile);
+                latest.AddFirst(tile);
+                return tile.Value.packed;
+            }
+        }
+
+        static void RememberTile(string path, byte[] packed)
         {
             if (path == null) return;
+            lock (memory)
+            {
+                if (inRam.TryGetValue(path, out var old)) latest.Remove(old);
+                inRam[path] = latest.AddFirst((path, packed));
+                if (inRam.Count <= RamTiles) return;
+                inRam.Remove(latest.Last.Value.path);
+                latest.RemoveLast();
+            }
+        }
+
+        static void Touch(string path)
+        {
+            try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+        }
+
+        public static void WriteTile(string path, byte[] packed)
+        {
+            RememberTile(path, packed);
+            Write(path, f => f.Write(packed), "*.tile", TilesKept, System.Threading.Interlocked.Increment(ref tilesWritten) % 32 == 1);
+        }
+
+        public static void Write(string path, byte[] packed, WorldMapPainter.Rose rose)
+        {
+            if (path != null) lock (memory) lastOverview = (path, packed, rose);
+            Write(path, f =>
+            {
+                f.Write(Magic); f.Write(rose.x); f.Write(rose.z); f.Write(rose.radius);
+                f.Write(packed);
+            }, "*.chart", Kept, true);
+        }
+
+        /// <summary>Publish complete files atomically. Concurrent writers may replace one another's identical result.</summary>
+        static void Write(string path, Action<BinaryWriter> put, string pattern, int kept, bool trim)
+        {
+            if (path == null) return;
+            string part = $"{path}.{Guid.NewGuid():N}.tmp";
             try
             {
                 var dir = Directory.CreateDirectory(Path.GetDirectoryName(path));
-                string part = $"{path}.{Guid.NewGuid():N}.tmp";
-                using (var f = new BinaryWriter(File.Create(part)))
-                {
-                    f.Write(Magic); f.Write(rose.x); f.Write(rose.z); f.Write(rose.radius);
-                    f.Write(packed);
-                }
-                if (File.Exists(path)) File.Delete(part);   // another copy of the game was sooner
+                using (var f = new BinaryWriter(File.Create(part))) put(f);
+                if (File.Exists(path)) File.Replace(part, path, null);
                 else File.Move(part, path);
+                if (!trim) return;
                 foreach (var f in dir.GetFiles("*.tmp")) if (DateTime.UtcNow - f.LastWriteTimeUtc > TimeSpan.FromHours(1)) f.Delete();
-                var all = dir.GetFiles("*.chart");
+                var all = dir.GetFiles(pattern);
                 Array.Sort(all, (a, b) => b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc));
-                for (int i = Kept; i < all.Length; i++) all[i].Delete();
+                for (int i = kept; i < all.Length; i++) all[i].Delete();
             }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { Debug.LogWarning($"[Career] the map is not kept: {e.Message}"); }
+            finally
+            {
+                try { File.Delete(part); }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
+            }
         }
     }
 }

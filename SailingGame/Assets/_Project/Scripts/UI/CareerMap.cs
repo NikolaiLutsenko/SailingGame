@@ -15,7 +15,7 @@ using UnityEngine.UIElements;
 namespace SailingGame.UI
 {
     /// <summary>
-    /// The career's paper map (MECHANICS.md M22.7): the world painted once into a picture (<see cref="WorldMapPainter"/>),
+    /// The career's paper map (MECHANICS.md M22.7): an overview and the visible detail (<see cref="WorldMapPainter"/>),
     /// over it the names, the ports' flags, the way in red ink and the player's ship, which sails along it. The time of
     /// the career goes only while she sails. Owned by <see cref="CareerScreen"/>, which draws the buttons.
     /// </summary>
@@ -24,8 +24,6 @@ namespace SailingGame.UI
         /// <summary>The real seconds a day takes at ×1, and how many times faster than in a battle she sails here.</summary>
         const float DaySeconds = 360f, Faster = 10f;
         public static readonly int[] Speeds = { 1, 2, 4, 8 };
-        /// <summary>The first picture, to open the map soon while the fine one is not there (<see cref="CareerChartMaker"/>).</summary>
-        const int QuickSize = 2048, FineSize = CareerChartMaker.Size;
         /// <summary>The least of the world the screen's height shows, m.</summary>
         const float Closest = 24400f;
         /// <summary>From this near its coast she can go up to an island, m; its terrain is begun this long before she comes, s.</summary>
@@ -41,8 +39,8 @@ namespace SailingGame.UI
         readonly WorldData world;
 
         // made on workers; let go once taken (the picture's bytes)
-        Task<(byte[] packed, WorldMapPainter.Rose rose, int size)> painting;
-        Task<(byte[] packed, WorldMapPainter.Rose rose)> fine;   // null: the first one was it, or it is taken
+        Task<(byte[] packed, WorldMapPainter.Rose rose, string file, bool cached)> painting;
+        CareerChartTiles tiles;
         Task<WorldRoute> charting;
         readonly float since;
         Texture2D picture;
@@ -122,16 +120,12 @@ namespace SailingGame.UI
             this.career = career;
             world = career.world;
             since = Time.realtimeSinceStartup;
-            var w = world;
-            var shared = CareerChartMaker.Files;
-            painting = Task.Run(() =>
-            {
-                var kept = CareerChartFile.Read(shared.Result.FileOf(w), FineSize, out var r);
-                return kept != null ? (kept, r, FineSize) : (WorldMapPainter.Chart(w, QuickSize, QuickSize / 2, shared.Result.engravings, out r), r, QuickSize);
-            });
-            charting = Chart();
             cx = (float)career.x;
             cz = (float)career.z;
+            painting = CareerChartMaker.Want(world, out var cacheFile);
+            float start = StartZoom;
+            _ = CareerChartTiles.WarmStart(cacheFile, PaperAt(start, cx, cz), ScreenArea, world.size);
+            charting = Chart();
         }
 
         /// <summary>The sea as it is for the active ship: her shoals by her draught.</summary>
@@ -148,6 +142,7 @@ namespace SailingGame.UI
         internal void ShipChanged()
         {
             Forget();
+            sea = null;
             charting = Chart();
         }
 
@@ -155,6 +150,7 @@ namespace SailingGame.UI
         {
             if (picture != null) UnityEngine.Object.Destroy(picture);
             picture = null;
+            tiles?.Dispose();
             CareerChartMaker.Release(world);
             dial.ReleaseGraphics();
             cabin.Dispose();
@@ -163,23 +159,22 @@ namespace SailingGame.UI
         /// <summary>Takes what the workers have made; true once, when the map can be shown.</summary>
         public bool TakeReady()
         {
-            if (Ready || Failed || !painting.IsCompleted || !charting.IsCompleted) return false;
-            if (painting.IsFaulted || charting.IsFaulted)
+            if (Ready || Failed || !painting.IsCompleted) return false;
+            if (painting.Status != TaskStatus.RanToCompletion)
             {
-                Debug.LogException(painting.Exception ?? charting.Exception);
+                if (painting.IsFaulted) Debug.LogException(painting.Exception);
+                CareerChartMaker.Release(world);
                 Failed = true;
                 return false;
             }
             float made = Time.realtimeSinceStartup;
-            sea = charting.Result;
-            rose = painting.Result.rose;
-            int size = painting.Result.size;
-            picture = Take(painting.Result.packed, size);
-            if (size == FineSize) CareerChartMaker.Release(world);
-            else fine = CareerChartMaker.Want(world);
+            var result = painting.Result;
+            rose = result.rose;
+            picture = Take(result.packed, CareerChartMaker.Size);
+            tiles = new CareerChartTiles(world, CareerChartMaker.Files.Result.engravings, rose, result.file);
             painting = null;
-            charting = null;
-            Debug.Log($"[Career] map {(size == FineSize ? "read" : "painted")} in {made - since:F1} s, picture taken in {(Time.realtimeSinceStartup - made) * 1000f:F0} ms");
+            CareerChartMaker.Release(world);
+            Debug.Log($"[Career] overview {(result.cached ? "read" : "painted")} in {(made - since) * 1000f:F0} ms, upload {(Time.realtimeSinceStartup - made) * 1000f:F1} ms");
             return true;
         }
 
@@ -195,22 +190,6 @@ namespace SailingGame.UI
             return t;
         }
 
-        /// <summary>The fine picture in place of the quick one, once made.</summary>
-        void TakeFine()
-        {
-            if (fine == null || !fine.IsCompleted) return;
-            var done = fine;
-            fine = null;
-            CareerChartMaker.Release(world);
-            if (done.IsCanceled) return;
-            if (done.IsFaulted) { Debug.LogException(done.Exception); return; }   // the quick one stays
-            float made = Time.realtimeSinceStartup;
-            var old = picture;
-            picture = Take(done.Result.packed, FineSize);
-            sheet.Picture(picture);
-            UnityEngine.Object.Destroy(old);
-            Debug.Log($"[Career] fine map in {made - since:F1} s, taken in {(Time.realtimeSinceStartup - made) * 1000f:F0} ms");
-        }
 
         // ------------------------------------------------------------------ the elements
 
@@ -271,7 +250,7 @@ namespace SailingGame.UI
             laidZoom = 0f;
             names.Clear();
             float min = Screen.height * 0.98f / world.size;   // the sheet fills the screen's height: the names are counted from it
-            if (zoom <= 0f) zoom = zoomTo = Mathf.Min(MaxZoom, min * 2.6f);
+            if (zoom <= 0f) zoom = zoomTo = StartZoom;
             zoom = Mathf.Clamp(zoom, MinZoom, MaxZoom);
             zoomTo = Mathf.Clamp(zoomTo, MinZoom, MaxZoom);
 
@@ -283,6 +262,7 @@ namespace SailingGame.UI
             sheet = Ui.Picture((VisualElement)null, picture);
             sheet.usageHints = UsageHints.DynamicTransform;
             view.Add(sheet);
+            tiles.Attach(view);
             // over the sheet, with a hole for it: things lie on the map's worn edges
             table = Ui.Picture((VisualElement)null, CareerCabin.Table);
             table.usageHints = UsageHints.DynamicTransform;
@@ -375,6 +355,27 @@ namespace SailingGame.UI
         /// <summary>From farthest the whole sheet is seen lying on the table.</summary>
         float MinZoom => Screen.height * CareerCabin.PaperOnTable / world.size;
         float MaxZoom => Screen.height / Closest;
+        float StartZoom => Mathf.Clamp(Screen.height * 0.98f * 2.6f / world.size, MinZoom, MaxZoom);
+        static Rect ScreenArea => new Rect(0f, 0f, Screen.width, Screen.height);
+
+        Vector2 ZoomCenter(float scale)
+        {
+            if (following) return new Vector2((float)career.x, (float)career.z);
+            Vector2 offset = zoomAt - ScreenArea.center;
+            float shift = 1f / zoom - 1f / scale;
+            return new Vector2(cx + offset.x * shift, cz - offset.y * shift);
+        }
+
+        Rect PaperAt(float scale, float x, float z)
+        {
+            float side = world.size * scale;
+            float half = world.size * 0.5f;
+            float roomX = Mathf.Max(0f, half - Screen.width * 0.5f / scale);
+            float roomZ = Mathf.Max(0f, half - Screen.height * 0.5f / scale);
+            float left = (Screen.width - side) * 0.5f - Mathf.Clamp(x, -roomX, roomX) * scale;
+            float top = (Screen.height - side) * 0.5f + Mathf.Clamp(z, -roomZ, roomZ) * scale;
+            return new Rect(left, top, side, side);
+        }
 
         Vector2 ToScreen(float x, float z) => new Vector2(Screen.width * 0.5f + (x - cx) * zoom, Screen.height * 0.5f - (z - cz) * zoom);
         Vector2 ToWorld(Vector2 at) => new Vector2(cx + (at.x - Screen.width * 0.5f) / zoom, cz - (at.y - Screen.height * 0.5f) / zoom);
@@ -438,13 +439,12 @@ namespace SailingGame.UI
         public void Tick(Vector2 at, bool free, bool active)
         {
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
-            TakeFine();
             Plot();
             Port over = null;
             WantsIsland = false;
-            LookForIsland();
             if (active) { Sail(dt); over = Look(at, free, dt); } else held = dragging = false;
-            Draw(dt);
+            Draw(dt, active && free && !dragging && !PadInput.UsingPad ? at : (Vector2?)null);
+            LookForIsland();
             Tell(at, over);
         }
 
@@ -511,12 +511,15 @@ namespace SailingGame.UI
 
             if (zoom != zoomTo)
             {
-                Vector2 pivot = following ? middle : zoomAt, keep = ToWorld(pivot);
-                zoom = Mathf.Lerp(zoom, zoomTo, 1f - Mathf.Exp(-14f * dt));
-                if (Mathf.Abs(zoom / zoomTo - 1f) < 0.002f) zoom = zoomTo;
-                Vector2 now = ToWorld(pivot);
-                cx += keep.x - now.x;
-                cz += keep.y - now.y;
+                float scale = Mathf.Lerp(zoom, zoomTo, 1f - Mathf.Exp(-14f * dt));
+                if (Mathf.Abs(scale / zoomTo - 1f) < 0.002f) scale = zoomTo;
+                if (!following)
+                {
+                    Vector2 center = ZoomCenter(scale);
+                    cx = center.x;
+                    cz = center.y;
+                }
+                zoom = scale;
             }
             if (following)
             {
@@ -587,8 +590,7 @@ namespace SailingGame.UI
         WorldPlace PlaceFor(int island, float x, float z, MapGenSettings st) =>
             island >= 0 ? WorldTerrain.PlaceFor(world, island, x, z, st) : WorldTerrain.PlaceAtSea(world, x, z, st);
 
-        /// <summary>Looks for the island near by, and has the terrain made ahead where she stands or is about to come. One at a
-        /// time, and only after the map's own fine picture: both take the same cores.</summary>
+        /// <summary>Looks for the island nearby and prepares the terrain where she stands or is about to come.</summary>
         void LookForIsland()
         {
             if (Time.unscaledTime < nextLook) return;
@@ -598,7 +600,7 @@ namespace SailingGame.UI
             if (CareerVoyage.Kept) return;   // back there from anywhere over its terrain; no other is made meanwhile (#326)
             CareerVoyage.Unload();
             var islands = IslandMap.Instance;
-            if (fine != null || islands == null || islands.PlaceBusy || plotting != null) return;
+            if (islands == null || islands.PlaceBusy || plotting != null || (!Sailing && tiles.FirstViewPending)) return;
             WorldPlace place;
             if (way != null && !Paused)
             {
@@ -614,6 +616,7 @@ namespace SailingGame.UI
         /// <summary>She leaves the map for the island: her course is over.</summary>
         public void Leave()
         {
+            tiles?.Suspend();
             Forget();
             note = "";
             WantsIsland = false;
@@ -663,6 +666,7 @@ namespace SailingGame.UI
         /// <summary>A click: she sails there instead of her old way; <paramref name="append"/> — after its end.</summary>
         void SailTo(Vector2 at, Port port, bool append)
         {
+            if (sea == null && charting == null) return;
             Vector2 to = port != null ? new Vector2(port.site.anchorX, port.site.anchorZ) : ToWorld(at);
             note = "";
             if (!append) Forget();   // she waits for her new course
@@ -683,10 +687,16 @@ namespace SailingGame.UI
             if (charting != null)
             {
                 if (!charting.IsCompleted) return;
-                if (charting.IsFaulted) Debug.LogException(charting.Exception); else sea = charting.Result;
+                if (charting.IsFaulted) Debug.LogException(charting.Exception);
+                else if (charting.Status == TaskStatus.RanToCompletion)
+                {
+                    sea = charting.Result;
+                    Debug.Log($"[Career] navigation ready in {(Time.realtimeSinceStartup - since) * 1000f:F0} ms since opening");
+                }
                 charting = null;
+                if (sea == null) orders.Clear();
             }
-            if (plotting != null || orders.Count == 0) return;
+            if (sea == null || plotting != null || orders.Count == 0) return;
             var (to, port) = orders[0];
             orders.RemoveAt(0);
             plottingTo = port;
@@ -888,11 +898,24 @@ namespace SailingGame.UI
             if (token.style.scale.value != scaled) token.style.scale = scaled;
         }
 
-        void Draw(float dt)
+        void Draw(float dt, Vector2? pointer)
         {
             float side = world.size * zoom;
             Vector2 origin = ToScreen(0f, 0f);
-            sheet.PlaceMoving(new Rect(origin.x - side * 0.5f, origin.y - side * 0.5f, side, side));
+            var paper = new Rect(origin.x - side * 0.5f, origin.y - side * 0.5f, side, side);
+            sheet.PlaceMoving(paper);
+            var target = paper;
+            if (following || zoom != zoomTo)
+            {
+                Vector2 center = ZoomCenter(zoomTo);
+                target = PaperAt(zoomTo, center.x, center.y);
+                if (following && pointer.HasValue)
+                {
+                    Vector2 ship = center / world.size;
+                    pointer = target.center + new Vector2(ship.x, -ship.y) * target.width;
+                }
+            }
+            tiles.Draw(paper, target, ScreenArea, pointer);
             // the table round it: not seen once the sheet is over the whole screen
             float tall = side / CareerCabin.PaperOnTable;
             var lies = new Rect(origin.x - tall * CareerCabin.TableWide * 0.5f, origin.y - tall * 0.5f, tall * CareerCabin.TableWide, tall);
@@ -1013,6 +1036,8 @@ namespace SailingGame.UI
                 if (stops.Count > 1) text += $"  ·  усього {Far(left, daysAll)}";
             }
             else if ((plotting != null && !stale) || orders.Count > 0) text = "Прокладаю курс…";
+            else if (charting != null) text = "Готую навігацію…";
+            else if (sea == null) text = "Не вдалося підготувати навігацію";
             else if (note.Length > 0) text = note;
             else
             {
