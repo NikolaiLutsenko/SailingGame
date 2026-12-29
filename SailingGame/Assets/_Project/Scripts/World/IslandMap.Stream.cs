@@ -404,7 +404,7 @@ namespace SailingGame.World
             PushRockCover();
             (risen, slowest) = (Time.unscaledTime, 0f);
             WindowShownAt = Time.frameCount;
-            Debug.Log(FormattableString.Invariant($"[Stream] {DateTime.Now:HH:mm:ss.f} window {tilesX:+0;-0;0}, {tilesZ:+0;-0;0} tiles on: made in {made2} ms, brought in {ready - made2} ms, waited {clock.ElapsedMilliseconds - ready} ms; {changed.Count} tiles changed; shown in {swap.Elapsed.TotalMilliseconds:F1} ms; to the edge {edgeWas:F0} → {toEdge - Far(Here):F0} m at {pace.magnitude:F0} m/s; scene {Offset.x:F0}, {Offset.z:F0}"));
+            Debug.Log(FormattableString.Invariant($"[Stream] {DateTime.Now:HH:mm:ss.f} window {tilesX:+0;-0;0}, {tilesZ:+0;-0;0} tiles on: made in {made2} ms, brought in {ready - made2} ms, waited {clock.ElapsedMilliseconds - ready} ms; {changed.Count} tiles changed ({w.sheet.atEdge} of both windows at an edge, {w.sheet.inside} inside, by {w.sheet.off / FineMax * (WorldHigh - WorldLow):F2} m); shown in {swap.Elapsed.TotalMilliseconds:F1} ms; to the edge {edgeWas:F0} → {toEdge - Far(Here):F0} m at {pace.magnitude:F0} m/s; scene {Offset.x:F0}, {Offset.z:F0}"));
         }
 
         /// <summary>What was being brought is let go; the worker's part ends by itself and is lost.</summary>

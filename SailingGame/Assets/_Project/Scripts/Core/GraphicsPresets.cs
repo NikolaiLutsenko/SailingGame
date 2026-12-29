@@ -14,7 +14,7 @@ namespace SailingGame.Core
         public static (string Name, int Aa, int Textures, int Sea, int OtherAniso, int Shadows, int SmokeReflection, int Trees, int IslandMesh, int GroundPool) Get(int number) =>
             number switch
             {
-                Medium => ("Середня", GameSettings.SmaaOnly, 2048, 2, 4, 1, GameSettings.SmokeMirrorShape, 2, 8, 160),
+                Medium => ("Середня", GameSettings.SmaaOnly, 2048, 2, 4, 1, GameSettings.SmokeMirrorShape, 2, 4, 160),
                 AboveMedium => ("Вище середньої", 2, 2048, 4, 4, 2, GameSettings.SmokeMirrorShape, 3, 6, 320),
                 High => ("Висока", 4, 4096, 8, 8, 2, GameSettings.SmokeMirrorShape, 3, 4, 320),
                 Low => ("Низька", 1, 1024, 1, 1, 0, GameSettings.SmokeMirrorOff, 0, 10, 160),

@@ -32,6 +32,9 @@ namespace SailingGame.World
             /// <summary>Of the tile's land every sample is as in the window shown: its tile stays.</summary>
             public bool[] same;
             public float[] top;   // the highest ground, 0…1
+            /// <summary>Tiles both windows hold that are changed all the same: at an edge of either, where the land is sunk (WorldTerrain.Rim), and the rest,
+            /// which should be none; the most a height of the rest is off by, steps.</summary>
+            public int atEdge, inside, off;
         }
 
         /// <param name="was">the heights shown now, null: none</param>
@@ -45,7 +48,8 @@ namespace SailingGame.World
             {
                 int x = k % across, z = k / across, ox = x + shiftX, oz = z + shiftZ;
                 bool same = was != null && ox >= 0 && oz >= 0 && ox < across && oz < across;
-                int top = 0;
+                int top = 0, off = 0;
+                bool both = same;
                 for (int j = 0; j <= Cells; j++)
                 {
                     int at = (z * Cells + j) * samples + x * Cells, old = (oz * Cells + j) * samples + ox * Cells;
@@ -53,16 +57,24 @@ namespace SailingGame.World
                     {
                         int h = fine[at + i];
                         if (h > top) top = h;
-                        if (same && Math.Abs(was[old + i] - h) > Rounding) same = false;
+                        if (both) off = Math.Max(off, Math.Abs(was[old + i] - h));
                     }
                 }
+                same = both && off <= Rounding;
+                if (both && !same)
+                    lock (s)
+                    {
+                        bool Edge(int a, int b) => a == 0 || b == 0 || a == across - 1 || b == across - 1;
+                        if (Edge(x, z) || Edge(ox, oz)) s.atEdge++;
+                        else { s.inside++; s.off = Math.Max(s.off, off); }
+                    }
                 s.same[k] = same;
                 s.top[k] = top / IslandMap.FineMax;
             });
             return s;
         }
 
-        sealed class Tile { public Terrain terrain; public float top; public Tile before; public int until; }   // before: the one it takes the place of
+        sealed class Tile { public Terrain terrain; public float top; public Tile before; public int until; public float untilTime; }   // before: the one it takes the place of
 
         readonly GameObject root;
         readonly Vector3 size;       // a tile's
@@ -144,6 +156,10 @@ namespace SailingGame.World
 
         /// <summary>Tiles that begin to be drawn in a frame: all at once were a stall of 0.2–0.8 s.</summary>
         internal static int RiseAFrame = 3;
+        /// <summary>A tile stays under the one in its place for so long. After 3 frames, as it was, a detailed island was once gone for a frame, the sky
+        /// in its place (the user, 2026-12-30); Unity does not tell when a terrain has been drawn.</summary>
+        const int OverFrames = 30;
+        const float OverFor = 0.5f;   // s
         readonly List<Tile> rising = new List<Tile>();   // the nearest last
 
         /// <summary>Some of the window's tiles are still to be drawn.</summary>
@@ -153,14 +169,15 @@ namespace SailingGame.World
         void Rise(int most)
         {
             for (int k = leaving.Count - 1; k >= 0; k--)
-                if (Time.frameCount >= leaving[k].until) { Leave(leaving[k]); leaving.RemoveAt(k); }
+                if (Time.frameCount >= leaving[k].until && Time.unscaledTime >= leaving[k].untilTime) { Leave(leaving[k]); leaving.RemoveAt(k); }
             for (int n = 0; n < most && rising.Count > 0; n++)
             {
                 var t = rising[rising.Count - 1];
                 rising.RemoveAt(rising.Count - 1);
                 t.terrain.enabled = true;
                 if (t.before == null) continue;
-                t.before.until = Time.frameCount + 3;
+                t.before.until = Time.frameCount + OverFrames;
+                t.before.untilTime = Time.unscaledTime + OverFor;
                 leaving.Add(t.before);
                 t.before = null;
             }

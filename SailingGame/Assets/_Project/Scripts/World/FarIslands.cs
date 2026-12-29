@@ -718,6 +718,8 @@ namespace SailingGame.World
                     else if (!Modelled(m.isle, hole)) m.until = Mathf.Min(m.until, Time.unscaledTime + FadeFor);
                     else m.until = float.MaxValue;
                     m.hidden = !m.isle.Inside(hole) ? float.MaxValue : Mathf.Min(m.hidden, Time.unscaledTime + MeltFor);
+                    // in this very frame: its land has gone with the window, and Update may have been already — a frame of sky
+                    if (!m.go.activeSelf && Time.unscaledTime < m.hidden && !SweepHidden && !SweepNoModels) m.go.SetActive(true);
                 }
                 foreach (var m in made) { m.hidden = m.isle.Inside(hole) ? 0f : float.MaxValue; m.go.SetActive(m.hidden > 0f); far.models.Add(m); }
                 foreach (var m in made) far.Swap(m);
