@@ -147,7 +147,7 @@ namespace SailingGame.World
             public int chunksX;
             public float origin;
             public float[] chunkMinY, chunkMaxY;
-            public int palms, trees, bushes, rocks, palmGrounds, corals, spires, fringe;
+            public int palms, trees, bushes, rocks, palmGrounds, corals, fringe;
             /// <summary>Trees of each kind (KCoconut …), for the log.</summary>
             public int[] kinds = new int[KindCount];
             /// <summary>
@@ -745,9 +745,20 @@ namespace SailingGame.World
                             if (PutAt(BushBase + BushShape(), x, z, Mathf.Lerp(1.9f, 0.6f, far) * rng.Range(0.75f, 1.25f), 0.2f, 6f) != null) { rd.bushes++; rd.fringe++; }
                         }
                     }
+                    bool ByRock()
+                    {
+                        for (int dj = -1; dj <= 1; dj++)
+                            for (int di = -1; di <= 1; di++)
+                            {
+                                var near = (Biome)m.biome[k + dj * res + di];
+                                if (near == Biome.Rock || near == Biome.Cliff) return true;
+                            }
+                        return false;
+                    }
                     void Rock(float chance, bool big, float minS, float maxS, float sinkShare)
                     {
                         if (!rng.Chance(chance * s.rock)) return;
+                        if (hk > 0f && ByRock()) return;   // #371: the rocks' meshes reach over their border
                         float sc = rng.Range(minS, maxS);
                         // a stone is checked over its own size: a 4 m boulder on a top 4 m across sat on a point
                         if (Put(RockProto(rng.Range(0, RockShapes), big, kind), sc, sc * sinkShare, 25f, Mathf.Max(2.5f, sc)) != null) rd.rocks++;
@@ -865,47 +876,6 @@ namespace SailingGame.World
                         }
                     }
 
-                    // M19.24 (PLAN_TerrainAAA 9.3, the plan: "the heightmap holds no overhangs or needles; the mountains'
-                    // silhouette is seen from the whole map"): knife blades and spires of rock on the sharpest crests — a
-                    // cell that falls ≥ 9 m to both sides along one of four directions (x, z, the diagonals), on high ground.
-                    // A wall slab along the crest (its long side on the ridge) or a column; buried by ≈ half; the terrain's own
-                    // rock (IslandCliff shader), and StampCliffs turns the green round it to the same rock
-                    void Spire()
-                    {
-                        if (hk < 35f) return;
-                        int[] offs = { 1, res, res + 1, res - 1 };
-                        float best = 0f; int bo = -1;
-                        for (int o = 0; o < 4; o++)
-                        {
-                            int a = k - offs[o], c = k + offs[o];
-                            if (a < 0 || c >= h.Length) continue;
-                            float drop = System.Math.Min(hk - h[a], hk - h[c]) / (o >= 2 ? 1.414f : 1f);
-                            if (drop > best) { best = drop; bo = o; }
-                        }
-                        if (bo < 0 || best < 9f) return;
-                        // v18 (GitHub #76): a crest, not a top — along the crest (across the fall) the ground must not drop
-                        // nearly as much; a cell falling away on every side was a needle with a slab stood on its tip
-                        {
-                            int po = offs[bo ^ 1], a = k - po, c = k + po;
-                            if (a >= 0 && c < h.Length && System.Math.Min(hk - h[a], hk - h[c]) / (bo >= 2 ? 1.414f : 1f) > 0.5f * best) return;
-                        }
-                        float sharp = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((best - 9f) / 14f));
-                        if (!rng.Chance(0.22f * sharp * s.rock)) return;
-                        // the crest runs across the direction it falls away in
-                        Vector2 fall = bo == 0 ? new Vector2(1f, 0f) : bo == 1 ? new Vector2(0f, 1f) : bo == 2 ? new Vector2(0.707f, 0.707f) : new Vector2(-0.707f, 0.707f);
-                        Vector2 along = new Vector2(-fall.y, fall.x);
-                        int shape = kind == RockRelief.Basalt ? (rng.Chance(0.5f) ? 0 : 2) : kind == RockRelief.Sandstone ? (rng.Chance(0.6f) ? 0 : 1) : (rng.Chance(0.6f) ? 2 : 0);
-                        float sc = rng.Range(5f, 11f) * (0.7f + 0.3f * sharp);
-                        float x = x0 + rng.Range(-0.3f, 0.3f) * cell, z = z0 + rng.Range(-0.3f, 0.3f) * cell;
-                        float y = G(x, z);
-                        float yaw = Mathf.Atan2(-along.y, along.x) * Mathf.Rad2Deg + rng.Range(-12f, 12f);
-                        rl.Add(new Instance
-                        {
-                            proto = (ushort)CliffProto(shape, kind), x = x, y = y - sc * rng.Range(0.4f, 0.55f), z = z, yaw = yaw,
-                            tiltX = rng.Range(-5f, 5f), tiltZ = rng.Range(-5f, 5f), scale = sc,
-                        });
-                        rd.rocks++; rd.spires++;
-                    }
                     // M19.24 (PLAN_TerrainAAA 10.5; the user: "reefs not only a texture but a volume model, a little above
                     // the water and under it as you sail up"): coral masses on the reef cells — 1–4 round one spot, heads,
                     // tables, ridges, knob clusters and flat platforms; about a third of the tops 0.3–0.9 m out of the water, the
@@ -1001,14 +971,12 @@ namespace SailingGame.World
                             StoneGroup(hk < 2.5f ? 0.035f : 0.015f, 1.6f);
                             break;
                         case Biome.Rock:
-                            Rock(0.22f, false, 1f, 4f, 0.35f);
-                            if (screeHere > 0.05f) Rock(0.3f * screeHere, false, 0.6f, 2.5f, 0.3f);
+                            // #371 (the user): no stones and no spires on the rocks
                             // M19.16 (the user: "you made separate stone objects and just set them into our gentle low-poly
                             // rocks"): no cliff masses on land any more — the terrain's own relief (TerrainDetail: plates,
                             // ledges, buttresses) is the rock
                             Bush(0.12f);   // M19.13: no trees on bare rock (a lone green tree on grey stone stood out)
                             LedgePlants(3, 0.35f);
-                            Spire();
                             break;
                         case Biome.Cliff:
                             // Not on the walls themselves (steeper than ≈ 56°): there the blocks stuck out of the karst
@@ -1024,8 +992,6 @@ namespace SailingGame.World
                             // M19.16: none at all now (see Biome.Rock) — the masses stood out of the walls like
                             // separate objects; the walls carry ledges and plates of their own, with green on the benches
                             LedgePlants(3, 0.3f);
-                            if (slope < 1.2f) Rock(0.25f, false, 1.5f, 4.5f, 0.3f);   // talus at the foot
-                            Spire();
                             break;
                         default:
                             if (b == Biome.Reef) Coral();
@@ -1050,7 +1016,7 @@ namespace SailingGame.World
                 var rd = rowData[j];
                 list.AddRange(rowItems[j]);
                 d.palms += rd.palms; d.trees += rd.trees; d.bushes += rd.bushes; d.rocks += rd.rocks;
-                d.palmGrounds += rd.palmGrounds; d.corals += rd.corals; d.spires += rd.spires; d.fringe += rd.fringe;
+                d.palmGrounds += rd.palmGrounds; d.corals += rd.corals; d.fringe += rd.fringe;
                 for (int q = 0; q < KindCount; q++) d.kinds[q] += rd.kinds[q];
                 d.reefObstacles.AddRange(rd.reefObstacles);
             }
@@ -2266,6 +2232,26 @@ namespace SailingGame.World
             if (w < 0f) w += 2f * Mathf.PI;
             int a = Mathf.Min(Azimuths - 1, (int)(w * (Azimuths / (2f * Mathf.PI))));
             return (top - cp.y) / d < horizon.slope[ring * Azimuths + a];
+        }
+
+        /// <summary>#371: another horizon has another mark.</summary>
+        internal int HillsMark => horizon != null && horizon.data == data ? horizon.GetHashCode() ^ horizon.at.GetHashCode() : 0;
+
+        /// <summary>#371: a square of rock, <paramref name="half"/> m round <paramref name="top"/> (world), lies under the line over the
+        /// land before it, for a camera within <paramref name="spare"/> m of <paramref name="cp"/>.</summary>
+        internal bool HillHides(Vector3 cp, Vector3 top, float half, float spare)
+        {
+            if (horizon == null || horizon.data != data || (cp - horizon.at).magnitude > HillSpare - spare) return false;
+            float dx = top.x - cp.x, dz = top.z - cp.z, d = Mathf.Sqrt(dx * dx + dz * dz), near = d - half - spare;
+            if (near < HillFrom) return false;
+            int ring = horizon.ringOf[Mathf.Min(horizon.ringOf.Length - 1, (int)(near / RingStep))];
+            if (ring < 0) return false;
+            float up = top.y - cp.y + spare, slope = up / (up > 0f ? near : d + half + spare);
+            const float Turn = Azimuths / (2f * Mathf.PI);
+            float middle = Mathf.Atan2(dz, dx) * Turn, wide = Mathf.Asin(Mathf.Min(1f, (half + spare) / d)) * Turn;
+            for (int a = Mathf.FloorToInt(middle - wide); a <= Mathf.FloorToInt(middle + wide); a++)
+                if (slope >= horizon.slope[ring * Azimuths + ((a % Azimuths) + Azimuths) % Azimuths]) return false;
+            return true;
         }
 
         // ---- #333: deep in the wood ----

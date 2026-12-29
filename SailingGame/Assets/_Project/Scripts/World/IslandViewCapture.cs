@@ -278,6 +278,40 @@ namespace SailingGame.World
                     if (land != null && FindIsland(land, out Vector3 centre, out _, out Vector3 shore, out _))
                         yield return sweep.TerrainBench(land, shore, centre, Arg("-captureTag", "terrain"));
                 }
+                // #371: -sweepRock (with -sweepOnly with) - the islands with the new rock and without it, from a wall to all of them
+                else if (sweep != null && RockSkin.Bench)
+                {
+                    var map = IslandMap.Instance;
+                    for (float waitTo = Time.realtimeSinceStartup + 300f; !map.RockReady && Time.realtimeSinceStartup < waitTo;) yield return null;
+                    if (!map.RockReady) { Debug.LogError("[Capture] the rock is not ready"); Application.Quit(); yield break; }
+                    var views = new List<(string, SailingGame.CameraControl.CameraPose)>();
+                    foreach (var (tag, from, to) in new[]
+                    {
+                        ("near", new Vector3(-2930f, 45f, -300f), new Vector3(-2990f, 80f, 0f)),
+                        ("deck", new Vector3(-2400f, 12f, -1300f), new Vector3(-2960f, 80f, 0f)),
+                        ("island", new Vector3(-3900f, 250f, -900f), new Vector3(-3300f, 100f, 300f)),
+                        ("all", new Vector3(-500f, 250f, 500f), new Vector3(-1500f, 60f, 4000f)),
+                    })
+                        views.Add((tag, new SailingGame.CameraControl.CameraPose(from + map.Offset, Quaternion.LookRotation(to - from, Vector3.up), 60f)));
+                    string shots = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "rock", Arg("-captureTag", "bench")));
+                    Directory.CreateDirectory(shots);
+                    RockSkin.Hidden = true;
+                    QualitySettings.vSyncCount = 0;   // at the limit of frames the GPU slows its clock
+                    Application.targetFrameRate = -1;
+                    yield return sweep.ViewBench(views, "");
+                    var eye = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>();
+                    foreach (var (tag, pose) in views)
+                    {
+                        eye.Director = _ => pose;
+                        for (int k = 0; k < 2; k++)
+                        {
+                            RockSkin.Hidden = k == 1;
+                            for (float waitTo = Time.realtimeSinceStartup + (k == 0 ? 2f : 0.5f); Time.realtimeSinceStartup < waitTo;) yield return null;
+                            ScreenCapture.CaptureScreenshot(Path.Combine(shots, $"{tag}_{k}.png"));
+                            for (int f = 0; f < 3; f++) yield return null;
+                        }
+                    }
+                }
                 // #137: -sweepIsland 100,700,a400 - the sweep from fixed views of the largest island, a frame of each saved
                 // (PerfSweep.ViewBench). A number: from a deck (8 m up) so many metres off the shore; aN: from the air,
                 // N m off the shore and 0.6 N up
@@ -363,6 +397,17 @@ namespace SailingGame.World
             foreach (string line in lines)
             {
                 var f = line.Split(';');
+                if (f[0].Trim() == "go")   // #371: "go; x z", the ship put there in the world, and the next window waited for
+                {
+                    var to = System.Array.ConvertAll(f[1].Trim().Split(' '), v => float.Parse(v, inv));
+                    var shown = IslandMap.Instance.Map;
+                    var sailor = FindFirstObjectByType<SailingGame.CameraControl.ShipCamera>(FindObjectsInactive.Include).target;
+                    sailor.position = new Vector3(to[0] - shown.noiseX + IslandMap.Instance.Offset.x, sailor.position.y, to[1] - shown.noiseZ + IslandMap.Instance.Offset.z);
+                    for (float until = Time.realtimeSinceStartup + 120f; IslandMap.Instance.Map == shown && Time.realtimeSinceStartup < until;) yield return null;
+                    Debug.Log(IslandMap.Instance.Map == shown ? "[Capture] go: no other window came" : "[Capture] go: the next window is shown");
+                    for (float until = Time.realtimeSinceStartup + 15f; Time.realtimeSinceStartup < until;) yield return null;
+                    continue;
+                }
                 if (f.Length < 7 || line.StartsWith("#")) continue;
                 float[] N(string s) => System.Array.ConvertAll(s.Trim().Split(' '), v => float.Parse(v, inv));
                 // "+" before the place: from the ship, the bearing from that of the island's middle
@@ -846,8 +891,8 @@ namespace SailingGame.World
                 ("8_open_sea_sunward", shore + outward * 1500f + Vector3.up * 25f, SeaAhead(shore + outward * 1500f, sunward)),
                 ("9_open_sea_downsun", shore + outward * 1500f + Vector3.up * 25f, SeaAhead(shore + outward * 1500f, -sunward)),
             };
-            // M19.24 (PLAN_TerrainAAA 10.5, 9.3, 10.2, 9.5): a coral standing out of the water seen from a boat, a spire on
-            // a crest, and the forest floor from a man's height (the new trees, glades, grass tufts, the crowns' shade)
+            // M19.24 (PLAN_TerrainAAA 10.5, 9.3, 10.2, 9.5): a coral standing out of the water seen from a boat
+            // and the forest floor from a man's height (the new trees, glades, grass tufts, the crowns' shade)
             var flora = FindFirstObjectByType<IslandFlora>();
             if (flora != null && flora.Current != null)
             {
@@ -867,17 +912,6 @@ namespace SailingGame.World
                     if (away.sqrMagnitude < 0.5f) away = outward;
                     views.Add(("11_reef_from_boat", c + away * 35f + Vector3.Cross(Vector3.up, away) * 12f + Vector3.up * 3f, c + Vector3.up * 0.3f));
                     views.Add(("12_reef_above", c + away * 25f + Vector3.up * 22f, c));
-                }
-                Vector3 spire = Vector3.zero; float spireH = 0f;
-                foreach (var it in fd.items)
-                    if (it.proto >= IslandFlora.CliffBase && it.proto < IslandFlora.GroundBase && it.y > 35f && it.scale > spireH
-                        && (new Vector3(it.x + off.x, 0f, it.z + off.z) - centre).sqrMagnitude < radius * radius * 1.5f)
-                    { spireH = it.scale; spire = new Vector3(it.x + off.x, it.y, it.z + off.z); }
-                if (spireH > 0f)
-                {
-                    Vector3 to = Vector3.ProjectOnPlane(spire - centre, Vector3.up).normalized;
-                    if (to.sqrMagnitude < 0.5f) to = outward;
-                    views.Add(("13_ridge_spire", spire + to * 120f + Vector3.up * 40f, spire + Vector3.up * spireH * 0.4f));
                 }
                 Vector3 floor = Vector3.zero; bool found = false;
                 for (float f = 0.15f; f < 0.8f && !found; f += 0.05f)

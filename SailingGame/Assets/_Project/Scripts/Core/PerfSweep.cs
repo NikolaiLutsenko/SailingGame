@@ -1470,6 +1470,15 @@ namespace SailingGame.Core
                 if (cut.x > 0f)
                     list.Add(new Step { name = "terrainSeabedCut", off = () => Shader.SetGlobalVector("_SeabedCut", new Vector4(cut.x, cut.y, 0f, 0f)), on = () => Shader.SetGlobalVector("_SeabedCut", cut) });
             }
+            // #371 (-sweepRock): "full" is without the new rock, a step is with it
+            if (SailingGame.World.RockSkin.Bench)
+                foreach (var (step, hills) in new[] { ("withRock", true), ("withRockNoHills", false) })
+                    list.Add(new Step
+                    {
+                        name = step,
+                        off = () => { SailingGame.World.RockSkin.Hidden = false; SailingGame.World.RockSkin.HideBehind = hills; },
+                        on = () => { SailingGame.World.RockSkin.Hidden = true; SailingGame.World.RockSkin.HideBehind = true; }
+                    });
             list.Add(new Step { name = "flora", off = () => SailingGame.World.IslandFlora.SweepHidden = true, on = () => SailingGame.World.IslandFlora.SweepHidden = false });
             list.Add(new Step { name = "floraImpostors", off = () => SailingGame.World.IslandFlora.SweepImpostorsHidden = true, on = () => SailingGame.World.IslandFlora.SweepImpostorsHidden = false });
             list.Add(new Step { name = "floraShadows", off = () => SailingGame.World.IslandFlora.SweepNoShadows = true, on = () => SailingGame.World.IslandFlora.SweepNoShadows = false });

@@ -165,6 +165,7 @@ namespace SailingGame.World
             long filled = t.ElapsedMilliseconds;
             Map = b.map;
             Offset = w.offset;
+            RockSkin.Keep(b.map, b.rocks);
             skin = w.skin;
             var material = CustomMaterial(b);
             tiles = new LandTiles(transform, material, TileSide(Map), WorldHigh - WorldLow);
@@ -203,6 +204,7 @@ namespace SailingGame.World
             tiles.Show(w.sheet, old != null && sailor != null ? sailor.position : (Vector3?)null);
             WearTextures();
             if (Flora != null) Flora.Wear(w.flora, w.offset);
+            WearRocks(b, w.fine);
             PlaceTerrain();
             old?.Leave();
         }
@@ -427,6 +429,8 @@ namespace SailingGame.World
             makes = 20f;
             risen = 0f;
             voyage = null;
+            rockSkin?.Free();
+            rockSkin = null;
         }
 
         // ------------------------------------------------------------------ the scene's zero (SceneZero)

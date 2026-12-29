@@ -84,8 +84,32 @@ namespace SailingGame.World
         internal static float MeshErrorTry;
         int meshErrorHeight;
 
+        RockSkin.Shown rockSkin;   // #371
+        public bool RockReady => rockSkin != null && rockSkin.Ready;
+
+        /// <summary>#371: the rocks of a map, or of the career's next window (<paramref name="packed"/>: its heights as the land keeps them).</summary>
+        void WearRocks(Built b, ushort[] packed)
+        {
+            if (b.rocks == null || SailingGame.Core.Looks.Off || !Application.isPlaying) { rockSkin?.Free(); rockSkin = null; return; }
+            var map = b.map; var rocks = b.rocks; var heights = packed == null ? b.heights : null;
+            float low = b.minH, span = b.maxH - b.minH;
+            System.Func<RockSkin> fine = () =>
+            {
+                if (heights != null)
+                {
+                    int n = heights.GetLength(0);
+                    var all = new ushort[n * n];
+                    for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) all[z * n + x] = Pack(heights[z, x]);
+                    packed = all; heights = null;   // half the memory, and the first is let go
+                }
+                return RockSkin.Fine(map, IslandFlora.RockKindMap(map), packed, low, span, rocks);
+            };
+            if (rockSkin == null) rockSkin = new RockSkin.Shown(map, rocks, fine); else rockSkin.Wear(map, rocks, fine);
+        }
+
         void Update()
         {
+            if (Map != null && Map.ice == null && (voyage != null && tiles != null || terrain != null && terrain.gameObject.activeInHierarchy)) rockSkin?.Draw(Offset, voyage != null ? gameObject.layer : terrain.gameObject.layer, Flora);
             if (Screen.height != meshErrorHeight) ApplyPixelError();   // the error is a share of the screen
             ThinSpots();
             Sail();
@@ -206,6 +230,8 @@ namespace SailingGame.World
             /// <summary>How open to the sea each map cell is (0 a closed lagoon … 255 open sea), res²; the sea shader's surf.</summary>
             public byte[] exposure;
             public IslandFlora.Data flora;
+            /// <summary>#371: the rock's two simple skins of the whole map; the fine one is made near the camera (<see cref="RockSkin"/>).</summary>
+            public Rock[] rocks;
             /// <summary>Layer weights for the custom shader: <see cref="ControlSlices"/> RGBA8 slices of ar², 4 layers each.</summary>
             public byte[] control;
             /// <summary>The north (M21.2): the icebergs for the sea's mirror, RG half per texel: top of the ice above the sea (m;
@@ -1403,6 +1429,9 @@ namespace SailingGame.World
                 b.needles = TerrainDetail.Despike(heights, stepM / span, (10f - minH) / span);
             }
             MapGenTimes.Mark("heights");
+            // #371: beside all the rest, which only reads the heights
+            var rocks = map.ice != null || SailingGame.Core.Looks.Off ? null
+                      : System.Threading.Tasks.Task.Run(() => RockSkin.Make(map, rockKind, heights, minH, span));
             if (KeepFine)
             {
                 var packed = b.fine = new ushort[hr * hr];
@@ -1470,8 +1499,6 @@ namespace SailingGame.World
             p.Step("Ліс і камені", 0.82f);
             if (flora.HasValue) b.flora = IslandFlora.Scatter(map, flora.Value, rockKind, detail, scree, channel, VolcanoBare(map, (ulong)seed));
             MapGenTimes.Mark("flora");
-            StampCliffs(b.alpha, map, b.flora);
-            MapGenTimes.Mark("stampCliffs");
             b.control = PackControl(b.alpha);
             MapGenTimes.Mark("packControl");
             AddCanopy(grid, map, b.flora);
@@ -1489,6 +1516,8 @@ namespace SailingGame.World
             MapGenTimes.Mark("ao");
             b.nrm = Normals(heights, b.maxH - b.minH, map.size, out b.nrmRes);
             MapGenTimes.Mark("normals");
+            b.rocks = rocks?.GetAwaiter().GetResult();
+            MapGenTimes.Mark("rocks");
             b.subTimes = MapGenTimes.Report();
             p.Step("Готово", 1f);
             b.stages = p.Times;
@@ -2046,42 +2075,6 @@ namespace SailingGame.World
         }
 
         /// <summary>
-        /// The ground round every cliff mass turns to the mass's own rock (M19.13; the user: "joints that do not match in
-        /// colour — light on dark — show that you just put stones into the middle of the hills"): green under and round
-        /// a mass (to 1.3 × its size + 6 m, soft edge) gives way to the same terrain rock layer the mass is textured
-        /// with, so mass and ground read as one outcrop. Green only: never sand (CLAUDE.md), never under water.
-        /// </summary>
-        static void StampCliffs(float[,,] alpha, MapData map, IslandFlora.Data flora)
-        {
-            if (flora == null) return;
-            int ar = alpha.GetLength(0);
-            float texel = map.size / ar;
-            foreach (var it in flora.items)
-            {
-                if (it.proto < IslandFlora.CliffBase || it.proto >= IslandFlora.GroundBase || it.y < 1.5f) continue;
-                int kind = (it.proto - IslandFlora.CliffBase) % IslandFlora.RockKinds;
-                int layer = RockLayer[kind];
-                float r = it.scale * 1.3f + 6f;
-                float cx = (it.x - map.origin) / texel - 0.5f, cz = (it.z - map.origin) / texel - 0.5f;
-                int x0 = Mathf.Max(0, Mathf.FloorToInt(cx - r / texel)), x1 = Mathf.Min(ar - 1, Mathf.CeilToInt(cx + r / texel));
-                int z0 = Mathf.Max(0, Mathf.FloorToInt(cz - r / texel)), z1 = Mathf.Min(ar - 1, Mathf.CeilToInt(cz + r / texel));
-                for (int z = z0; z <= z1; z++)
-                    for (int x = x0; x <= x1; x++)
-                    {
-                        float d = Mathf.Sqrt((x - cx) * (x - cx) + (z - cz) * (z - cz)) * texel / r;
-                        float f = 0.85f * Mathf.SmoothStep(0f, 1f, Mathf.Clamp01((1f - d) / 0.5f));
-                        if (f <= 0.01f) continue;
-                        float m = (alpha[z, x, LLitter] + alpha[z, x, LGrass] + alpha[z, x, LForest]) * f;
-                        if (m <= 0f) continue;
-                        alpha[z, x, LLitter] *= 1f - f;
-                        alpha[z, x, LGrass] *= 1f - f;
-                        alpha[z, x, LForest] *= 1f - f;
-                        alpha[z, x, layer] += m;
-                    }
-            }
-        }
-
-        /// <summary>
         /// What the rivers and the falls of rock leave (PLAN_MapGen next step 4, PLAN_TerrainAAA 7.3; MECHANICS.md
         /// M19.11), per weight texel from the 16 m grid, bilinear:
         /// - river courses (the area draining through a cell, D8, from ≈ 25 cells): the light forest floor and the grass
@@ -2397,6 +2390,8 @@ namespace SailingGame.World
             ClearHarbors();
             if (SailingGame.AI.ArenaRunner.On) activeBuild = b;
             StopSailing();
+            rockSkin?.Free();
+            rockSkin = null;
             if (b.map.ice != null) { ApplyIce(b); return; }
             if (b.map.world && UsesTiles()) { ShowFirst(b); return; }
             var t = Stopwatch.StartNew();
@@ -2413,6 +2408,7 @@ namespace SailingGame.World
                 Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), rules only: the 16 m map and the sea chart {navRes}² of {navCell:F1} m; stages: {b.stages}");
                 return;
             }
+            WearRocks(b, null);
             EnsureLayers();
             if (data == null)
             {
@@ -2497,7 +2493,7 @@ namespace SailingGame.World
             if (Flora != null) Flora.SetData(b.flora);
             Lap("flora");
             Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), terrain set in {t.ElapsedMilliseconds} ms" +
-                      (b.flora != null ? $"; flora {b.flora.items.Length}: palms {b.flora.palms}, trees {b.flora.trees}, bushes {b.flora.bushes} (the wood's fringe {b.flora.fringe}), rocks {b.flora.rocks}, palm grounds {b.flora.palmGrounds}, corals {b.flora.corals} ({b.flora.reefObstacles.Count} obstacles), spires {b.flora.spires}, needles cut {b.needles}; " +
+                      (b.flora != null ? $"; flora {b.flora.items.Length}: palms {b.flora.palms}, trees {b.flora.trees}, bushes {b.flora.bushes} (the wood's fringe {b.flora.fringe}), rocks {b.flora.rocks}, palm grounds {b.flora.palmGrounds}, corals {b.flora.corals} ({b.flora.reefObstacles.Count} obstacles), needles cut {b.needles}; " +
                                          $"kinds coconut/broadleaf/fan/pandanus/umbrella/cloud/casuarina {string.Join("/", b.flora.kinds)}" : "") +
                       $"; stages: {b.stages}");
             if (!string.IsNullOrEmpty(b.subTimes)) Debug.Log($"[Map] passes, ms: {b.subTimes}");
