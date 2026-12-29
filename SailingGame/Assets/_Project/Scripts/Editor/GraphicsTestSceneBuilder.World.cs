@@ -126,6 +126,8 @@ namespace SailingGame.EditorTools
                 "Art/Ports/StoneAndTimberQuayL.glb",
                 "Art/Ports/StoneQuaySegment.glb", "Art/Ports/TimberPierSegment.glb",
                 "Art/Ports/HarborFittings.glb",
+                "Art/Ports/PolyHavenTimberBay.glb", "Art/Ports/FaluBoathouse.glb",
+                "Art/Ports/PolyHavenBarrels.glb", "Art/Ports/PolyHavenCrate.glb",
             })
                 hash.Append(FileStamp(project + file, true));
             AppendDirectory(ref hash, project + "Art/Islands/Textures");
@@ -172,6 +174,10 @@ namespace SailingGame.EditorTools
             islandMap.stoneQuaySegment = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Ports/StoneQuaySegment.glb");
             islandMap.timberPierSegment = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Ports/TimberPierSegment.glb");
             islandMap.harborFittings = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Ports/HarborFittings.glb");
+            islandMap.harborTimberBay = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Ports/PolyHavenTimberBay.glb");
+            islandMap.harborBoathouse = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Ports/FaluBoathouse.glb");
+            islandMap.harborBarrels = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Ports/PolyHavenBarrels.glb");
+            islandMap.harborCrate = AssetDatabase.LoadAssetAtPath<GameObject>("Assets/_Project/Art/Ports/PolyHavenCrate.glb");
             var terrainShader = Shader.Find("Universal Render Pipeline/Terrain/Lit");
             if (terrainShader != null)
             {

@@ -226,6 +226,8 @@ namespace SailingGame.World
                     }
                     bool Dug(int z, int x) => kept != null && kept.Has(z, x);
                     bool Safe(HarborDistrict plan) => plan.CanGrade(mx, mz, map.origin, step, res, Grid);
+                    float edge = map.origin + map.size - step;
+                    float DockGround(float x, float z) => x < map.origin || z < map.origin || x >= edge || z >= edge ? float.PositiveInfinity : Ground(x, z);
                     foreach (var port in ports)
                     {
                         if (known != null && known.TryGetValue(port.id, out var stands))   // built already in the window she comes from
@@ -242,6 +244,8 @@ namespace SailingGame.World
                         districts.Add(plan);
                         Debug.Log(FormattableString.Invariant($"[Harbor] {port.id} {port.name}: {plan.piers.Length} structures, minimum {plan.MinimumDepth(mx, mz, map.origin, step, res, Grid):F2} m"));
                     }
+                    foreach (var plan in districts)
+                        if (known == null || !known.ContainsKey(plan.portId)) plan.timberLayout = HarborDocks.Fit(plan, mx, mz, DockGround);
                 };
             // where the window lies, for the rocks' store
             var at = new MapData { seed = WorldTerrain.SeedOf(world), world = true, cellSize = WorldTerrain.Cell(st), resolution = WorldTiles.Across * WorldTiles.Nodes + 1, noiseX = mx, noiseZ = mz };
@@ -353,6 +357,7 @@ namespace SailingGame.World
         {
             var where = new StringBuilder($"{place.island},{place.nodeX},{place.nodeZ}");
             if (!string.IsNullOrEmpty(world.floor)) where.Append(FormattableString.Invariant($"|floor {Fnv(Encoding.UTF8.GetBytes(world.floor), 0, -1):x16}"));
+            if (ports.Count > 0) where.Append("|harbor-layout 2");
             foreach (var p in ports)
                 where.Append(FormattableString.Invariant($"|{p.id}:{p.island}:{p.site.x:R},{p.site.z:R}:{HarborPlanner.WantsLarge(world, p)}"));
             return Path.Combine(dir, $"place_{CodeTag}_{HashOf(key, world, WorldTerrain.IslandsIn(world, place, st), where.ToString()):x16}.map");

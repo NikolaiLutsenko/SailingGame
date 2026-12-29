@@ -33,6 +33,28 @@ namespace SailingGame.MapGen
             public int landing, wing, stores;
         }
 
+        [Serializable]
+        public sealed class TimberRun : Area
+        {
+            public float startHeight, endHeight;
+            public bool walkway, landing;
+        }
+
+        [Serializable]
+        public sealed class Mooring : Area
+        {
+            public float requiredDepth;
+            public int shipClass; // 0 small craft, 1 Richard, 2 Victory, 3 Trinidad
+            public bool central;
+        }
+
+        [Serializable]
+        public sealed class TimberLayout
+        {
+            public TimberRun[] runs;
+            public Mooring[] moorings;
+        }
+
         public int portId;
         public Pier[] piers;
         public Area[] navigation;
@@ -43,10 +65,18 @@ namespace SailingGame.MapGen
         public float depth;
         /// <summary>By the port's size (<see cref="HarborPlanner"/>), among the world's own shoals.</summary>
         public bool shoals;
+        public TimberLayout timberLayout;
 
         float Dug => depth > 0f ? depth : DigDepth;
+        internal float RequiredDepth => HarborChannel.RequiredDepth * (Dug / DigDepth);
 
         public IEnumerable<Area> Berths()
+        {
+            if (timberLayout != null) return timberLayout.moorings;
+            return GradeBerths();
+        }
+
+        IEnumerable<Area> GradeBerths()
         {
             foreach (var pier in piers)
             {
@@ -132,7 +162,7 @@ namespace SailingGame.MapGen
                         work.Add(new Grade(bank, mx, mz, 23f, BankHeight, false, true));
                     }
             foreach (var area in navigation) work.Add(new Grade(area, mx, mz, shoals ? LongShoulder : Shoulder, -Dug, true, uneven: shoals));
-            foreach (var berth in Berths()) work.Add(new Grade(berth, mx, mz, 28f, -Dug, true));
+            foreach (var berth in GradeBerths()) work.Add(new Grade(berth, mx, mz, 28f, -Dug, true));
             return work;
         }
 
@@ -147,7 +177,7 @@ namespace SailingGame.MapGen
         {
             float depth = float.PositiveInfinity;
             foreach (var area in navigation) depth = Math.Min(depth, In(area));
-            foreach (var berth in Berths()) depth = Math.Min(depth, In(berth));
+            foreach (var berth in GradeBerths()) depth = Math.Min(depth, In(berth));
             return depth;
 
             float In(Area area)
@@ -239,10 +269,14 @@ namespace SailingGame.MapGen
             {
                 foreach (var pier in district.piers)
                 {
+                    if (district.timberLayout != null && pier.timber) continue;
                     if (pier.decorative && pier.landing == 3) continue;
                     float width = pier.timber ? (pier.decorative ? 20f : 30f) : (pier.smallStone ? 68f : 104f);
                     areas.Add(new Grade(At(pier, 0, 19f, width, 64f), mx, mz, 28f, 0f, false));
                 }
+                if (district.timberLayout != null)
+                    foreach (var run in district.timberLayout.runs)
+                        areas.Add(new Grade(run, mx, mz, 18f, 0f, false));
                 if (district.joins != null)
                     foreach (var join in district.joins)
                         areas.Add(new Grade(At(join, 0, 19f, join.width, 64f), mx, mz, 28f, 0f, false));
