@@ -76,7 +76,6 @@ Shader "SailingGame/IslandTerrain"
         TEXTURE2D(_LandHeights);                   // the whole map's heights
         float4 _LandHeightsInfo;                   // x samples a metre, y 1 / samples a side, z a height's scale, m; 0: none
         float3 LandToWorld(float3 p) { return p + _IslandMapOrigin.xyz; }
-        float4 LandToHClip(float3 p) { return TransformWorldToHClip(LandToWorld(p)); }
 
         // M19.19 (perf sweep 2026-12-10: the terrain drawn the classic way was 880 of ~2860 draw calls, ≈ 0.6 ms a
         // frame): instanced, as URP's TerrainLit — the patch's vertices from the heightmap texture; the normal is
@@ -108,6 +107,30 @@ Shader "SailingGame/IslandTerrain"
             half2 nb = SAMPLE_TEXTURE2D_LOD(_LandNrm, sampler_LandNrm, xzOS * _ControlUV.xy, 0).rg * 2.0h - 1.0h;
             return normalize(float3(nb.x, sqrt(saturate(1.0 - dot(nb, nb))), nb.y));
         }
+
+        // #371: under the rocks' own meshes (World/RockSkin) the ground is drawn lower: their far levels cut the tops off, and it
+        // stood out of them. Where the share of rock is 0.6 the skin is whole; asked round the vertex too, so that no triangle
+        // of a coarse patch pulls the ground beside the rock down. Global, from IslandMap.PushRockCover
+        TEXTURE2D(_RockCover);
+        float4 _RockUnder;                         // x 1 / cell, m; y 1 / cells a side; z how far down, m; 0: none
+        SamplerState sampler_rock_linear_clamp;
+        float RockShare(float2 xz) { return _RockCover.SampleLevel(sampler_rock_linear_clamp, (xz * _RockUnder.x + 0.5) * _RockUnder.y, 0).r; }
+        float3 LandDrawn(float3 p)
+        {
+            float3 at = LandToWorld(p);
+        #ifdef UNITY_INSTANCING_ENABLED
+            float apart = gGrid.z * _TerrainHeightmapScale.x;
+            [branch] if (_RockUnder.z <= 0.0 || apart > 30.0) return at;
+            float share = RockShare(p.xz);
+            [branch] if (share <= 0.6) return at;
+            float r = 0.35 * apart;
+            [unroll] for (int k = 0; k < 8; k++)
+                share = min(share, RockShare(p.xz + r * float2(k == 0 || k == 3 || k == 5 ? -1.0 : (k == 1 || k == 6 ? 0.0 : 1.0), k < 3 ? -1.0 : (k < 5 ? 0.0 : 1.0))));
+            at.y -= _RockUnder.z * saturate((share - 0.6) / 0.35);
+        #endif
+            return at;
+        }
+        float4 LandToHClip(float3 p) { return TransformWorldToHClip(LandDrawn(p)); }
 
         void TerrainVertex(inout TerrainAttr v)
         {
@@ -240,7 +263,7 @@ Shader "SailingGame/IslandTerrain"
             {
                 Varyings o = (Varyings)0;
                 TerrainVertex(v);
-                o.positionWS = LandToWorld(v.positionOS.xyz);
+                o.positionWS = LandDrawn(v.positionOS.xyz);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.positionOS = v.positionOS.xyz;
                 o.normalWS = TransformObjectToWorldNormal(v.normalOS);

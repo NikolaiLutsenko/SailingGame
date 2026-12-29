@@ -59,6 +59,7 @@ namespace SailingGame.World
             public Vector3 offset;
             public Built b;
             public ushort[] fine;
+            public byte[] covered;   // RockSkin.Covered
             public LandTiles.Sheet sheet;
             public LandSkin.Cloth cloth;
             public float[] zoneLong, zoneShort, navNear, navFar;
@@ -141,6 +142,7 @@ namespace SailingGame.World
                 zones = zones, zonesSide = res,
                 chart = b.hudMinimap, chartSide = HudMinimapSize,
             };
+            if (b.rocks != null) w.covered = RockSkin.Covered(b.map);
             w.flora = IslandFlora.Prepare(b.flora, offset, plants);
             _ = b.map.Moisture;
             return w;
@@ -204,7 +206,8 @@ namespace SailingGame.World
             tiles.Show(w.sheet, old != null && sailor != null ? sailor.position : (Vector3?)null);
             WearTextures();
             if (Flora != null) Flora.Wear(w.flora, w.offset);
-            WearRocks(b, w.fine);
+            WearRocks(b, w.covered);
+            PushRockCover();
             PlaceTerrain();
             old?.Leave();
         }

@@ -87,29 +87,37 @@ namespace SailingGame.World
         RockSkin.Shown rockSkin;   // #371
         public bool RockReady => rockSkin != null && rockSkin.Ready;
 
-        /// <summary>#371: the rocks of a map, or of the career's next window (<paramref name="packed"/>: its heights as the land keeps them).</summary>
-        void WearRocks(Built b, ushort[] packed)
+        /// <summary>#371: the rocks of a map, or of the career's next window.</summary>
+        /// <param name="covered"><see cref="RockSkin.Covered"/>, if the worker has made it</param>
+        void WearRocks(Built b, byte[] covered)
         {
+            if (rockCover != null) Destroy(rockCover);
+            rockCover = null;
             if (b.rocks == null || SailingGame.Core.Looks.Off || !Application.isPlaying) { rockSkin?.Free(); rockSkin = null; return; }
-            var map = b.map; var rocks = b.rocks; var heights = packed == null ? b.heights : null;
-            float low = b.minH, span = b.maxH - b.minH;
-            System.Func<RockSkin> fine = () =>
-            {
-                if (heights != null)
-                {
-                    int n = heights.GetLength(0);
-                    var all = new ushort[n * n];
-                    for (int z = 0; z < n; z++) for (int x = 0; x < n; x++) all[z * n + x] = Pack(heights[z, x]);
-                    packed = all; heights = null;   // half the memory, and the first is let go
-                }
-                return RockSkin.Fine(map, IslandFlora.RockKindMap(map), packed, low, span, rocks);
-            };
-            if (rockSkin == null) rockSkin = new RockSkin.Shown(map, rocks, fine); else rockSkin.Wear(map, rocks, fine);
+            var map = b.map;
+            if (rockSkin == null) rockSkin = new RockSkin.Shown(map, b.rocks); else rockSkin.Wear(map, b.rocks);
+            covered ??= RockSkin.Covered(map);
+            if (covered == null) return;
+            rockCover = new Texture2D(map.resolution, map.resolution, TextureFormat.R8, false, true) { name = "Ground under the rocks", wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave };
+            rockCover.SetPixelData(covered, 0);
+            rockCover.Apply(false, true);
+        }
+        Texture2D rockCover;
+        /// <summary>How far down the ground under the rocks is drawn, m (looks only: ships and balls meet the ground as it was).</summary>
+        const float GroundUnderRock = 10f;
+        static readonly int RockCoverId = Shader.PropertyToID("_RockCover"), RockUnderId = Shader.PropertyToID("_RockUnder");
+
+        void PushRockCover()
+        {
+            bool on = rockCover != null && rockSkin != null && rockSkin.Drawn;
+            Shader.SetGlobalTexture(RockCoverId, on ? rockCover : Texture2D.blackTexture);
+            Shader.SetGlobalVector(RockUnderId, on ? new Vector4(1f / Map.cellSize, 1f / Map.resolution, GroundUnderRock, 0f) : Vector4.zero);
         }
 
         void Update()
         {
             if (Map != null && Map.ice == null && (voyage != null && tiles != null || terrain != null && terrain.gameObject.activeInHierarchy)) rockSkin?.Draw(Offset, voyage != null ? gameObject.layer : terrain.gameObject.layer, Flora);
+            PushRockCover();
             if (Screen.height != meshErrorHeight) ApplyPixelError();   // the error is a share of the screen
             ThinSpots();
             Sail();

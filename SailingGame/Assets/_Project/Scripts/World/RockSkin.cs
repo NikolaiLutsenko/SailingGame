@@ -8,25 +8,24 @@ namespace SailingGame.World
     /// <summary>#371: a tile of the islands' rock as a mesh of flat faces: <see cref="RockSkin"/>.</summary>
     public sealed class Rock
     {
-        public byte kind, level;
-        public int x, z;           // the piece's number in the world (on a battle's map: from its middle): a quarter of the level's tile, as big as the finer level's tile
+        public byte kind;
+        public int x, z;           // the piece's number in the world (on a battle's map: from its middle): a quarter of a tile
         public float size;         // its side, m
         public Vector3[] tops;     // from its corner: the piece in squares, xz the middle, y the highest there
         public float square;       // their side, m
-        /// <summary>As the mesh keeps it, 20 bytes: the place from the piece's corner; the way to the coarser level's skin, of 32 m; how open the place is.</summary>
+        /// <summary>As the mesh keeps it, 16 bytes: the place from the piece's corner; how open the place is.</summary>
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-        public struct Corner { public Vector3 at; public short x, y, z, open; }
-        public const float Way = 32f;
+        public struct Corner { public Vector3 at; public short open, none; }
         public Corner[] v;
-        public Vector3 low, high;  // round it, wherever its corners are on that way
+        public Vector3 low, high;  // round it
         public ushort[] tris;
     }
 
     /// <summary>
     /// #371. The rock of the land (the generator's Rock and Cliff cells) under one faceted skin, made with the map: the rock's own
     /// big form (limestone: calm planes, basalt: upright blocks, sandstone: beds), the relief of scanned cliffs pressed onto it, then
-    /// simplified to big flat faces. Three levels, each made on a grid of its own: the two coarse ones of the whole map with
-    /// the map, the fine one by tiles round the camera. The colour is the same scans'
+    /// simplified to big flat faces. One level for all distances (the user, 2026-12-29: each change of a level showed), made with the map.
+    /// The colour is the same scans'
     /// (RockSkin.shader, the same patches as <see cref="Scan"/>). Looks only: ships and balls meet the ground.
     /// Scans: Poly Haven coastal_cliff_01, coastal_cliff_02, rock_face_03 (CC0).
     /// </summary>
@@ -35,23 +34,21 @@ namespace SailingGame.World
         /// <summary>All the forms' size × (the user, 2026-12-29: bigger, for fewer triangles).</summary>
         const float Scale = 1.3f;
         const float Over = 32f * Scale, Under = 1.5f;
-        public const int Levels = 3;
-        // the skin's grid by the level, m, and the cells of a tile: each tile holds four of the finer level's
-        static readonly float[] Steps = { 4.5f, 9f, 13.5f };
-        static readonly int[] Sides = { 96, 96, 128 };
+        // the skin's grid, m, and the cells of a tile
+        const float Step = 9f;
+        const int Cells = 96;
 
         // by the rock: 0 limestone, 1 basalt, 2 sandstone
         static readonly float[] Deep = { 0.35f, 1.1f, 0.3f };       // the scans' relief ×
         static readonly float[] Roll = { 11f, 80f, 3f };            // how the scans' beds lie, degrees
-        // Merge: how far off a face may lie, m² (a sum over the faces it takes in), by the rock and the level
-        static readonly double[,] Flat = { { 68.0, 500.0, 3000.0 }, { 20.0, 300.0, 2000.0 }, { 68.0, 500.0, 3000.0 } };
+        // Merge: how far off a face may lie, m² (a sum over the faces it takes in), by the rock
+        static readonly double[] Flat = { 68.0, 20.0, 68.0 };
         static readonly Color[] Tint = { new Color(0.125f, 0.122f, 0.115f), new Color(0.082f, 0.084f, 0.092f), new Color(0.29f, 0.195f, 0.12f) };   // linear
 
-        public static byte[] Relief;   // RockScanRelief.bytes: 512 × 256
+        public static byte[] Relief;   // RockPatchesRelief.bytes: 512 × 256
 
         readonly MapData map;
         readonly float[] heights;
-        readonly ushort[] packed;   // or these, IslandMap.Pack
         readonly int samples;
         // where the map lies in the world: its middle, its corner; the first point of the skin's grid and the first tile in it.
         // All forms are counted from the world, so the career's next window has the same rocks
@@ -60,26 +57,24 @@ namespace SailingGame.World
         readonly float minH, span;
         readonly ulong seed;
         readonly byte[] kinds;   // by the map's cells: the rock's kind, 255: no rock
-        readonly int level, Cells, across, parts;
-        readonly float Step;
+        readonly int across, parts;
         // by Step: the ground; 1 the sea, 2 a small hollow under its level
         float[] land;
         byte[] water;
 
-        RockSkin(MapData map, byte[] rockKind, float[] heights, ushort[] packed, float minH, float span, int level)
+        RockSkin(MapData map, byte[] rockKind, float[] heights, float minH, float span)
         {
-            this.map = map; this.heights = heights; this.packed = packed; this.minH = minH; this.span = span;
-            samples = Mathf.RoundToInt(Mathf.Sqrt(heights != null ? heights.Length : packed.Length));
-            this.level = level; Step = Steps[level]; Cells = Sides[level];
+            this.map = map; this.heights = heights; this.minH = minH; this.span = span;
+            samples = Mathf.RoundToInt(Mathf.Sqrt(heights.Length));
             seed = MapHash.Hash((ulong)(uint)map.seed, 0x371UL);
             (midX, midZ) = Middle(map);
             cornerX = midX + map.origin; cornerZ = midZ + map.origin;
             gridX = (int)System.Math.Ceiling(cornerX / Step); gridZ = (int)System.Math.Ceiling(cornerZ / Step);
             across = Mathf.FloorToInt(map.size / Step);
-            tileX = (int)System.Math.Floor(cornerX / TileSize) - 1; tileZ = (int)System.Math.Floor(cornerZ / TileSize) - 1;
+            tileX = (int)System.Math.Floor(cornerX / (Step * Cells)) - 1; tileZ = (int)System.Math.Floor(cornerZ / (Step * Cells)) - 1;
             parts = across / Cells + 4;
-            kinds = new byte[map.biome.Length];
-            Prepare(rockKind);
+            kinds = Kinds(map, rockKind);
+            Prepare();
         }
 
         /// <summary>The map's middle in the career's world, m; a battle's map is a world of its own.</summary>
@@ -108,30 +103,23 @@ namespace SailingGame.World
         static void Load()
         {
             if (Core.Looks.Off) return;
-            var file = Resources.Load<TextAsset>("RockScan/RockScanRelief");
-            if (file != null) Relief = file.bytes; else Debug.LogWarning("[RockSkin] no RockScanRelief: the rocks stay as the ground has them");
+            var file = Resources.Load<TextAsset>("RockScan/RockPatchesRelief");
+            if (file != null) Relief = file.bytes; else Debug.LogWarning("[RockSkin] no RockPatchesRelief: the rocks stay as the ground has them");
         }
 
-        /// <summary>Any thread: the whole map's rock, but the fine level.</summary>
+        /// <summary>Any thread: the whole map's rock.</summary>
         public static Rock[] Make(MapData map, byte[] rockKind, float[,] heights, float minH, float span)
         {
             if (Relief == null) return null;
             if (map.world) Forget(map);
             var flat = new float[heights.Length];   // Mono reads a row of one array much quicker than [,] (#356)
             System.Buffer.BlockCopy(heights, 0, flat, 0, flat.Length * sizeof(float));
-            var all = new List<Rock>();
-            List<Rock> last = null;   // the coarsest first: the finer one goes over into it
-            for (int level = Levels - 1; level > 0; level--) all.AddRange(last = new RockSkin(map, rockKind, flat, null, minH, span, level) { coarser = ByPlace(last) }.Everything());
-            return all.ToArray();
+            return new RockSkin(map, rockKind, flat, minH, span).Everything().ToArray();
         }
 
-        /// <summary>Any thread: what makes the fine level's tiles.</summary>
-        public static RockSkin Fine(MapData map, byte[] rockKind, ushort[] heights, float minH, float span, Rock[] rocks) =>
-            Relief == null ? null : new RockSkin(map, rockKind, null, heights, minH, span, 0) { coarser = ByPlace(System.Array.FindAll(rocks, r => r.level == 1)) };
-
         // the career: the tiles no edge of a window touches, for the next windows
-        static readonly System.Collections.Concurrent.ConcurrentDictionary<(ulong world, int level, int kind, int x, int z), List<Rock>> kept =
-            new System.Collections.Concurrent.ConcurrentDictionary<(ulong, int, int, int, int), List<Rock>>();
+        static readonly System.Collections.Concurrent.ConcurrentDictionary<(ulong world, int kind, int x, int z), List<Rock>> kept =
+            new System.Collections.Concurrent.ConcurrentDictionary<(ulong, int, int, int), List<Rock>>();
 
         static void Forget(MapData map)
         {
@@ -139,7 +127,7 @@ namespace SailingGame.World
             ulong world = MapHash.Hash((ulong)(uint)map.seed, 0x371UL);
             foreach (var key in kept.Keys)
             {
-                double size = (double)Steps[key.level] * Sides[key.level];
+                const double size = (double)Step * Cells;
                 if (key.world != world || System.Math.Abs((key.x + 0.5) * size - x) > map.size || System.Math.Abs((key.z + 0.5) * size - z) > map.size) kept.TryRemove(key, out _);
             }
         }
@@ -150,11 +138,11 @@ namespace SailingGame.World
             if (rocks == null || !map.world) return;
             Forget(map);
             ulong world = MapHash.Hash((ulong)(uint)map.seed, 0x371UL);
-            var tiles = new Dictionary<(ulong, int, int, int, int), List<Rock>>();
+            var tiles = new Dictionary<(ulong, int, int, int), List<Rock>>();
             foreach (var r in rocks)
             {
-                if (!Whole(map, r.level, r.x >> 1, r.z >> 1)) continue;
-                var key = (world, (int)r.level, (int)r.kind, r.x >> 1, r.z >> 1);
+                if (!Whole(map, r.x >> 1, r.z >> 1)) continue;
+                var key = (world, (int)r.kind, r.x >> 1, r.z >> 1);
                 if (!tiles.TryGetValue(key, out var list)) tiles[key] = list = new List<Rock>();
                 list.Add(r);
             }
@@ -162,103 +150,11 @@ namespace SailingGame.World
         }
 
         /// <summary>All a tile is made of lies in the window, and none of it by the edge, where the land sinks.</summary>
-        static bool Whole(MapData map, int level, int x, int z)
+        static bool Whole(MapData map, int x, int z)
         {
-            double size = (double)Steps[level] * Sides[level], reach = size * 0.5 + 165.0 * Scale + 20.0 * Steps[level], most = map.size * 0.5 - 12.0 * map.cellSize;
+            double size = (double)Step * Cells, reach = size * 0.5 + 165.0 * Scale + 20.0 * Step, most = map.size * 0.5 - 12.0 * map.cellSize;
             var (mx, mz) = Middle(map);
             return x * size - reach - mx > -most && (x + 1) * size + reach - mx < most && z * size - reach - mz > -most && (z + 1) * size + reach - mz < most;
-        }
-
-        // the coarser level's pieces: each as big as a tile here and at the same numbers
-        Dictionary<(int, int, int), List<Rock>> coarser;
-
-        static Dictionary<(int, int, int), List<Rock>> ByPlace(IEnumerable<Rock> rocks)
-        {
-            if (rocks == null) return null;
-            var all = new Dictionary<(int, int, int), List<Rock>>();
-            foreach (var r in rocks) { if (!all.TryGetValue((r.kind, r.x, r.z), out var list)) all[(r.kind, r.x, r.z)] = list = new List<Rock>(); list.Add(r); }
-            return all;
-        }
-
-        /// <summary>For every corner the nearest place on the coarser skin that looks its way: far off the finer skin slides onto it (the
-        /// shader), and one takes the other's place unseen. With none near it sinks into the ground.</summary>
-        Vector3[] Onto(in Frame f0, Vector3[] v, List<int> tris, int kind, int x, int z)
-        {
-            var to = (Vector3[])v.Clone();
-            if (coarser == null) return to;
-            var n = new Vector3[v.Length];
-            for (int t = 0; t < tris.Count; t += 3)
-            {
-                Vector3 c = Vector3.Cross(v[tris[t + 1]] - v[tris[t]], v[tris[t + 2]] - v[tris[t]]);
-                for (int e = 0; e < 3; e++) n[tris[t + e]] += c;
-            }
-            float cell = 2.5f * Step, reach = 0.8661f * cell;
-            int Of(float a) => Mathf.FloorToInt(a / cell);
-            var faces = new List<(Vector3 a, Vector3 b, Vector3 c, Vector3 n)>();
-            var cells = new Dictionary<(int, int, int), List<int>>();
-            for (int q = 0; q < 9; q++)
-            {
-                if (!coarser.TryGetValue((kind, x + q % 3 - 1, z + q / 3 - 1), out var rocks)) continue;
-                var from = new Vector3((q % 3 - 1) * TileSize, 0f, (q / 3 - 1) * TileSize);
-                foreach (var rock in rocks)
-                    for (int t = 0; t < rock.tris.Length; t += 3)
-                    {
-                        Vector3 a = from + rock.v[rock.tris[t]].at, b = from + rock.v[rock.tris[t + 1]].at, c = from + rock.v[rock.tris[t + 2]].at, face = Vector3.Cross(b - a, c - a).normalized;
-                        Vector3 low = Vector3.Min(a, Vector3.Min(b, c)), high = Vector3.Max(a, Vector3.Max(b, c));
-                        for (int k = Of(low.z); k <= Of(high.z); k++)
-                            for (int j = Of(low.y); j <= Of(high.y); j++)
-                                for (int i = Of(low.x); i <= Of(high.x); i++)
-                                {
-                                    if (Mathf.Abs(Vector3.Dot(new Vector3(i + 0.5f, j + 0.5f, k + 0.5f) * cell - a, face)) > reach) continue;
-                                    if (!cells.TryGetValue((i, j, k), out var list)) cells[(i, j, k)] = list = new List<int>();
-                                    list.Add(faces.Count);
-                                }
-                        faces.Add((a, b, c, face));
-                    }
-            }
-            for (int o = 0; o < v.Length; o++)
-            {
-                if (n[o] == default) continue;
-                Vector3 p = v[o];
-                int ci = Of(p.x), cj = Of(p.y), ck = Of(p.z);
-                float best = 1e9f;
-                for (int ring = 1; ring <= 2 && best > 1e8f; ring++)
-                    for (int k = -ring; k <= ring; k++)
-                        for (int j = -ring; j <= ring; j++)
-                            for (int i = -ring; i <= ring; i++)
-                            {
-                                if (!cells.TryGetValue((ci + i, cj + j, ck + k), out var list)) continue;
-                                foreach (int f in list)
-                                {
-                                    var face = faces[f];
-                                    float off = Vector3.Dot(p - face.a, face.n);
-                                    if (off * off >= best || Vector3.Dot(face.n, n[o]) <= 0f) continue;
-                                    Vector3 at = Nearest(p, face.a, face.b, face.c);
-                                    float way = (at - p).sqrMagnitude;
-                                    if (way < best) { best = way; to[o] = at; }
-                                }
-                            }
-                if (best > 1e8f) to[o] = new Vector3(p.x, Mathf.Min(p.y, Ground(f0, p.x, p.z) - 3f), p.z);
-            }
-            return to;
-        }
-
-        /// <summary>The nearest place of a triangle (Ericson, Real-Time Collision Detection, 5.1.5).</summary>
-        static Vector3 Nearest(Vector3 p, Vector3 a, Vector3 b, Vector3 c)
-        {
-            Vector3 ab = b - a, ac = c - a, ap = p - a, bp = p - b, cp = p - c;
-            float d1 = Vector3.Dot(ab, ap), d2 = Vector3.Dot(ac, ap), d3 = Vector3.Dot(ab, bp), d4 = Vector3.Dot(ac, bp), d5 = Vector3.Dot(ab, cp), d6 = Vector3.Dot(ac, cp);
-            if (d1 <= 0f && d2 <= 0f) return a;
-            if (d3 >= 0f && d4 <= d3) return b;
-            float vc = d1 * d4 - d3 * d2;
-            if (vc <= 0f && d1 >= 0f && d3 <= 0f) return a + ab * (d1 / (d1 - d3));
-            if (d6 >= 0f && d5 <= d6) return c;
-            float vb = d5 * d2 - d1 * d6;
-            if (vb <= 0f && d2 >= 0f && d6 <= 0f) return a + ac * (d2 / (d2 - d6));
-            float va = d3 * d6 - d5 * d4;
-            if (va <= 0f && d4 - d3 >= 0f && d5 - d6 >= 0f) return b + (c - b) * ((d4 - d3) / (d4 - d3 + d5 - d6));
-            float all = 1f / (va + vb + vc);
-            return a + ab * (vb * all) + ac * (vc * all);
         }
 
         // ------------------------------------------------------------------ the shape (worker)
@@ -275,8 +171,6 @@ namespace SailingGame.World
             if (i < 0) { i = 0; tx = 0.0; } else if (i > n - 2) { i = n - 2; tx = 1.0; }
             if (j < 0) { j = 0; tz = 0.0; } else if (j > n - 2) { j = n - 2; tz = 1.0; }
             int o = j * n + i;
-            if (packed != null)
-                return (float)(minH + span / IslandMap.FineMax * ((packed[o] * (1.0 - tx) + packed[o + 1] * tx) * (1.0 - tz) + (packed[o + n] * (1.0 - tx) + packed[o + n + 1] * tx) * tz));
             return (float)(minH + span * ((heights[o] * (1.0 - tx) + heights[o + 1] * tx) * (1.0 - tz) + (heights[o + n] * (1.0 - tx) + heights[o + n + 1] * tx) * tz));
         }
 
@@ -493,9 +387,11 @@ namespace SailingGame.World
             return 2f + much * (8f * Of(h, 12) + 5f * Of(g, 24) - 4f * Mathf.Clamp01(1f - joint / 3.5f));
         }
 
-        void Prepare(byte[] rockKind)
+        /// <summary>By the map's cells: the rock's kind, 255: no rock.</summary>
+        static byte[] Kinds(MapData map, byte[] rockKind)
         {
             int res = map.resolution;
+            var kinds = new byte[map.biome.Length];
             for (int k = 0; k < kinds.Length; k++)
             {
                 kinds[k] = 255;
@@ -512,6 +408,32 @@ namespace SailingGame.World
                             if (map.owner == null || map.owner[at] >= 0) { kinds[k] = System.Math.Min(rockKind[at], (byte)2); found = true; }
                         }
             }
+            return kinds;
+        }
+
+        /// <summary>Any thread: 255 where the skin lies over the whole of the ground, 0 elsewhere (two kinds side by side each end at the
+        /// joint). The land's shader draws the ground lower there: the coarse levels cut the tops off, and it stood out of the rock.</summary>
+        public static byte[] Covered(MapData map)
+        {
+            if (Relief == null) return null;
+            var kinds = Kinds(map, IslandFlora.RockKindMap(map));
+            int res = map.resolution;
+            var all = new byte[kinds.Length];
+            for (int j = 1; j < res - 1; j++)
+                for (int i = 1; i < res - 1; i++)
+                {
+                    int k = j * res + i, kind = kinds[k];
+                    if (kind == 255) continue;
+                    bool one = true;
+                    for (int b = -res; b <= res; b += res) for (int a = -1; a <= 1; a++) one &= kinds[k + a + b] == 255 || kinds[k + a + b] == kind;
+                    if (one) all[k] = 255;
+                }
+            return all;
+        }
+
+        void Prepare()
+        {
+            int res = map.resolution;
             Waters();
             wanted = new bool[3][];
             for (int kind = 0; kind < 3; kind++)
@@ -535,7 +457,7 @@ namespace SailingGame.World
             var jobs = new List<(int kind, int x, int z)>();
             for (int kind = 0; kind < 3; kind++) for (int k = 0; k < parts * parts; k++) if (wanted[kind][k]) jobs.Add((kind, tileX + k % parts, tileZ + k / parts));
             var done = new List<Rock>[jobs.Count];
-            if (map.world) for (int q = 0; q < done.Length; q++) if (Whole(map, level, jobs[q].x, jobs[q].z)) kept.TryGetValue((seed, level, jobs[q].kind, jobs[q].x, jobs[q].z), out done[q]);
+            if (map.world) for (int q = 0; q < done.Length; q++) if (Whole(map, jobs[q].x, jobs[q].z)) kept.TryGetValue((seed, jobs[q].kind, jobs[q].x, jobs[q].z), out done[q]);
             // the parts first, each by one core: a tile waits for four of them
             var needed = new HashSet<(int, int, int)>();
             for (int q = 0; q < jobs.Count; q++) for (int e = 0; e < 4; e++) if (done[q] == null) needed.Add((jobs[q].x + e % 2, jobs[q].z + e / 2, jobs[q].kind));
@@ -546,7 +468,7 @@ namespace SailingGame.World
                 if (done[q] != null) return;
                 var (kind, x, z) = jobs[q];
                 done[q] = Tile(kind, x, z);
-                if (map.world && Whole(map, level, x, z)) kept.TryAdd((seed, level, kind, x, z), done[q]);
+                if (map.world && Whole(map, x, z)) kept.TryAdd((seed, kind, x, z), done[q]);
             });
             var all = new List<Rock>();
             foreach (var d in done) all.AddRange(d);
@@ -555,10 +477,7 @@ namespace SailingGame.World
 
         /// <summary>A loop on the map's threads whose steps are few and unlike (a part of bare sea, a part of cliffs): each thread
         /// takes the next one when it is free, not a row of them (#356).</summary>
-        static void OneByOne(int count, System.Action<int> step)
-        {
-            if (count > 0) Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, count, 1), MapThreads.Options, range => { for (int q = range.Item1; q < range.Item2; q++) step(q); });
-        }
+        static void OneByOne(int count, System.Action<int> step) => MapThreads.OneByOne(count, step);
 
         // the parts' volumes, ≈ 7 MB each: one is taken again when its part is done (new ones were 1.7 GB a window). Not by the
         // thread: one that waits for its own loop may begin another part meanwhile
@@ -570,15 +489,6 @@ namespace SailingGame.World
             of.TryTake(out var room) && room.Length >= length ? room : new T[length + length / 4];
 
         Part3 PartOf(int x, int z, int kind) => made.GetOrAdd((x, z, kind), _ => new System.Lazy<Part3>(() => Skin(x, z, kind))).Value;
-
-        /// <summary>The parts far from any tile wanted now are let go.</summary>
-        public void Forget(System.Func<Vector2, bool> far)
-        {
-            float size = Cells * Step;
-            foreach (var key in made.Keys) if (far(new Vector2((float)(key.Item1 * (double)size - midX), (float)(key.Item2 * (double)size - midZ)))) made.TryRemove(key, out _);
-        }
-
-        public float TileSize => Cells * Step;
 
         /// <summary>The ground by the skin's steps, the sea and the small hollows at the walls' feet that lie under its level.</summary>
         void Waters()
@@ -647,8 +557,7 @@ namespace SailingGame.World
             var all = new List<Rock>();
             if (tris.Count == 0) return all;
             var where = v.ToArray();
-            tris = Merge(where, tris, Flat[kind, level], still.ToArray());
-            var onto = Onto(new Frame(this, x * (double)size, z * (double)size), where, tris, kind, x, z);
+            tris = Merge(where, tris, Flat[kind], still.ToArray());
             // in quarters: what the camera does not see or a hill hides is left out by them
             var quarters = new List<int>[4];
             for (int t = 0; t < tris.Count; t += 3)
@@ -658,34 +567,32 @@ namespace SailingGame.World
                 var list = quarters[qz * 2 + qx] ??= new List<int>();
                 for (int e = 0; e < 3; e++) list.Add(tris[t + e]);
             }
-            for (int q = 0; q < 4; q++) if (quarters[q] != null) Pack(where, onto, quarters[q], open, kind, 2 * x + q % 2, 2 * z + q / 2, new Vector3(q % 2, 0f, q / 2) * (size * 0.5f), all);
+            for (int q = 0; q < 4; q++) if (quarters[q] != null) Pack(where, quarters[q], open, kind, 2 * x + q % 2, 2 * z + q / 2, new Vector3(q % 2, 0f, q / 2) * (size * 0.5f), all);
             return all;
         }
 
-        void Pack(Vector3[] where, Vector3[] onto, List<int> tris, List<float> open, int kind, int x, int z, Vector3 corner, List<Rock> all)
+        void Pack(Vector3[] where, List<int> tris, List<float> open, int kind, int x, int z, Vector3 corner, List<Rock> all)
         {
             for (int from = 0; from < tris.Count; from += 60000)   // corners by 16 bits
             {
                 var place = new Dictionary<int, int>();
                 var v = new List<Rock.Corner>(); var o = new List<ushort>();
-                var tall = new List<Vector3>();   // the higher of a corner's two places
+                var tall = new List<Vector3>();
                 Vector3 low = Vector3.positiveInfinity, high = Vector3.negativeInfinity;
-                short Bits(float share) => (short)Mathf.Clamp(Mathf.RoundToInt(share * 32767f), -32767, 32767);
                 for (int t = from; t < Mathf.Min(tris.Count, from + 60000); t++)
                 {
                     int i = tris[t];
                     if (!place.TryGetValue(i, out int at))
                     {
                         place[i] = at = v.Count;
-                        Vector3 way = onto[i] - where[i];
-                        Vector3 own = where[i] - corner, last = onto[i] - corner;
-                        v.Add(new Rock.Corner { at = own, x = Bits(way.x / World.Rock.Way), y = Bits(way.y / World.Rock.Way), z = Bits(way.z / World.Rock.Way), open = Bits(open[i]) });
-                        low = Vector3.Min(low, Vector3.Min(own, last)); high = Vector3.Max(high, Vector3.Max(own, last));
-                        tall.Add(new Vector3(own.x, Mathf.Max(own.y, last.y), own.z));
+                        Vector3 own = where[i] - corner;
+                        v.Add(new Rock.Corner { at = own, open = (short)Mathf.RoundToInt(Mathf.Clamp01(open[i]) * 32767f) });
+                        low = Vector3.Min(low, own); high = Vector3.Max(high, own);
+                        tall.Add(own);
                     }
                     o.Add((ushort)at);
                 }
-                all.Add(new Rock { kind = (byte)kind, level = (byte)level, x = x, z = z, size = Cells * Step / 2f, v = v.ToArray(), low = low, high = high, tris = o.ToArray(), tops = Tops(tall, o, Cells * Step / 8f), square = Cells * Step / 8f });
+                all.Add(new Rock { kind = (byte)kind, x = x, z = z, size = Cells * Step / 2f, v = v.ToArray(), low = low, high = high, tris = o.ToArray(), tops = Tops(tall, o, Cells * Step / 8f), square = Cells * Step / 8f });
             }
         }
 
@@ -940,10 +847,11 @@ namespace SailingGame.World
                 for (int i = 0; i < on.Length; i++) on[i] = where[i].x < x1 || where[i].x > x2 || where[i].z < z1 || where[i].z > z2;
                 tris = Whole(tris, on, Mathf.Max(12, Mathf.RoundToInt(1800f / (s * s))));
             }
-            if (level < 2) Press(f, where, tris, kind);
+            var ways = Press(f, where, tris, kind);
             var ours = new bool[tris.Count / 3];
             for (int f0 = 0; f0 < ours.Length; f0++) ours[f0] = mine.Contains((tris[f0 * 3], tris[f0 * 3 + 1], tris[f0 * 3 + 2]));
             if (kind != 1) Sharpen(where, tris, ours);
+            Finer(f, ref where, spots, ids, ways, tris, ref ours, kind);
             // the own faces only, and their corners
             var left = new Part3 { tris = new List<int>() };
             var place = new Dictionary<int, int>();
@@ -982,7 +890,7 @@ namespace SailingGame.World
             }
             for (int i = 0; i < way.Length; i++) { Vector3 to = way[i].normalized; left.open[i] = 0.5f * (Free(left.v[i] + to * 4f, 4f) + Free(left.v[i] + to * 11f, 11f)); }
             volumes.Add(d);
-            left.tris = Merge(left.v, left.tris, Flat[kind, level], null);
+            left.tris = Merge(left.v, left.tris, Flat[kind], null);
             var pinned = new bool[from.Count];   // the next part has them too
             for (int i = 0; i < pinned.Length; i++)
             {
@@ -1171,7 +1079,7 @@ namespace SailingGame.World
         }
 
         /// <summary>The scanned cliffs' relief onto the rock's own form.</summary>
-        static void Press(Frame at, Vector3[] v, List<int> tris, int kind)
+        static Vector3[] Press(Frame at, Vector3[] v, List<int> tris, int kind)
         {
             var n = new Vector3[v.Length];
             for (int t = 0; t < tris.Count; t += 3)
@@ -1191,74 +1099,89 @@ namespace SailingGame.World
                 }
                 for (int i = 0; i < n.Length; i++) n[i] = sum[i].normalized;
             }
-            int cellX = (int)System.Math.Floor(at.x / 46.0), cellZ = (int)System.Math.Floor(at.z / 46.0);
-            float restX = (float)(at.x - cellX * 46.0), restZ = (float)(at.z - cellZ * 46.0);
-            Shares(v.Length, i =>
-            {
-                Vector3 p = v[i];
-                float x = Mathf.Abs(n[i].x), z = Mathf.Abs(n[i].z);
-                x = x * x * x * x * x + 1e-9f; z = z * z * z * z * z + 1e-9f;
-                x /= x + z; z = 1f - x;
-                float h = (x > 0.02f ? Scan(p.z + restZ, cellZ, p.y, 1, kind) * x : 0f) + (z > 0.02f ? Scan(p.x + restX, cellX, p.y, 2, kind) * z : 0f);
-                v[i] = p + new Vector3(n[i].x, n[i].y * 0.4f, n[i].z).normalized * (Mathf.Max(h, -0.5f) * Deep[kind] * Mathf.Clamp01((p.y + 3f) / 8f));
-            });
+            Shares(v.Length, i => v[i] += Out(n[i]) * Relieved(at, v[i], n[i], kind));
+            return n;
         }
 
-        static uint Mix(uint h) { h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; return h ^ h >> 15; }
+        static Vector3 Out(Vector3 n) => new Vector3(n.x, n.y * 0.4f, n.z).normalized;
 
-        /// <summary>The scans over a plane, m: overlapping patches ≈ 80 × 34 m, each its own piece of a scan, turned, scaled and
-        /// mirrored by its own measure, the higher rock over the lower. RockSkin.shader has the same patches: change both.</summary>
-        static float Scan(float u, int cells, float w, uint side, int kind)
+        /// <summary>How far the scans' relief stands out here, m, on a face that looks along <paramref name="n"/>.</summary>
+        static float Relieved(in Frame at, Vector3 p, Vector3 n, int kind)
         {
-            int ci = Mathf.FloorToInt(u / 46f), cj = Mathf.FloorToInt(w / 17f);
-            double f1 = -1e9, f2 = -1e9, f3 = -1e9, x1 = 0.0, y1 = 0.0, x2 = 0.0, y2 = 0.0; uint h1 = 0, h2 = 0;
-            double[] cos = TurnCos[kind], sin = TurnSin[kind];
-            for (int b = -1; b <= 1; b++)
-                for (int a = -1; a <= 1; a++)
-                {
-                    uint h = unchecked(Mix((uint)(ci + cells + a) * 0x9E3779B1u ^ (uint)(cj + b) * 0x85EBCA77u ^ side * 0xC2B2AE3Du));
-                    double x = u - (ci + a + 0.15 + 0.7 / 255.0 * (h & 255)) * 46.0, y = w - (cj + b + 0.15 + 0.7 / 255.0 * (h >> 8 & 255)) * 17.0;
-                    double c = cos[h >> 16 & 255], s = sin[h >> 16 & 255], by = PatchSize[h >> 24];
-                    double px = (x * c + y * s) * by, py = (y * c - x * s) * by, wide = (px < 0.0 ? -px : px) * (1.0 / 40.0), high = (py < 0.0 ? -py : py) * (1.0 / 17.0), f = 1.0 - (wide > high ? wide : high);
-                    if (f > f1) { f3 = f2; f2 = f1; x2 = x1; y2 = y1; h2 = h1; f1 = f; x1 = px; y1 = py; h1 = h; }
-                    else if (f > f2) { f3 = f2; f2 = f; x2 = px; y2 = py; h2 = h; }
-                    else if (f > f3) f3 = f;
-                }
-            double r1 = Read((float)x1, (float)y1, h1), r2 = Read((float)x2, (float)y2, h2);
-            // the second is nothing where a third takes its place: no seam
-            double k1 = (f1 - f3) * System.Math.Exp(0.5 * r1), k2 = (f2 - f3) * System.Math.Exp(0.5 * r2);
-            k1 *= k1; k1 = k1 * k1 + 1e-12; k2 *= k2; k2 *= k2;
-            return (float)((r1 * k1 + r2 * k2) / (k1 + k2));
+            float x = Mathf.Abs(n.x), z = Mathf.Abs(n.z);
+            x = x * x * x * x * x + 1e-9f; z = z * z * z * z * z + 1e-9f;
+            x /= x + z; z = 1f - x;
+            float h = (x > 0.02f ? Scan(at.z + p.z, p.y, 0, kind) * x : 0f) + (z > 0.02f ? Scan(at.x + p.x, p.y, 1, kind) * z : 0f);
+            return Mathf.Max(h, -0.5f) * Deep[kind] * Mathf.Clamp01((p.y + 3f) / 8f);
         }
 
-        // a patch's turn by the rock and its size (÷), each by a byte of its number
-        static readonly double[][] TurnCos = Turns(System.Math.Cos), TurnSin = Turns(System.Math.Sin);
-        static readonly double[] PatchSize = new double[256];
-        static double[][] Turns(System.Func<double, double> of)
+        const float Least = 0.2f;
+        /// <summary>An edge is halved where the relief between its corners stands out by <see cref="Least"/> m or more, the corners stay: the same form.
+        /// (All of them halved, Merge had four times the faces and put most of them together again.)
+        /// Both parts at a border make the same corners there.</summary>
+        static void Finer(in Frame at, ref Vector3[] where, List<Vector3> spots, List<long> ids, Vector3[] ways, List<int> tris, ref bool[] ours, int kind)
         {
-            var all = new double[Roll.Length][];
-            for (int k = 0; k < all.Length; k++)
+            var v = new List<Vector3>(where);
+            var half = new Dictionary<(int, int), int>();
+            var all = new List<int>();
+            var pressed = new float[where.Length];
+            var known = new bool[where.Length];
+            float Here(in Frame by, Vector3[] of, int i) { if (!known[i]) { known[i] = true; pressed[i] = Relieved(by, spots[i], ways[i], kind); } return pressed[i]; }
+            for (int t = 0; t < tris.Count; t += 3)
             {
-                all[k] = new double[256];
-                for (int q = 0; q < 256; q++) all[k][q] = of((Roll[k] + 12.0 * (q / 255.0 - 0.5)) * (System.Math.PI / 180.0));
+                if (!ours[t / 3]) continue;
+                int a = tris[t], b = tris[t + 1], c = tris[t + 2], ab = Half(at, where, a, b), bc = Half(at, where, b, c), ca = Half(at, where, c, a);
+                // by its edges, so that the faces on both sides of one agree: no cracks
+                int many = (ab < 0 ? 0 : 1) + (bc < 0 ? 0 : 1) + (ca < 0 ? 0 : 1);
+                if (many == 0) { Add(a, b, c); continue; }
+                if (many == 3) { Add(a, ab, ca); Add(ab, b, bc); Add(ca, bc, c); Add(ab, bc, ca); continue; }
+                // turned so that ab is halved, and with two halves ca is not
+                while (ab < 0 || many == 2 && ca >= 0) (a, b, c, ab, bc, ca) = (b, c, a, bc, ca, ab);
+                if (many == 1) { Add(a, ab, c); Add(ab, b, c); }
+                else { Add(ab, b, bc); Add(a, ab, bc); Add(a, bc, c); }
             }
-            return all;
+            void Add(int a, int b, int c) { all.Add(a); all.Add(b); all.Add(c); }
+            int Half(in Frame by, Vector3[] of, int a, int b)
+            {
+                if (ids[a] > ids[b]) (a, b) = (b, a);
+                if (half.TryGetValue((a, b), out int i)) return i;
+                Vector3 n = (ways[a] + ways[b]).normalized, spot = (spots[a] + spots[b]) * 0.5f;
+                float more = Relieved(by, spot, n, kind) - 0.5f * (Here(by, of, a) + Here(by, of, b));
+                if (Mathf.Abs(more) < Least) { half[(a, b)] = -1; return -1; }
+                half[(a, b)] = i = v.Count;
+                v.Add((of[a] + of[b]) * 0.5f + Out(n) * more);
+                spots.Add(spot);
+                ids.Add((long)(MapHash.Hash((ulong)ids[a], (ulong)ids[b]) | 1UL << 63));
+                return i;
+            }
+            where = v.ToArray();
+            tris.Clear(); tris.AddRange(all);
+            ours = new bool[tris.Count / 3];
+            for (int i = 0; i < ours.Length; i++) ours[i] = true;
         }
-        static RockSkin() { for (int q = 0; q < 256; q++) PatchSize[q] = 1.0 / (0.75 + 0.55 * q / 255.0); }
 
-        static float Read(float x, float y, uint h)
+        // RockPatches: the scans' overlapping patches laid once over so many metres, wrapped (Tools/Textures/RockPatches/bake.py). Each side of
+        // the rock begins at its own place in them; the beds lie as the rock's do
+        const double Wide = 368.0, Tall = 136.0;
+        static readonly double[] ShiftU = { 0.0, 0.37, 0.71 }, ShiftV = { 0.0, 0.61, 0.29 };
+
+        /// <summary>Where a place of a side, m in the world, lies in the patches. RockSkin.shader reads the colour there.</summary>
+        static (double u, double v) Patch(double along, double up, int side, int kind)
         {
-            float size = 0.75f + 0.55f * (h >> 24) / 255f;
-            h = Mix(h + 0x9E3779B9u);
-            bool other = (h & 255) > 158;
-            float wide = other ? 368f : 163.6f;
-            if ((h >> 8 & 1) != 0) x = -x;
-            float u = Mathf.Clamp01((40f + (wide - 80f) * (h >> 16 & 255) / 255f + x) / wide), v = 0.5f + Mathf.Clamp(y / (other ? 41.2f : 40.4f) * 0.82f, -0.48f, 0.48f);
-            v = other ? 0.625f + v * 0.2236328f : 0.00390625f + v * 0.4912109f;
-            float fx = Mathf.Clamp(u * 512f - 0.5f, 0f, 510.99f), fy = Mathf.Clamp(v * 256f - 0.5f, 0f, 254.99f);
-            int i = (int)fx, j = (int)fy, o = j * 512 + i;
-            fx -= i; fy -= j;
-            return size * 4.4f * (((Relief[o] * (1f - fx) + Relief[o + 1] * fx) * (1f - fy) + (Relief[o + 512] * (1f - fx) + Relief[o + 513] * fx) * fy) / 255f - 0.5f);
+            double a = Roll[kind] * (System.Math.PI / 180.0), c = System.Math.Cos(a), s = System.Math.Sin(a);
+            double u = (along * c + up * s) / Wide + ShiftU[side], v = (up * c - along * s) / Tall + ShiftV[side];
+            return (u - System.Math.Floor(u), v - System.Math.Floor(v));
+        }
+
+        /// <summary>The patches' relief, m.</summary>
+        static float Scan(double along, float up, int side, int kind)
+        {
+            var (u, v) = Patch(along, up, side, kind);
+            double x = u * 512.0 - 0.5, y = v * 256.0 - 0.5;
+            int i = (int)System.Math.Floor(x), j = (int)System.Math.Floor(y);
+            x -= i; y -= j;
+            int i0 = i & 511, i1 = (i + 1) & 511, j0 = (j & 255) * 512, j1 = ((j + 1) & 255) * 512;
+            return (float)((((Relief[j0 + i0] * (1.0 - x) + Relief[j0 + i1] * x) * (1.0 - y) + (Relief[j1 + i0] * (1.0 - x) + Relief[j1 + i1] * x) * y) / 255.0 - 0.5) * 6.0);
         }
 
         /// <summary>The small triangles into big flat faces, the flattest places first (Garland &amp; Heckbert's quadrics), while
@@ -1399,7 +1322,7 @@ namespace SailingGame.World
         {
             sealed class Node
             {
-                public int kind, level, x, z, waiting;
+                public int kind, x, z;
                 public Vector3 at;                // its corner on the map
                 public bool gone;
                 public readonly List<Rock> of = new List<Rock>();
@@ -1407,68 +1330,57 @@ namespace SailingGame.World
                 public Bounds box;
                 public readonly List<Vector3> tops = new List<Vector3>();
                 public float square;
-                public readonly Node[] finer = new Node[4];
-                public Task<List<Rock>> making;   // of its fine ones
-                public bool done;
-                public float grown;               // how far its finer ones have come in after they were made
                 public bool behind;               // a hill
                 public int asked = -1;
             }
 
-            static readonly int LookId = Shader.PropertyToID("_RockLook"), MorphId = Shader.PropertyToID("_RockMorph"), EyeId = Shader.PropertyToID("_RockEye");
-            readonly List<Node> top = new List<Node>(), middle = new List<Node>();
+            static readonly int LookId = Shader.PropertyToID("_RockLook"), ZeroId = Shader.PropertyToID("_RockZero"), GrainId = Shader.PropertyToID("_RockGrainAt");
             readonly Queue<(Rock rock, Node node)> coming = new Queue<(Rock, Node)>();
-            readonly Material[,] plain = new Material[3, Levels];   // by the rock and the level
+            readonly Material[] plain = new Material[3];   // by the rock
             static readonly UnityEngine.Rendering.VertexAttributeDescriptor[] layout =
             {
                 new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.Position, UnityEngine.Rendering.VertexAttributeFormat.Float32, 3),
-                new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.TexCoord0, UnityEngine.Rendering.VertexAttributeFormat.SNorm16, 4),
+                new UnityEngine.Rendering.VertexAttributeDescriptor(UnityEngine.Rendering.VertexAttribute.TexCoord0, UnityEngine.Rendering.VertexAttributeFormat.SNorm16, 2),
             };
-            readonly MaterialPropertyBlock block = new MaterialPropertyBlock();
-            readonly int[] count = new int[Levels];
-            readonly List<Node> working = new List<Node>();
-            readonly Dictionary<(int, int, int, int), Node> nodes = new Dictionary<(int, int, int, int), Node>();
-            Task<RockSkin> maker;
+            readonly Dictionary<(int, int, int), Node> nodes = new Dictionary<(int, int, int), Node>();
             double midX, midZ;
-            readonly Vector4[] sides = new Vector4[4];   // where the scans' patches lie in the world
-            static readonly int SidesId = Shader.PropertyToID("_RockSides"), ZeroId = Shader.PropertyToID("_RockZero");
+            Vector4 grain;
             Vector3 offset, eye, askedAt;
-            Vector3 slow;       // the eye the levels are chosen by: it comes after the camera, so a quick flight does not jerk the forms
-            float zoom, slowZoom, next;
-            int layer, busy, ask;
-            bool told, all;
-            /// <summary>Everything wanted now is there.</summary>
-            public bool Ready => told && all && coming.Count == 0 && busy == 0;
+            int layer, ask, count;
+            bool told;
+            public bool Ready => told && coming.Count == 0;
+            /// <summary>The rocks are drawn: the ground under them may go down.</summary>
+            public bool Drawn => told && !Hidden;
 
-            public Shown(MapData map, Rock[] rocks, System.Func<RockSkin> fine)
+            public Shown(MapData map, Rock[] rocks)
             {
                 var shader = Resources.Load<Shader>("RockSkin");
                 if (shader == null) { Debug.LogWarning("[RockSkin] no RockSkin shader"); return; }
                 for (int k = 0; k < 3; k++)
-                    for (int l = 0; l < Levels; l++)
-                    {
-                        var mat = plain[k, l] = new Material(shader) { name = $"Rock skin {k} level {l} (runtime)", hideFlags = HideFlags.DontSave };
-                        mat.SetTexture("_Scan", Resources.Load<Texture2D>("RockScan/RockScan"));
-                        mat.SetTexture("_Grain", Resources.Load<Texture2D>("RockScan/RockGrain"));
-                        mat.SetVector("_RockTint", Tint[k]);
-                        mat.SetFloat("_Roll", Roll[k]);
-                        Core.LandDepth.Take(mat);
-                    }
-                Wear(map, rocks, fine);
+                {
+                    var mat = plain[k] = new Material(shader) { name = $"Rock skin {k} (runtime)", hideFlags = HideFlags.DontSave };
+                    mat.SetTexture("_Scan", Resources.Load<Texture2D>("RockScan/RockPatches"));
+                    mat.SetTexture("_Grain", Resources.Load<Texture2D>("RockScan/RockGrain"));
+                    mat.SetVector("_RockTint", Tint[k]);
+                    float a = Roll[k] * Mathf.Deg2Rad, c = Mathf.Cos(a), s = Mathf.Sin(a);
+                    mat.SetVector("_RockTurn", new Vector4((float)(c / Wide), (float)(s / Wide), (float)(-s / Tall), (float)(c / Tall)));
+                    mat.SetVector(LookId, new Vector4(Look[k].x, Look[k].y, Look[k].z, 0f));
+                    Core.LandDepth.Take(mat);
+                }
+                Wear(map, rocks);
             }
 
-            /// <summary>The first map, or the career's next window: the pieces that are the same stay as they are, the fine ones too.</summary>
-            public void Wear(MapData map, Rock[] rocks, System.Func<RockSkin> fine)
+            /// <summary>The first map, or the career's next window: the pieces that are the same stay as they are.</summary>
+            public void Wear(MapData map, Rock[] rocks)
             {
-                if (plain[0, 0] == null) return;
+                if (plain[0] == null) return;
                 double wasX = midX, wasZ = midZ;
                 (midX, midZ) = Middle(map);
-                var by = new Vector3((float)(wasX - midX), 0f, (float)(wasZ - midZ));
-                slow += by; askedAt += by; ask++;
-                var now = new Dictionary<(int, int, int, int), List<Rock>>();
+                askedAt += new Vector3((float)(wasX - midX), 0f, (float)(wasZ - midZ)); ask++;
+                var now = new Dictionary<(int, int, int), List<Rock>>();
                 foreach (var rock in rocks)
                 {
-                    var key = ((int)rock.kind, (int)rock.level, rock.x, rock.z);
+                    var key = ((int)rock.kind, rock.x, rock.z);
                     if (!now.TryGetValue(key, out var list)) now[key] = list = new List<Rock>();
                     list.Add(rock);
                 }
@@ -1478,75 +1390,50 @@ namespace SailingGame.World
                     for (int q = 0; q < of.Count; q++) if (!ReferenceEquals(of[q], node.of[q])) return false;
                     return true;
                 }
-                foreach (var key in new List<(int, int, int, int)>(nodes.Keys))
+                foreach (var key in new List<(int, int, int)>(nodes.Keys))
                 {
                     var node = nodes[key];
                     now.TryGetValue(key, out var of);
-                    for (int q = 0; q < 4; q++) if (node.level > 1) node.finer[q] = null;   // tied anew below
-                    if (Same(node, of)) { Place(node); foreach (var f in node.finer) if (f != null) Place(f); now.Remove(key); continue; }
+                    if (Same(node, of)) { Place(node); now.Remove(key); continue; }
                     Drop(node);
                     nodes.Remove(key);
                 }
-                Node At(int kind, int level, int x, int z)
+                foreach (var e in now)
                 {
-                    if (nodes.TryGetValue((kind, level, x, z), out var node)) return node;
-                    nodes[(kind, level, x, z)] = node = new Node { kind = kind, level = level, x = x, z = z };
+                    var node = nodes[e.Key] = new Node { kind = e.Key.Item1, x = e.Key.Item2, z = e.Key.Item3 };
                     Place(node);
-                    return node;
+                    foreach (var rock in e.Value) { node.of.Add(rock); count += rock.tris.Length / 3; coming.Enqueue((rock, node)); }
                 }
-                // the far ones first: they stand for the near ones not there yet
-                for (int level = Levels - 1; level > 0; level--)
-                    foreach (var e in now) if (e.Key.Item2 == level) foreach (var rock in e.Value) { var node = At(rock.kind, level, rock.x, rock.z); node.of.Add(rock); Take(rock, node); }
-                top.Clear(); middle.Clear();
-                foreach (var node in new List<Node>(nodes.Values))
-                {
-                    if (node.level == Levels - 1) { top.Add(node); continue; }
-                    middle.Add(node);
-                    var up = At(node.kind, node.level + 1, node.x >> 1, node.z >> 1);
-                    up.finer[(node.x & 1) + 2 * (node.z & 1)] = node;
-                    if (up.of.Count == 0 && !top.Contains(up)) top.Add(up);
-                }
-                var seen = new HashSet<Node>(top); top.Clear(); top.AddRange(seen);
-                maker = Task.Run(fine);
-                next = 0f;
 
-                // the patches of the scans, 46 × 17 m, by the shader's three sides: whole ones and the rest; the grain, 13 m
+                // where the scans' patches and the grain (13 m) lie in the world, by the shader's three sides
                 double X = midX, Z = midZ, U = 0.8 * X + 0.6 * Z, V = 0.8 * Z - 0.6 * X;
-                Vector4 Side(double u, double v) => new Vector4((float)(u - System.Math.Floor(u / 46.0) * 46.0), (float)(v - System.Math.Floor(v / 17.0) * 17.0), (float)System.Math.Floor(u / 46.0), (float)System.Math.Floor(v / 17.0));
+                for (int k = 0; k < 3; k++)
+                {
+                    var (u0, v0) = Patch(Z, 0.0, 0, k); var (u1, v1) = Patch(X, 0.0, 1, k); var (u2, v2) = Patch(U, V, 2, k);
+                    plain[k].SetVector("_RockSides", new Vector4((float)u0, (float)v0, (float)u1, (float)v1));
+                    plain[k].SetVector("_RockTop", new Vector4((float)u2, (float)v2, 0f, 0f));
+                }
                 float Grain(double u) => (float)(u / 13.0 - System.Math.Floor(u / 13.0));
-                sides[0] = Side(Z, 0.0); sides[1] = Side(X, 0.0); sides[2] = Side(U, V);
-                sides[3] = new Vector4(Grain(Z), Grain(X), Grain(U), Grain(V));
+                grain = new Vector4(Grain(Z), Grain(X), Grain(U), Grain(V));
             }
 
             void Place(Node node)
             {
-                double size = (double)Steps[node.level] * Sides[node.level] * 0.5;
+                const double size = (double)Step * Cells * 0.5;
                 node.at = new Vector3((float)(node.x * size - midX), 0f, (float)(node.z * size - midZ));
-            }
-
-            static Bounds Box(Node node) => new Bounds(node.box.center + node.at, node.box.size);
-
-            void Take(Rock rock, Node node)
-            {
-                node.waiting++;
-                count[rock.level] += rock.tris.Length / 3;
-                coming.Enqueue((rock, node));
             }
 
             static void Drop(Node node)
             {
-                if (node == null) return;
                 node.gone = true;
                 foreach (var m in node.meshes) Object.Destroy(m);
-                foreach (var f in node.finer) Drop(f);
             }
 
             public void Free()
             {
-                foreach (var node in top) Drop(node);
-                foreach (var node in middle) Drop(node);
-                top.Clear(); middle.Clear(); coming.Clear(); nodes.Clear();
-                for (int k = 0; k < 3; k++) for (int l = 0; l < Levels; l++) { if (plain[k, l] != null) Object.Destroy(plain[k, l]); plain[k, l] = null; }
+                foreach (var node in nodes.Values) Drop(node);
+                coming.Clear(); nodes.Clear();
+                for (int k = 0; k < 3; k++) { if (plain[k] != null) Object.Destroy(plain[k]); plain[k] = null; }
             }
 
             void Upload()
@@ -1556,7 +1443,7 @@ namespace SailingGame.World
                 {
                     var (rock, node) = coming.Dequeue();
                     if (node.gone) continue;
-                    var m = new Mesh { name = $"Rock {rock.kind} level {rock.level}", hideFlags = HideFlags.DontSave };
+                    var m = new Mesh { name = $"Rock {rock.kind}", hideFlags = HideFlags.DontSave };
                     m.SetVertexBufferParams(rock.v.Length, layout);
                     m.SetVertexBufferData(rock.v, 0, 0, rock.v.Length);
                     m.SetIndices(rock.tris, MeshTopology.Triangles, 0, false);
@@ -1564,92 +1451,29 @@ namespace SailingGame.World
                     if (node.meshes.Count == 0) node.box = m.bounds; else node.box.Encapsulate(m.bounds);
                     m.UploadMeshData(true);
                     node.meshes.Add(m); node.tops.AddRange(rock.tops); node.square = rock.square; node.asked = -1;
-                    node.waiting--;
                 }
                 if (coming.Count > 0 || told) return;
                 told = true;
-                Debug.Log($"[RockSkin] #371 the far rocks are there at {Time.realtimeSinceStartup:0.0} s: {count[1]} + {count[2]} triangles, {middle.Count} + {top.Count} pieces");
-            }
-
-            /// <summary>The fine pieces near the camera are made, the nearest first, two tiles at a time; the far ones let go.</summary>
-            void Gather()
-            {
-                for (int w = working.Count - 1; w >= 0; w--)
-                {
-                    var node = working[w];
-                    if (!node.making.IsCompleted) continue;
-                    working.RemoveAt(w);
-                    busy--;
-                    if (node.gone) continue;
-                    if (node.making.IsFaulted) Debug.LogException(node.making.Exception);
-                    else foreach (var rock in node.making.Result)
-                    {
-                        ref var f = ref node.finer[(rock.x & 1) + 2 * (rock.z & 1)];
-                        if (f == null) { f = new Node { kind = rock.kind, level = 0, x = rock.x, z = rock.z }; Place(f); }
-                        Take(rock, f);
-                    }
-                    node.making = null; node.done = true; node.grown = 0f;
-                }
-                if (Time.unscaledTime < next || !told || !maker.IsCompleted) return;
-                if (maker.IsFaulted) { Debug.LogException(maker.Exception); next = float.MaxValue; return; }
-                next = Time.unscaledTime + 0.2f;
-                var skin = maker.Result;
-                if (skin == null) { next = float.MaxValue; return; }
-                float reach = Bench ? 1e6f : Near * 1.08f + 450f;   // made before it is seen
-                float Way(Node n) => Mathf.Sqrt(Box(n).SqrDistance(eye)) * Mathf.Min(1f, zoom);
-                while (busy < (Bench ? 4 : 2))
-                {
-                    Node best = null; float least = reach;
-                    foreach (var node in middle) { if (node.done || node.making != null || node.meshes.Count == 0) continue; float way = Way(node); if (way < least) { least = way; best = node; } }
-                    all = best == null;
-                    if (all) break;
-                    busy++;
-                    int kind = best.kind, x = best.x, z = best.z;
-                    bool hurry = Bench;
-                    best.making = Task.Run(() => { if (!hurry) MapThreads.InBackground(); return skin.Tile(kind, x, z); });
-                    working.Add(best);
-                }
-                if (Bench) return;
-                bool any = false;
-                foreach (var node in middle)
-                {
-                    if (!node.done || Way(node) < 1.5f * reach) continue;
-                    bool waits = false;
-                    foreach (var f in node.finer) waits |= f != null && f.waiting > 0;
-                    if (waits) continue;
-                    for (int q = 0; q < 4; q++) { Drop(node.finer[q]); node.finer[q] = null; }
-                    node.done = false; any = true;
-                }
-                if (any) { var at = new Vector2(eye.x, eye.z); float to = 2f * (reach + skin.TileSize); skin.Forget(p => (p - at).sqrMagnitude > to * to); }
+                Debug.Log($"[RockSkin] #371 the rocks are there at {Time.realtimeSinceStartup:0.0} s: {count} triangles, {nodes.Count} pieces");
             }
 
             public void Draw(Vector3 offset, int layer, IslandFlora hills)
             {
-                if (plain[0, 0] == null) return;
+                if (plain[0] == null) return;
                 var cam = Camera.main;
                 if (cam == null) return;
                 this.offset = offset; this.layer = layer; eye = cam.transform.position - offset;
-                zoom = Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad) / Mathf.Tan(30f * Mathf.Deg2Rad);   // a spyglass brings them near
-                float follow = slowZoom == 0f || (eye - slow).sqrMagnitude > 2000f * 2000f ? 1f : 1f - Mathf.Exp(-Time.unscaledDeltaTime / Lag);
-                slow = Vector3.Lerp(slow, eye, follow); slowZoom = Mathf.Lerp(slowZoom, zoom, follow);
-                Gather();
                 if (coming.Count > 0 || !told) Upload();
                 if (Hidden) return;
-                this.hills = HideBehind ? hills : null;
+                this.hills = hills;
                 // what the hills hide is good for a few metres of the camera's way
                 int mark = hills != null ? hills.HillsMark : 0;
                 if (mark != askedMark || (eye - askedAt).sqrMagnitude > HillStep * HillStep) { askedMark = mark; askedAt = eye; ask++; }
-                Shader.SetGlobalVectorArray(SidesId, sides);
+                Shader.SetGlobalVector(GrainId, grain);
                 Shader.SetGlobalVector(ZeroId, offset);
-                Shader.SetGlobalVector(EyeId, new Vector4(slow.x + offset.x, slow.y + offset.y, slow.z + offset.z, slowZoom));
-                for (int k = 0; k < 3; k++) for (int l = 0; l < Levels; l++)
-                    {
-                        plain[k, l].SetVector(MorphId, Morph(l, 0f));
-                        plain[k, l].SetVector(LookId, new Vector4(Look[k].x, Look[k].y, Look[k].z, 0f));
-                    }
-                foreach (var node in top) Show(node, Levels - 1, 1f);
+                foreach (var node in nodes.Values) Submit(node);
             }
-            const float HillStep = 4f, Lag = 1f, Grow = 4f;   // m, s, s
+            const float HillStep = 4f;   // m
             IslandFlora hills;
             int askedMark;
 
@@ -1664,44 +1488,11 @@ namespace SailingGame.World
                 return node.behind;
             }
 
-            /// <summary>Where the level begins to slide onto the coarser skin, 1 / over how many m, and how far it is on it in any case. It lies
-            /// on it a little before the coarser one takes its place: the corners go somewhat out of its bounds.</summary>
-            static Vector4 Morph(int level, float least)
-            {
-                if (level == Levels - 1) return default;
-                float to = level == 0 ? Near : Far;
-                return new Vector4(0.35f * to, 1f / (0.61f * to), least, 0f);
-            }
-
-            static bool Whole(Node node)
-            {
-                if (node.level == 1 && !node.done) return false;
-                bool any = false;
-                foreach (var f in node.finer) { if (f == null) continue; if (f.waiting > 0) return false; any = true; }
-                return any;
-            }
-
-            /// <summary>The node or its finer ones: where one takes the other's place they are the same (<see cref="Onto"/>).</summary>
-            void Show(Node node, int level, float grown)
-            {
-                if (level > 0 && !Whole(node)) node.grown = 0f;
-                else if (level > 0 && (node.meshes.Count == 0 || Mathf.Sqrt(Box(node).SqrDistance(slow)) * slowZoom < (level == 1 ? Near : Far)))
-                {
-                    // just made: slowly out of the coarser skin
-                    node.grown = Mathf.MoveTowards(node.grown, 1f, Time.unscaledDeltaTime / Grow);
-                    foreach (var f in node.finer) if (f != null) Show(f, level - 1, level == 1 ? node.grown : 1f);
-                    return;
-                }
-                if (node.meshes.Count == 0) return;
-                if (BehindHill(node)) return;
-                var rp = new RenderParams(plain[node.kind, level]) { layer = layer, receiveShadows = true, shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off };
-                if (grown < 1f) { block.SetVector(MorphId, Morph(level, 1f - Mathf.SmoothStep(0f, 1f, grown))); rp.matProps = block; }
-                Submit(node, rp);
-            }
-
             // the camera's frustum leaves pieces out by the bounds
-            void Submit(Node node, RenderParams rp)
+            void Submit(Node node)
             {
+                if (node.meshes.Count == 0 || BehindHill(node)) return;
+                var rp = new RenderParams(plain[node.kind]) { layer = layer, receiveShadows = true, shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off };
                 rp.worldBounds = new Bounds(node.box.center + node.at + offset, node.box.size);
                 var at = Matrix4x4.Translate(node.at + offset);
                 foreach (var mesh in node.meshes) Graphics.RenderMesh(rp, mesh, 0, at);
@@ -1710,9 +1501,6 @@ namespace SailingGame.World
 
         /// <summary>For the measure: without the new rock.</summary>
         public static bool Hidden;
-        /// <summary>The finest skin to so many m, the middle one to so many (the user's, 2026-12-29); what a hill hides is not drawn.</summary>
-        public static float Near = 150f, Far = 600f;
-        public static bool HideBehind = true;
         /// <summary>By the rock (the user's, 2026-12-29): how dark the hollows are, the contrast of the rock's own colour, all its light. They
         /// stand for the shadow map, which the rocks neither take nor cast into.</summary>
         static readonly Vector3[] Look = { new Vector3(0.7f, 1f, 1f), new Vector3(0.7f, 1f, 0.7f), new Vector3(0.7f, 0.9f, 0.7f) };

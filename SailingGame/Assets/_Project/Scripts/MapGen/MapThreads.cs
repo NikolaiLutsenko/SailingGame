@@ -39,6 +39,48 @@ namespace SailingGame.MapGen
         /// <summary>The same with options of its own, which no hurry changes; their cores may be changed as it goes.</summary>
         public static void InBackground(ParallelOptions own) => background.Value = own;
 
+        /// <summary>A loop of few long steps, each taken by the next free thread. The cores are counted again at every step: a loop begun
+        /// ahead on <see cref="Few"/> takes all of them as soon as someone waits (Parallel.For asks only as it begins).</summary>
+        public static void OneByOne(int count, Action<int> step)
+        {
+            int next = -1, at = 0;
+            bool failed = false;
+            var helpers = new System.Collections.Generic.List<Task>();
+            void Work(bool own)
+            {
+                try
+                {
+                    while (!Volatile.Read(ref failed))
+                    {
+                        var now = Options;
+                        now.CancellationToken.ThrowIfCancellationRequested();
+                        int cores = now.MaxDegreeOfParallelism > 0 ? now.MaxDegreeOfParallelism : Environment.ProcessorCount;
+                        lock (helpers)
+                        {
+                            if (!own && at >= cores) return;   // fewer now; the loop's own thread stays to the end
+                            while (at + 1 < cores && next + 1 + at < count - 1) { at++; helpers.Add(Task.Run(() => Work(false))); }
+                        }
+                        int q = Interlocked.Increment(ref next);
+                        if (q >= count) return;
+                        step(q);
+                    }
+                }
+                catch { Volatile.Write(ref failed, true); throw; }
+                finally { if (!own) lock (helpers) at--; }
+            }
+            try { Work(true); }
+            finally
+            {
+                // no helper is added once the steps are out
+                for (int k = 0; ; k++)
+                {
+                    Task t;
+                    lock (helpers) { if (k >= helpers.Count) break; t = helpers[k]; }
+                    t.Wait();
+                }
+            }
+        }
+
         /// <summary>Someone waits for a map: for the next <see cref="HurrySeconds"/> its loops take every core.</summary>
         public static void Hurry() =>
             Interlocked.Exchange(ref hurryUntil, Stopwatch.GetTimestamp() + (long)(HurrySeconds * Stopwatch.Frequency));

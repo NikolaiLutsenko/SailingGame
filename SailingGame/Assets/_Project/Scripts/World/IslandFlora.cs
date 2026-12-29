@@ -571,6 +571,7 @@ namespace SailingGame.World
                     Vector2? PutAt(int proto, float x, float z, float scale, float sink, float tilt, float peakR = 2.5f, byte share = 0)
                     {
                         if (detail != null && detail.Pointed(x, z, peakR, 0.6f * peakR)) return null;
+                        if (OnRock(x, z)) return null;
                         float y = detail != null ? detail.Drawn(x, z) : m.Sample(x, z);
                         rl.Add(new Instance
                         {
@@ -578,6 +579,16 @@ namespace SailingGame.World
                             tiltX = rng.Range(-tilt, tilt), tiltZ = rng.Range(-tilt, tilt), scale = scale, share = share,
                         });
                         return new Vector2(x, z);
+                    }
+                    // #371 (the user): nothing grows on the rocks: there the rocks' meshes lie over the ground (RockSkin.Covered)
+                    bool OnRock(float px, float pz)
+                    {
+                        float fx = (px - m.origin) / cell, fz = (pz - m.origin) / cell;
+                        int ii = Mathf.Clamp((int)fx, 0, res - 2), jj = Mathf.Clamp((int)fz, 0, res - 2);
+                        float tx = Mathf.Clamp01(fx - ii), tz = Mathf.Clamp01(fz - jj);
+                        float S(int q) => (Biome)m.biome[q] == Biome.Rock || (Biome)m.biome[q] == Biome.Cliff ? 1f : 0f;
+                        int q0 = jj * res + ii;
+                        return (S(q0) * (1f - tx) + S(q0 + 1) * tx) * (1f - tz) + (S(q0 + res) * (1f - tx) + S(q0 + res + 1) * tx) * tz > 0.5f;
                     }
                     // how much of the ground at (px, pz) is beach: the four cells round it, bilinear (the terrain's weights
                     // blend the same way, so a palm in a "grass" cell can stand on sand)
@@ -853,28 +864,6 @@ namespace SailingGame.World
                         });
                         rd.rocks++;
                     }
-                    // the shapes each rock breaks into: basalt columns and slabs, karst walls and spires, sandstone blocks
-                    // M19.16 (the user: green on every ledge, as on the references): undergrowth where the detailed
-                    // ground of a rock wall is a bench (TerrainDetail ledges), not a riser — the shader greens the same
-                    // benches (IslandTerrain.shader, _Ledge)
-                    void LedgePlants(int tries, float chance)
-                    {
-                        for (int t = 0; t < tries; t++)
-                        {
-                            if (!rng.Chance(chance * s.bush)) continue;
-                            float x = x0 + rng.Range(-0.5f, 0.5f) * cell, z = z0 + rng.Range(-0.5f, 0.5f) * cell;
-                            const float e = 1.5f;
-                            float y = G(x, z);
-                            float sx = (G(x + e, z) - G(x - e, z)) / (2f * e), sz = (G(x, z + e) - G(x, z - e)) / (2f * e);
-                            if (sx * sx + sz * sz > 0.7f * 0.7f || y < 3f) continue;   // ≈ 35°: the risers stay bare
-                            rl.Add(new Instance
-                            {
-                                proto = (ushort)(BushBase + rng.Range(0, Variants)), x = x, y = y - 0.2f, z = z, yaw = rng.Range(0f, 360f),
-                                tiltX = rng.Range(-6f, 6f), tiltZ = rng.Range(-6f, 6f), scale = Spread(ref rng, 0.45f, 1.6f),
-                            });
-                            rd.bushes++;
-                        }
-                    }
 
                     // M19.24 (PLAN_TerrainAAA 10.5; the user: "reefs not only a texture but a volume model, a little above
                     // the water and under it as you sail up"): coral masses on the reef cells — 1–4 round one spot, heads,
@@ -971,28 +960,8 @@ namespace SailingGame.World
                             StoneGroup(hk < 2.5f ? 0.035f : 0.015f, 1.6f);
                             break;
                         case Biome.Rock:
-                            // #371 (the user): no stones and no spires on the rocks
-                            // M19.16 (the user: "you made separate stone objects and just set them into our gentle low-poly
-                            // rocks"): no cliff masses on land any more — the terrain's own relief (TerrainDetail: plates,
-                            // ledges, buttresses) is the rock
-                            Bush(0.12f);   // M19.13: no trees on bare rock (a lone green tree on grey stone stood out)
-                            LedgePlants(3, 0.35f);
-                            break;
                         case Biome.Cliff:
-                            // Not on the walls themselves (steeper than ≈ 56°): there the blocks stuck out of the karst
-                            // towers' faces like eggs; the terrain shader textures walls from the side now (2026-12-09)
-                            // 2026-12-09 (§8): the round big boulders (eggs on the karst walls) gave way to cliff masses
-                            // turned to the slope: on the walls they cover the heightmap's smooth face with broken rock
-                            // scale 7–18 (≈ 20–50 m wide, 1.5–3 cells): a wall's pieces overlap into one face
-                            // v11: only from slope 1.25 (≈ 51°), fully from 2 — the cliff biome starts at 1.1 and the
-                            // smooth cones of small islets got a crust of blocks
-                            // M19.15 (the user: the joints of masses and wall "still show — or make the terrain that shape
-                            // at once"): a third of the masses; the wall's own relief (TerrainDetail: buttresses and
-                            // gullies) carries the broken face
-                            // M19.16: none at all now (see Biome.Rock) — the masses stood out of the walls like
-                            // separate objects; the walls carry ledges and plates of their own, with green on the benches
-                            LedgePlants(3, 0.3f);
-                            break;
+                            break;   // #371 (the user): no stones, no spires, no plants on the rocks: they are meshes of their own (RockSkin)
                         default:
                             if (b == Biome.Reef) Coral();
                             // brown stones in the surf off any shore, just under the water (2026-12-09)
