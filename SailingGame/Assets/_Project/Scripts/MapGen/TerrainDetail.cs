@@ -176,22 +176,32 @@ namespace SailingGame.MapGen
         {
             int nz = a.GetLength(0), nx = a.GetLength(1), cut = 0;
             if (nz < 3 || nx < 3) return 0;
-            var prev = new float[nx];
-            var cur = new float[nx];
-            for (int x = 0; x < nx; x++) { prev[x] = a[0, x]; cur[x] = a[1, x]; }
-            for (int z = 1; z < nz - 1; z++)
+            // by bands of rows side by side (#375); the row before a band and the one after it are taken before anything is cut
+            const int Band = 128;
+            int bands = (nz - 2 + Band - 1) / Band;
+            var before = new float[bands][];
+            var after = new float[bands][];
+            float[] Row(int z) { var r = new float[nx]; for (int x = 0; x < nx; x++) r[x] = a[z, x]; return r; }
+            for (int b = 0; b < bands; b++) { before[b] = Row(b * Band); after[b] = Row(Math.Min(nz - 1, (b + 1) * Band + 1)); }
+            System.Threading.Tasks.Parallel.For(0, bands, MapThreads.Options, b =>
             {
-                for (int x = 1; x < nx - 1; x++)
+                int first = b * Band + 1, end = Math.Min(nz - 1, first + Band), here = 0;
+                float[] prev = before[b], cur = Row(first), next = new float[nx];
+                for (int z = first; z < end; z++)
                 {
-                    float v = cur[x];
-                    if (v <= floor) continue;
-                    float mx = Math.Max(Math.Max(Math.Max(prev[x - 1], prev[x]), Math.Max(prev[x + 1], cur[x - 1])),
-                                        Math.Max(Math.Max(cur[x + 1], a[z + 1, x - 1]), Math.Max(a[z + 1, x], a[z + 1, x + 1])));
-                    if (v - mx > rise) { a[z, x] = mx + rise; cut++; }
+                    if (z + 1 == end) next = after[b]; else for (int x = 0; x < nx; x++) next[x] = a[z + 1, x];
+                    for (int x = 1; x < nx - 1; x++)
+                    {
+                        float v = cur[x];
+                        if (v <= floor) continue;
+                        float mx = Math.Max(Math.Max(Math.Max(prev[x - 1], prev[x]), Math.Max(prev[x + 1], cur[x - 1])),
+                                            Math.Max(Math.Max(cur[x + 1], next[x - 1]), Math.Max(next[x], next[x + 1])));
+                        if (v - mx > rise) { a[z, x] = mx + rise; here++; }
+                    }
+                    var t = prev; prev = cur; cur = next; next = t;
                 }
-                var t = prev; prev = cur; cur = t;
-                for (int x = 0; x < nx; x++) cur[x] = a[z + 1, x];
-            }
+                System.Threading.Interlocked.Add(ref cut, here);
+            });
             return cut;
         }
 

@@ -27,6 +27,9 @@ namespace SailingGame.MapGen
         public byte[] biome;            // resolution², see Biome
         /// <summary>v14: how deep the scree fill is at each cell, 0…1 over 6 m (Talus); null before v14.</summary>
         public float[] talus;
+        /// <summary>#375, in the career's world: the river courses (IslandFlora.ChannelMap) by the whole island's waters, laid into every
+        /// window with its ground; null: made from this map.</summary>
+        public float[] channel;
         public List<Island> islands = new List<Island>();
         public float generationSeconds;
         /// <summary>The northern map (M21): ice instead of islands; null on an island map.</summary>

@@ -100,7 +100,7 @@ namespace SailingGame.World
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
-        static void Load()
+        internal static void Load()
         {
             if (Core.Looks.Off) return;
             var file = Resources.Load<TextAsset>("RockScan/RockPatchesRelief");
@@ -147,6 +147,21 @@ namespace SailingGame.World
                 list.Add(r);
             }
             foreach (var t in tiles) kept.TryAdd(t.Key, t.Value);
+        }
+
+        static ulong WorldOf(MapData map) => MapHash.Hash((ulong)(uint)map.seed, 0x371UL);
+
+        // the store on the disk (WorldTiles)
+        internal const float TileSide = Step * Cells;   // m
+        internal static void ForgetAll() => kept.Clear();
+        internal static bool Wanted(MapData map, int kind, int x, int z) => Whole(map, x, z) && !kept.ContainsKey((WorldOf(map), kind, x, z));
+        internal static void Put(MapData map, int kind, int x, int z, List<Rock> rocks) => kept.TryAdd((WorldOf(map), kind, x, z), rocks);
+        internal static List<(int kind, int x, int z, List<Rock> rocks)> Kept(MapData map)
+        {
+            var all = new List<(int, int, int, List<Rock>)>();
+            ulong world = WorldOf(map);
+            foreach (var t in kept) if (t.Key.world == world && Whole(map, t.Key.x, t.Key.z)) all.Add((t.Key.kind, t.Key.x, t.Key.z, t.Value));
+            return all;
         }
 
         /// <summary>All a tile is made of lies in the window, and none of it by the edge, where the land sinks.</summary>

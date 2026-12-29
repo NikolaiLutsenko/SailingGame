@@ -11,6 +11,29 @@ namespace SailingGame.EditorTools
     /// </summary>
     public static class PlaceCacheCheck
     {
+        /// <summary>The same land from two windows compared, layer by layer (#375).</summary>
+        [MenuItem("SailingGame/Check Career Seams")]
+        public static void Seams()
+        {
+            string dir = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Temp", "PlaceSeams");
+            Directory.CreateDirectory(dir);
+            Debug.Log("[PlaceSeams] " + IslandMap.PlaceSeams(1, dir));
+            Directory.Delete(dir, true);
+            if (Application.isBatchMode) EditorApplication.Exit(0);
+        }
+
+        /// <summary>A window of kept tiles against the same one made whole (#375).</summary>
+        [MenuItem("SailingGame/Check Career Tiles")]
+        public static void Tiles()
+        {
+            string dir = Path.Combine(Path.GetDirectoryName(Application.dataPath), "Temp", "PlaceTiles");
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            Directory.CreateDirectory(dir);
+            Debug.Log("[PlaceTiles] " + IslandMap.PlaceTiles(1, dir));
+            Directory.Delete(dir, true);
+            if (Application.isBatchMode) EditorApplication.Exit(0);
+        }
+
         [MenuItem("SailingGame/Check Career Places")]
         public static void Run()
         {

@@ -31,7 +31,7 @@ namespace SailingGame.World
         /// <summary>Folder of the game's map files (QuickStart/maps beside the game); null = no cache.</summary>
         public static string GameCacheDir;
 
-        const int GameCacheFormat = 1;
+        const int GameCacheFormat = 2;   // 2: a window of the world is kept lean (IslandMap.Lean.cs)
         static readonly byte[] GameMagic = Encoding.ASCII.GetBytes("SGMAPG\r\n");
 
         /// <summary>The file for this map, or null when the cache is off. Main thread (JsonUtility).</summary>
@@ -109,7 +109,7 @@ namespace SailingGame.World
                 try
                 {
                     Debug.Log($"[Map] seed {seed}: cache {WriteGameCache(path, seed, b)}");
-                    if (placesDir != null && Path.GetDirectoryName(path) == placesDir) TrimPlaces(placesDir, PlacesLimit);
+                    if (placesDir != null && Path.GetDirectoryName(path) == placesDir) TrimPlaces(placesDir);
                 }
                 catch (Exception e) { Debug.LogWarning($"[Map] seed {seed}: cache not written: {e.GetType().Name}: {e.Message}"); }
             });
@@ -126,8 +126,10 @@ namespace SailingGame.World
             var t = Stopwatch.StartNew();
             var fields = GameFields;
             var chunks = new byte[fields.Length][];
+            bool lean = Lean(b);
             Parallel.For(0, fields.Length, SailingGame.MapGen.MapThreads.Options, i =>
             {
+                if (lean && LeanWrite(b, fields[i].Name, out chunks[i])) return;
                 using (var ms = new MemoryStream())
                 {
                     using (var z = new DeflateStream(ms, System.IO.Compression.CompressionLevel.Fastest, true))
@@ -183,10 +185,12 @@ namespace SailingGame.World
                 if (pos != all.Length) return null;
             }
             var values = new object[fields.Length];
+            var leanAt = new List<int>();   // read after the rest: they are made from it
             bool ok = true;
             Parallel.For(0, fields.Length, SailingGame.MapGen.MapThreads.Options, i =>
             {
                 if (Fnv(all, at[i], len[i]) != hash[i]) { ok = false; return; }
+                if (IsLean(all, at[i], len[i])) { lock (leanAt) leanAt.Add(i); return; }
                 using (var z = new DeflateStream(new MemoryStream(all, at[i], len[i], false), CompressionMode.Decompress))
                 using (var r = new BinaryReader(new BufferedStream(z, 1 << 20)))
                     values[i] = MapBlob.Read(r, fields[i].FieldType);
@@ -194,6 +198,7 @@ namespace SailingGame.World
             if (!ok) return null;
             var b = new Built();
             for (int i = 0; i < fields.Length; i++) fields[i].SetValue(b, values[i]);
+            if (leanAt.Count > 0) LeanRead(b, all, leanAt.ConvertAll(i => (fields[i].Name, at[i], len[i])));
             if (b.map == null || (ownSeed && b.map.seed != seed)) return null;
             return b;
         }

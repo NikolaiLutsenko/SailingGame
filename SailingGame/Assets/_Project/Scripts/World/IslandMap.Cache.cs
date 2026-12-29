@@ -238,7 +238,7 @@ namespace SailingGame.World
         }
 
         /// <summary>FNV-1a, 64 bits (count −1 = to the end).</summary>
-        static ulong Fnv(byte[] data, int from, int count)
+        internal static ulong Fnv(byte[] data, int from, int count)
         {
             ulong h = 14695981039346656037UL;
             int end = count < 0 ? data.Length : from + count;

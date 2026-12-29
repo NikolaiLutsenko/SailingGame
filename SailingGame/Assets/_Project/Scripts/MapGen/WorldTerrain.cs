@@ -33,8 +33,16 @@ namespace SailingGame.MapGen
         /// <summary>An island comes into a square if its coast is within this of it, m: its shallows show in the water.</summary>
         const float NearCoast = 600f;
         /// <summary>Cells over which land goes under water at the square's rim: past it the sea shader repeats the last texel.</summary>
-        const int Rim = 10;
+        internal const int Rim = 10;
         const float RimDepth = 20f;   // m
+        /// <summary>#375: the world is kept by tiles of so many cells a side, a sixteenth of a square's; every square lies on them.</summary>
+        public const int TileNodes = 39;
+
+        /// <summary>The highest a point of height <paramref name="h"/> may stand at a square's rim, <paramref name="share"/> 0 at its edge … 1 where the rim ends.</summary>
+        internal static float Sunk(float h, float share) => h > 0f ? h * share - RimDepth * (1f - share) : -RimDepth * (1f - share);
+
+        /// <summary>A square's middle on the tiles' lattice.</summary>
+        public static int OnTiles(int node) => (int)Math.Round(node / (double)TileNodes) * TileNodes;
 
         /// <summary>Step of the world's lattice, m.</summary>
         public static float Cell(MapGenSettings s) => s.cellSize * s.worldScale;
@@ -53,13 +61,13 @@ namespace SailingGame.MapGen
         public static WorldPlace PlaceFor(WorldData w, int island, float x, float z, MapGenSettings s)
         {
             Bounds(w.islands[island], out float x0, out float x1, out float z0, out float z1);
-            return new WorldPlace(island, Node(Middle(x0, x1, x), s), Node(Middle(z0, z1, z), s));
+            return new WorldPlace(island, OnTiles(Node(Middle(x0, x1, x), s)), OnTiles(Node(Middle(z0, z1, z), s)));
         }
 
         /// <summary>The square for a ship far from any island: about her, by the same steps.</summary>
         public static WorldPlace PlaceAtSea(WorldData w, float x, float z, MapGenSettings s) => new WorldPlace(
             Math.Max(0, Nearest(w, x, z, 1e6f)),
-            Node((float)Math.Round(x / PlaceStep) * PlaceStep, s), Node((float)Math.Round(z / PlaceStep) * PlaceStep, s));
+            OnTiles(Node((float)Math.Round(x / PlaceStep) * PlaceStep, s)), OnTiles(Node((float)Math.Round(z / PlaceStep) * PlaceStep, s)));
 
         /// <summary>The island whose coast is nearest to the point; −1: none within <paramref name="within"/> m.</summary>
         public static int Nearest(WorldData w, float x, float z, float within)
@@ -129,8 +137,13 @@ namespace SailingGame.MapGen
             isl.homeTheme = p.theme;
             float half = Math.Max(isl.BoundRadius + Skirt, isl.HasSubmerged ? isl.SubmergedReach(s.seabedDepth + s.seabedVariation) : 0f);
             var own = s.ForIsland(2f * (float)Math.Ceiling(half / s.cellSize) * s.cellSize, Smallest(p, s));
-            return ArchipelagoGenerator.GenerateIsland(isl, p.theme, isl.homeSeed, p.windAng, own, SeabedSeed(w),
-                                                       Node(p.x, s) * s.cellSize, Node(p.z, s) * s.cellSize);
+            var map = ArchipelagoGenerator.GenerateIsland(isl, p.theme, isl.homeSeed, p.windAng, own, SeabedSeed(w),
+                                                          Node(p.x, s) * s.cellSize, Node(p.z, s) * s.cellSize);
+            // Compose gives all of its land to the one island
+            float top = 0f;
+            for (int k = 0; k < map.height.Length; k++) if (map.owner[k] >= 0 && map.height[k] > top) top = map.height[k];
+            foreach (var made in map.islands) made.top = top;
+            return map;
         }
 
         /// <summary>The smallest piece of land kept, units²: whatever the outline shows has to stay (its grid measures the
@@ -170,6 +183,7 @@ namespace SailingGame.MapGen
             var h = map.height = new float[n];
             var owner = map.owner = new int[n];
             map.talus = new float[n];
+            map.channel = new float[n];
             ulong sb = MapHash.Hash(SeabedSeed(w), MapStream.Seabed, 0), sb2 = MapHash.Hash(SeabedSeed(w), MapStream.Seabed, 1);
             System.Threading.Tasks.Parallel.For(0, res, MapThreads.Options, j =>
             {
@@ -193,7 +207,7 @@ namespace SailingGame.MapGen
                     {
                         int k = j * res + i, q = (j - dj) * tr + i - di;
                         if (t.height[q] <= h[k]) continue;
-                        h[k] = t.height[q]; map.biome[k] = t.biome[q]; map.talus[k] = t.talus[q];
+                        h[k] = t.height[q]; map.biome[k] = t.biome[q]; map.talus[k] = t.talus[q]; map.channel[k] = t.channel != null ? t.channel[q] : 0f;
                         owner[k] = t.owner[q] >= 0 ? own : -1;
                     }
                 foreach (var isl in t.islands)
@@ -212,7 +226,7 @@ namespace SailingGame.MapGen
                 {
                     int edge = Math.Min(Math.Min(i, j), Math.Min(res - 1 - i, res - 1 - j)), k = j * res + i;
                     if (edge >= Rim) continue;
-                    float share = edge / (float)Rim, most = h[k] > 0f ? h[k] * share - RimDepth * (1f - share) : -RimDepth * (1f - share);
+                    float share = edge / (float)Rim, most = Sunk(h[k], share);
                     if (h[k] <= most) continue;
                     if (h[k] >= 0f && most < 0f) { map.biome[k] = (byte)Biome.SeabedRock; owner[k] = -1; }
                     h[k] = most;

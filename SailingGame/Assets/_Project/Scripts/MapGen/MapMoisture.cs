@@ -50,6 +50,7 @@ namespace SailingGame.MapGen
                 int o = m.owner[k];
                 if (o >= 0 && m.height[k] > top[o]) top[o] = m.height[k];
             }
+            for (int o = 0; o < top.Length; o++) if (m.islands[o].top > 0f) top[o] = m.islands[o].top;
             var wx = new float[m.islands.Count];
             var wz = new float[m.islands.Count];
             for (int o = 0; o < wx.Length; o++)

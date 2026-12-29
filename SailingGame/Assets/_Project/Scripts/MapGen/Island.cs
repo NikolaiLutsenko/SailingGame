@@ -63,6 +63,9 @@ namespace SailingGame.MapGen
         public float radius;            // semi-major axis, m
         public float aspect;            // minor / major
         public float angle;             // rotation, rad
+        /// <summary>#375, in the career's world: its highest ground as the terrain has it, m, the whole island's, whatever part of it
+        /// a window holds (WorldTerrain.MakeIsland); 0: not known, taken from the map.</summary>
+        public float top;
         public float peak;              // highest point, m (≤ 0: submerged, = depth of the top; atoll: islet height)
         public float exponent;          // dome profile: < 1 rounded, > 1 peaked
         public float ridgeAmount;       // 0…1: how much ridged noise carves peaks and valleys

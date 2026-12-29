@@ -14,11 +14,12 @@ namespace SailingGame.World
     /// The career's islands as the battle's map (MECHANICS.md M22.8, #305): a <see cref="WorldPlace"/> made on the worker
     /// from the passports, instead of a map of a seed. Two kinds of files are kept beside the saves, in the form of the
     /// game's map cache (IslandMap.GameCache.cs): the finished square, and each island by itself, which other squares hold
-    /// too. Together at most <see cref="PlacesLimit"/>; the ones not used longest go first.
+    /// too. Each kind has a limit of its own (<see cref="PlacesLimit"/>, <see cref="IslandsLimit"/>): the files of another
+    /// version of the map's code go first, then the ones not used longest.
     /// </summary>
     public partial class IslandMap
     {
-        public const long PlacesLimit = 2L << 30;   // the user's: 2 GB, about 28 places
+        public const long PlacesLimit = 2L << 30, IslandsLimit = 1L << 30, TilesLimit = 3L << 30;   // the user's: 6 GB in all. A window ≈ 35 MB, an island ≈ 1 MB (368 in a world)
 
         /// <summary>The files' folder, one for all the copies of the game on the machine. First asked on the main thread (StartPlace).</summary>
         static string PlacesDir => placesDir ??= Path.GetFullPath(Path.Combine(Application.persistentDataPath, "Career", "Places"));   // whole: compared with the files' own (PlaceUsed)
@@ -196,6 +197,17 @@ namespace SailingGame.World
             float done = 0f, all = WorldTerrain.IslandsIn(world, place, st).Count;
             float mx = WorldTerrain.X(place, st), mz = WorldTerrain.Z(place, st);
             var districts = new List<HarborDistrict>();
+            // #375: what is kept of it on the disk
+            WorldTiles store = null;
+            WorldTiles.Window kept = null;
+            int tileX = place.nodeX / WorldTerrain.TileNodes - WorldTiles.Across / 2, tileZ = place.nodeZ / WorldTerrain.TileNodes - WorldTiles.Across / 2;
+            if (key != null && dir != null && !channel.HasValue && district == null && ports != null && fs.HasValue && UseTiles
+                && hr == WorldTiles.Across * WorldTiles.Fine + 1 && ar == WorldTiles.Across * WorldTiles.Soil
+                && WorldTerrain.OnTiles(place.nodeX) == place.nodeX && WorldTerrain.OnTiles(place.nodeZ) == place.nodeZ)
+            {
+                store = WorldTiles.Of(dir, TilesOf(key, world));
+                known = known != null ? new Dictionary<int, HarborDistrict>(known) : new Dictionary<int, HarborDistrict>();
+            }
             Action<MapData, float[,], float, float> grade = null;
             if (district != null)
                 grade = (map, heights, min, span) => district.GradeTerrain(map, heights, min, span, mx, mz);
@@ -212,12 +224,13 @@ namespace SailingGame.World
                         return Mathf.Lerp(Mathf.Lerp(Grid(i, j), Grid(i + 1, j), u - i),
                                           Mathf.Lerp(Grid(i, j + 1), Grid(i + 1, j + 1), u - i), v - j);
                     }
+                    bool Dug(int z, int x) => kept != null && kept.Has(z, x);
                     bool Safe(HarborDistrict plan) => plan.CanGrade(mx, mz, map.origin, step, res, Grid);
                     foreach (var port in ports)
                     {
                         if (known != null && known.TryGetValue(port.id, out var stands))   // built already in the window she comes from
                         {
-                            stands.GradeTerrain(map, heights, min, span, mx, mz);
+                            stands.GradeTerrain(map, heights, min, span, mx, mz, Dug);
                             districts.Add(stands);
                             continue;
                         }
@@ -225,11 +238,21 @@ namespace SailingGame.World
                         plan ??= HarborPlanner.Fit(map, mx, mz, port, false, Ground, Safe);
                         plan ??= HarborPlanner.Fit(map, mx, mz, port, false, Ground, Safe, landingOnly: true);
                         if (plan == null) { Debug.Log($"[Harbor] {port.id} {port.name}: no suitable site in this place"); continue; }
-                        plan.GradeTerrain(map, heights, min, span, mx, mz);
+                        plan.GradeTerrain(map, heights, min, span, mx, mz, Dug);
                         districts.Add(plan);
                         Debug.Log(FormattableString.Invariant($"[Harbor] {port.id} {port.name}: {plan.piers.Length} structures, minimum {plan.MinimumDepth(mx, mz, map.origin, step, res, Grid):F2} m"));
                     }
                 };
+            // where the window lies, for the rocks' store
+            var at = new MapData { seed = WorldTerrain.SeedOf(world), world = true, cellSize = WorldTerrain.Cell(st), resolution = WorldTiles.Across * WorldTiles.Nodes + 1, noiseX = mx, noiseZ = mz };
+            at.size = (at.resolution - 1) * at.cellSize;
+            at.origin = -at.size * 0.5f;
+            if (store != null)
+            {
+                var t = Stopwatch.StartNew();
+                kept = store.Take(tileX, tileZ, at, ports, known, HarborReach);
+                Debug.Log($"[Tiles] {kept.had} of the window's 256 tiles read in {t.ElapsedMilliseconds} ms");
+            }
             var built = Build(WorldTerrain.SeedOf(world), st, hr, ar, blur, fs, p, () =>
             {
                 var map = WorldTerrain.Compose(world, place, st, i =>
@@ -246,13 +269,47 @@ namespace SailingGame.World
                         Debug.LogError("[Quay] the approach does not reach naturally deep water");
                 }
                 return map;
-            }, grade);
+            }, grade, kept);
             if (districts.Count > 0) built.harbors = districts.ToArray();
+            if (store != null)
+            {
+                // a harbour not planned here (too near the edge, no site) may dig here yet: those tiles are not finished
+                var later = world.ports.FindAll(q => q.island >= 0 && !districts.Exists(d => d.portId == q.id));
+                store.Keep(kept, tileX, tileZ, at, built.heights, built.control, ControlRes(built.control), districts, (x0, z0, side) =>
+                {
+                    foreach (var q in later)
+                        if (q.site.x > x0 - HarborReach && q.site.x < x0 + side + HarborReach && q.site.z > z0 - HarborReach && q.site.z < z0 + side + HarborReach) return true;
+                    return false;
+                });
+            }
             return built;
         }
 
+        /// <summary>How far from its port a harbour may dig, m (HarborPlanner looks so far round it).</summary>
+        const float HarborReach = 2200f;
+        /// <summary>For the checks: off, every window is made whole.</summary>
+        internal static bool UseTiles = true;
+
+        /// <summary>The beginning of the names of a world's files of tiles: the code, the settings and all the world is made of.</summary>
+        static string TilesOf(string key, WorldData world)
+        {
+            lock (tilesOfLock)
+            {
+                if (tilesOf.world == world && tilesOf.key == key) return tilesOf.name;
+                var all = new List<int>();
+                for (int i = 0; i < world.islands.Count; i++) all.Add(i);
+                var where = new StringBuilder(world.floor ?? "");
+                foreach (var p in world.ports)
+                    if (p.island >= 0) where.Append(FormattableString.Invariant($"|{p.id}:{p.island}:{p.site.x:R},{p.site.z:R}:{HarborPlanner.WantsLarge(world, p)}"));
+                tilesOf = (world, key, $"tiles_{CodeTag}_{HashOf(key, world, all, where.ToString()):x16}_");
+                return tilesOf.name;
+            }
+        }
+        static readonly object tilesOfLock = new object();
+        static (WorldData world, string key, string name) tilesOf;
+
         static string IslandFile(WorldData world, int index, string key, string dir) =>
-            key != null ? Path.Combine(dir, $"island_{HashOf(key, world, new List<int> { index }, ""):x16}.map") : null;
+            key != null ? Path.Combine(dir, $"island_{CodeTag}_{HashOf(key, world, new List<int> { index }, ""):x16}.map") : null;
 
         /// <summary>Worker thread: one island from its file, or made and written.</summary>
         static MapData IslandOf(WorldData world, int index, MapGenSettings st, string key, string dir)
@@ -275,6 +332,7 @@ namespace SailingGame.World
                 catch (Exception e) { Debug.LogWarning($"[Map] {Path.GetFileName(file)}: {e.GetType().Name}: {e.Message}"); }
             }
             var map = WorldTerrain.MakeIsland(world, index, st);
+            map.channel = IslandFlora.ChannelMap(map);
             long made = t.ElapsedMilliseconds;
             string wrote = "not stored";
             if (file != null)
@@ -297,7 +355,7 @@ namespace SailingGame.World
             if (!string.IsNullOrEmpty(world.floor)) where.Append(FormattableString.Invariant($"|floor {Fnv(Encoding.UTF8.GetBytes(world.floor), 0, -1):x16}"));
             foreach (var p in ports)
                 where.Append(FormattableString.Invariant($"|{p.id}:{p.island}:{p.site.x:R},{p.site.z:R}:{HarborPlanner.WantsLarge(world, p)}"));
-            return Path.Combine(dir, $"place_{HashOf(key, world, WorldTerrain.IslandsIn(world, place, st), where.ToString()):x16}.map");
+            return Path.Combine(dir, $"place_{CodeTag}_{HashOf(key, world, WorldTerrain.IslandsIn(world, place, st), where.ToString()):x16}.map");
         }
 
         /// <summary>The islands go in by what they are made of, not by the world's seed: a saved world may come from an older
@@ -320,17 +378,28 @@ namespace SailingGame.World
         }
 
         /// <summary>A file read now is the last to go.</summary>
-        static void PlaceUsed(string file)
+        internal static void PlaceUsed(string file)
         {
             if (placesDir == null || Path.GetDirectoryName(file) != placesDir) return;
             try { File.SetLastWriteTimeUtc(file, DateTime.UtcNow); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
         }
 
+        /// <summary>The map code's version in a file's name: the files of the others are never read by this copy.</summary>
+        static string CodeTag => CodeHash is string code && code.Length >= 8 ? code.Substring(0, 8) : "none";
+
         static readonly object trimLock = new object();
 
-        /// <summary>Drops the files used longest ago until the folder holds at most <paramref name="limit"/> bytes.</summary>
-        static int TrimPlaces(string dir, long limit)
+        internal static void TrimPlaces(string dir)
+        {
+            TrimPlaces(dir, "place_", PlacesLimit);
+            TrimPlaces(dir, "island_", IslandsLimit);
+            TrimPlaces(dir, "tiles_", TilesLimit);
+        }
+
+        /// <summary>Drops files of one kind until they take at most <paramref name="limit"/> bytes: another version's first
+        /// (another copy of the game may still play by it, so only when there is no room), then those used longest ago.</summary>
+        static int TrimPlaces(string dir, string kind, long limit)
         {
             lock (trimLock)
             {
@@ -338,8 +407,13 @@ namespace SailingGame.World
                 if (!folder.Exists) return 0;
                 foreach (var f in folder.GetFiles("*.tmp"))   // of a game that ended while writing
                     if (DateTime.UtcNow - f.LastWriteTimeUtc > TimeSpan.FromHours(1)) Drop(f);
-                var files = folder.GetFiles("*.map");
-                Array.Sort(files, (a, b) => b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc));
+                var files = folder.GetFiles(kind + "*.map");
+                string own = kind + CodeTag + "_";
+                Array.Sort(files, (a, b) =>
+                {
+                    bool ownA = a.Name.StartsWith(own, StringComparison.Ordinal), ownB = b.Name.StartsWith(own, StringComparison.Ordinal);
+                    return ownA != ownB ? (ownA ? -1 : 1) : b.LastWriteTimeUtc.CompareTo(a.LastWriteTimeUtc);
+                });
                 long total = 0;
                 int dropped = 0;
                 foreach (var f in files)
@@ -347,7 +421,7 @@ namespace SailingGame.World
                     total += f.Length;
                     if (total > limit && Drop(f)) { total -= f.Length; dropped++; }
                 }
-                if (dropped > 0) Debug.Log($"[Map] places: {dropped} files not used longest dropped, {total >> 20} MB kept");
+                if (dropped > 0) Debug.Log($"[Map] {kind}: {dropped} files of old versions or not used longest dropped, {total >> 20} MB kept");
                 return dropped;
             }
             static bool Drop(FileInfo f)
@@ -355,6 +429,143 @@ namespace SailingGame.World
                 try { f.Delete(); return true; }
                 catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return false; }
             }
+        }
+
+        /// <summary>The same land made in two windows two tiles apart (#375): how much of each layer differs, by the distance to
+        /// the nearer rim. Tiles kept on the disk must not depend on the window they were made in.</summary>
+        public static string PlaceSeams(int seed, string dir)
+        {
+            var st = new MapGenSettings();
+            var fs = new IslandFlora.Settings { tree = 1f, bush = 1f, rock = 1f, forest = 1f };
+            var world = WorldGenerator.Generate(seed, new WorldSettings());
+            int island = 0;
+            for (int i = 0; i < world.islands.Count; i++) if (world.islands[i].radius > world.islands[island].radius) island = i;
+            const int apart = 2;
+            var isl = world.islands[island];
+            var at = WorldTerrain.PlaceFor(world, island, isl.x, isl.z, st);
+            int nodes = (int)Math.Round(st.mapSize / st.cellSize) / 16 * apart;
+            Built Make(int by) => BuildPlace(world, new WorldPlace(island, at.nodeX + by, at.nodeZ), st, 4097, 1024, 3, fs, new BuildProgress(), "selftest", dir);
+            Built a = Make(0), b = Make(nodes);
+            var report = new StringBuilder("the same land in two windows, % that differs 1, 2, 3 and 4 tiles from the rim (the greatest difference):");
+            void Grid(string name, int side, int channels, Func<Built, int, int, int, float> get)
+            {
+                int cells = side & ~1, tile = cells / 16;
+                report.Append($"\n  {name}:");
+                for (int rim = 1; rim <= 4; rim++)
+                {
+                    long all = 0, off = 0;
+                    float most = 0f;
+                    for (int z = rim * tile; z < cells - rim * tile; z++)
+                        for (int x = rim * tile; x < cells - (rim + apart) * tile; x++)
+                            for (int c = 0; c < channels; c++)
+                            {
+                                float d = Math.Abs(get(a, c, z, x + apart * tile) - get(b, c, z, x));
+                                all++;
+                                if (d > 0f) off++;
+                                if (d > most) most = d;
+                            }
+                    report.Append(FormattableString.Invariant($" {100.0 * off / all:F3} ({most:G3})"));
+                }
+            }
+            int res = a.map.resolution, ar = ControlRes(a.control), plane = ar * ar * 4;
+            Grid("ground 16 m, m", res, 1, (w, c, z, x) => w.map.height[z * res + x]);
+            Grid("biome", res, 1, (w, c, z, x) => w.map.biome[z * res + x]);
+            Grid("moisture", res, 1, (w, c, z, x) => w.map.Moisture[z * res + x]);
+            Grid("exposure", res, 1, (w, c, z, x) => w.exposure[z * res + x]);
+            Grid("heights, m", 4097, 1, (w, c, z, x) => w.heights[z, x] * (w.maxH - w.minH));
+            Grid("layers", ar, 16, (w, c, z, x) => w.control[(c >> 2) * plane + (z * ar + x) * 4 + (c & 3)]);
+            string[] shade = { "shade", "rock", "crowns' cover", "wetness" };
+            for (int q = 0; q < 4; q++) { int of = q; Grid(shade[q], a.aoRes, 1, (w, c, z, x) => w.ao[(z * w.aoRes + x) * 4 + of]); }
+            Grid("river courses", res, 1, (w, c, z, x) => IslandFlora.ChannelMap(w.map)[z * res + x]);
+            string[] water = { "water: ground", "water: to the shore", "water: floor", "water: tops" };
+            for (int q = 0; q < 4; q++) { int of = q; Grid(water[q], a.waterRes, 1, (w, c, z, x) => Mathf.HalfToFloat(w.water[(z * w.waterRes + x) * 4 + of])); }
+            Grid("crowns", SpotRes, 1, (w, c, z, x) => w.spots[z * SpotRes + x]);
+            report.Append("\n  plants:");
+            float half = a.map.size * 0.5f, side = a.map.size / 16f;
+            for (int rim = 1; rim <= 4; rim++)
+            {
+                float room = half - rim * side, mid = (a.map.noiseX + b.map.noiseX) * 0.5f, wide = room - side * apart * 0.5f;
+                HashSet<(uint, ushort)> In(Built w)
+                {
+                    var set = new HashSet<(uint, ushort)>();
+                    foreach (var i in w.flora.items)
+                        if (Math.Abs(i.x + w.map.noiseX - mid) < wide && Math.Abs(i.z) < room) set.Add((i.id, i.proto));
+                    return set;
+                }
+                var one = In(a);
+                int all = one.Count;
+                one.SymmetricExceptWith(In(b));
+                report.Append(FormattableString.Invariant($" {100.0 * one.Count / Math.Max(1, all):F3} (of {all})"));
+            }
+            return report.Append(";\n").ToString();
+        }
+
+        /// <summary>The check of the tiles: a window made whole, the same one of its tiles, and the next one with and without them.</summary>
+        public static string PlaceTiles(int seed, string dir)
+        {
+            var st = new MapGenSettings();
+            var fs = new IslandFlora.Settings { tree = 1f, bush = 1f, rock = 1f, forest = 1f };
+            var world = WorldGenerator.Generate(seed, new WorldSettings());
+            int island = 0;
+            for (int i = 0; i < world.islands.Count; i++) if (world.islands[i].radius > world.islands[island].radius) island = i;
+            var port = world.ports.Find(q => q.island == island);   // the window at a harbour of the biggest island
+            float px = port != null ? port.site.x : world.islands[island].x, pz = port != null ? port.site.z : world.islands[island].z;
+            var at = WorldTerrain.PlaceFor(world, island, px, pz, st);
+            RockSkin.Load();
+            var report = new StringBuilder($"tiles, the window ({at.nodeX}, {at.nodeZ}):");
+            Built Make(string name, int by, bool tiles, bool rocks, HarborDistrict[] stands = null)
+            {
+                if (!rocks) RockSkin.ForgetAll();
+                UseTiles = tiles;
+                try
+                {
+                    var place = new WorldPlace(island, at.nodeX + by * WorldTerrain.TileNodes, at.nodeZ);
+                    var known = new Dictionary<int, HarborDistrict>();
+                    if (stands != null) foreach (var d in stands) known[d.portId] = d;
+                    var t = Stopwatch.StartNew();
+                    var b = BuildPlace(world, place, st, 4097, 1024, 3, fs, new BuildProgress(), "selftest", dir, null, null, NearbyPorts(world, place, st), known);
+                    report.Append(FormattableString.Invariant($"\n  {name}: {t.Elapsed.TotalSeconds:F1} s, {b.harbors?.Length ?? 0} harbours, {b.flora.items.Length} plants, {b.rocks?.Length ?? 0} rocks; {b.subTimes.Substring(b.subTimes.LastIndexOf("generator ", StringComparison.Ordinal))}"));
+                    if (tiles) WorldTiles.Of(dir, TilesOf("selftest", world)).Finish();
+                    return b;
+                }
+                finally { UseTiles = true; }
+            }
+            void Compare(string name, Built a, Built b)
+            {
+                float span = a.maxH - a.minH, most = 0f, inner = 0f;
+                int heights = 0, big = 0, layers = 0, mostX = 0, mostZ = 0;
+                for (int z = 0; z < 4097; z++)
+                    for (int x = 0; x < 4097; x++)
+                    {
+                        float d = Math.Abs(a.heights[z, x] - b.heights[z, x]) * span;
+                        if (d > 0f) heights++;
+                        if (d > 0.5f) big++;
+                        most = Math.Max(most, d);
+                        if (d > inner && Math.Min(Math.Min(x, z), 4096 - Math.Max(x, z)) >= 256) { inner = d; mostX = x; mostZ = z; }
+                    }
+                int worst = 0;
+                for (int i = 0; i < a.control.Length; i++) { int d = Math.Abs(a.control[i] - b.control[i]); if (d > 1) layers++; worst = Math.Max(worst, d); }
+                var ids = new HashSet<(uint, ushort)>();
+                foreach (var i in a.flora.items) ids.Add((i.id, i.proto));
+                int all = ids.Count, twice = b.flora.items.Length;
+                var other = new HashSet<(uint, ushort)>();
+                foreach (var i in b.flora.items) other.Add((i.id, i.proto));
+                twice -= other.Count;
+                ids.SymmetricExceptWith(other);
+                report.Append(FormattableString.Invariant($"\n  {name}: heights {100.0 * heights / (4097.0 * 4097.0):F3} % differ, {big} points by more than 0.5 m, by {most:F3} m at most, off the outer tiles {inner:F3} m at ({mostX}, {mostZ}): {a.heights[mostZ, mostX] * span + a.minH:F1} m; layers {100.0 * layers / a.control.Length:F3} % by more than 1, {worst} at most; plants {100.0 * ids.Count / Math.Max(1, all):F3} % of {all}, {twice} ids twice; corners of rock {Corners(a)} and {Corners(b)}"));
+            }
+            static long Corners(Built b) { long n = 0; if (b.rocks != null) foreach (var r in b.rocks) n += r.v.Length; return n; }
+            var first = Make("made, nothing kept", 0, true, false);
+            var again = Make("the same of tiles", 0, true, false);
+            Compare("the two", first, again);
+            again = null;
+            var next = Make("2 tiles on, of tiles", 2, true, true);
+            var whole = Make("2 tiles on, made whole with the same harbours", 2, false, false, next.harbors);
+            Compare("the two", whole, next);
+            long size = 0;
+            foreach (var f in new DirectoryInfo(dir).GetFiles("tiles_*.map")) size += f.Length;
+            report.Append(FormattableString.Invariant($"\n  on the disk {size / 1048576f:F1} MB"));
+            return report.ToString();
         }
 
         /// <summary>
@@ -401,13 +612,17 @@ namespace SailingGame.World
                 }
                 report.Append(";\n");
             }
-            long Size() { long n = 0; foreach (var f in new DirectoryInfo(dir).GetFiles("*.map")) n += f.Length; return n; }
+            long Size() { long n = 0; foreach (var f in new DirectoryInfo(dir).GetFiles("place_*.map")) n += f.Length; return n; }
             var oldest = new DirectoryInfo(dir).GetFiles("place_*.map")[0];
             File.SetLastWriteTimeUtc(oldest.FullName, DateTime.UtcNow.AddDays(-1));
+            string stale = Path.Combine(dir, "place_00000000_0.map");   // of another version, though the newest: it goes first
+            File.WriteAllBytes(stale, new byte[1]);
             long before = Size(), limit = before - 1;
-            int gone = TrimPlaces(dir, limit);
-            bool kept = gone == 1 && !File.Exists(oldest.FullName) && Size() <= limit;
-            report.Append($"files {before >> 20} MB, one byte over the limit: {gone} dropped, {(kept ? "the oldest" : "NOT the oldest alone")}");
+            int gone = TrimPlaces(dir, "place_", limit);
+            bool kept = gone == 1 && !File.Exists(stale) && File.Exists(oldest.FullName);
+            gone += TrimPlaces(dir, "place_", limit - 2);
+            kept &= gone == 2 && !File.Exists(oldest.FullName) && Size() <= limit;
+            report.Append($"files {before >> 20} MB, one byte over the limit twice: {gone} dropped, {(kept ? "the old version, then the oldest" : "NOT the old version, then the oldest")}");
             return (ok && kept ? "OK " : "FAILED ") + report;
         }
     }

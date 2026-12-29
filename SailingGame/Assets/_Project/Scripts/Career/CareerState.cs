@@ -52,7 +52,7 @@ namespace SailingGame.Career
         public CareerShip ActiveShip => ships[activeShip];
         public WorldPlace Place
         {
-            get => new WorldPlace(placeIsland, placeX, placeZ);
+            get => new WorldPlace(placeIsland, WorldTerrain.OnTiles(placeX), WorldTerrain.OnTiles(placeZ));   // a save from before the tiles (#375) lies off them
             set { placeIsland = value.island; placeX = value.nodeX; placeZ = value.nodeZ; }
         }
 

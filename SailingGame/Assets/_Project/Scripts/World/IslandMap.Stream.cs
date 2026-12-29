@@ -483,7 +483,7 @@ namespace SailingGame.World
             {
                 MapThreads.InBackground();
                 if (File.Exists(IslandFile(v.world, next, v.key, v.dir))) return;
-                try { IslandOf(v.world, next, v.st, v.key, v.dir); TrimPlaces(v.dir, PlacesLimit); }
+                try { IslandOf(v.world, next, v.st, v.key, v.dir); TrimPlaces(v.dir); }
                 catch (Exception e) { Debug.LogWarning($"[Map] island {next} not made ahead: {e.GetType().Name}: {e.Message}"); }
             });
         }

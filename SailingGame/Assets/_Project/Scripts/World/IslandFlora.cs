@@ -240,6 +240,7 @@ namespace SailingGame.World
         /// </summary>
         public static float[] ChannelMap(MapData map)
         {
+            if (map.channel != null) return map.channel;
             int res = map.resolution, n = res * res;
             var h = map.height;
             var order = new List<int>();
@@ -422,7 +423,7 @@ namespace SailingGame.World
         }
 
         /// <summary>Places the plants and rocks of a map (deterministic from its seed).</summary>
-        public static Data Scatter(MapData m, Settings s, byte[] rockKind, TerrainDetail detail = null, float[] scree = null, float[] channel = null, float[] volcanoBare = null)
+        public static Data Scatter(MapData m, Settings s, byte[] rockKind, TerrainDetail detail = null, float[] scree = null, float[] channel = null, float[] volcanoBare = null, WorldTiles.Window kept = null)
         {
             int res = m.resolution;
             float cell = m.cellSize;
@@ -541,6 +542,7 @@ namespace SailingGame.World
                 return Mathf.Abs(v) > 80f ? v : v + 9f * Noise2D.Fbm(sFringe, (x + nx) / 30f, (z + nz) / 30f, 2);
             }
             var rowItems = new List<Instance>[res];
+            var starts = kept != null ? new int[res * WorldTiles.Across] : null;   // where a tile's plants begin in a row, + 1; 0: not made
             var rowData = new Data[res];
             System.Threading.Tasks.Parallel.For(1, res - 1, SailingGame.MapGen.MapThreads.Options, j =>
             {
@@ -551,6 +553,12 @@ namespace SailingGame.World
                 rowData[j] = rd;
                 for (int i = 1; i < res - 1; i++)
                 {
+                    if (kept != null)   // #375: the plants of the tiles made before are there; the new ones' go by the cell they grew of
+                    {
+                        int tile = System.Math.Min(j / WorldTiles.Nodes, WorldTiles.Across - 1) * WorldTiles.Across + System.Math.Min(i / WorldTiles.Nodes, WorldTiles.Across - 1);
+                        if (kept.tiles[tile] != null) { i += WorldTiles.Nodes - 1 - i % WorldTiles.Nodes; continue; }
+                        if (i == 1 || i % WorldTiles.Nodes == 0 && i / WorldTiles.Nodes < WorldTiles.Across) starts[j * WorldTiles.Across + tile % WorldTiles.Across] = rl.Count + 1;
+                    }
                     int k = j * res + i;
                     float hk = h[k];
                     if (hk < -5f) continue;
@@ -984,12 +992,21 @@ namespace SailingGame.World
             {
                 var rd = rowData[j];
                 list.AddRange(rowItems[j]);
+                if (kept != null)
+                    for (int x = 0, row = System.Math.Min(j / WorldTiles.Nodes, WorldTiles.Across - 1) * WorldTiles.Across; x < WorldTiles.Across; x++)
+                    {
+                        int from = starts[j * WorldTiles.Across + x] - 1, to = rowItems[j].Count;
+                        if (from < 0) continue;
+                        for (int next = x + 1; next < WorldTiles.Across; next++) if (starts[j * WorldTiles.Across + next] > 0) { to = starts[j * WorldTiles.Across + next] - 1; break; }
+                        kept.plants[row + x].AddRange(rowItems[j].GetRange(from, to - from));
+                    }
                 d.palms += rd.palms; d.trees += rd.trees; d.bushes += rd.bushes; d.rocks += rd.rocks;
                 d.palmGrounds += rd.palmGrounds; d.corals += rd.corals; d.fringe += rd.fringe;
                 for (int q = 0; q < KindCount; q++) d.kinds[q] += rd.kinds[q];
                 d.reefObstacles.AddRange(rd.reefObstacles);
             }
 
+            if (kept != null) WorldTiles.LayPlants(kept, m, list);
 
             // sort into chunks
             d.chunksX = Mathf.Max(1, Mathf.CeilToInt(m.size / ChunkSize));
@@ -1010,13 +1027,22 @@ namespace SailingGame.World
                 if (it.y - it.scale < d.chunkMinY[c]) d.chunkMinY[c] = it.y - it.scale;
                 if (top > d.chunkMaxY[c]) d.chunkMaxY[c] = top;
             }
-            System.Array.Sort(keyed, (p, q) => p.key.CompareTo(q.key));
+            if (!m.world) System.Array.Sort(keyed, (p, q) => p.key.CompareTo(q.key));
+            else   // by counting: some ten times quicker; on a battle's map a plant's size goes by its number, and that stays as it was
+            {
+                var to = new int[chunks * ProtoCount + 1];
+                foreach (var k in keyed) to[k.key + 1]++;
+                for (int k = 1; k < to.Length; k++) to[k] += to[k - 1];
+                var sorted = new (int key, Instance inst)[keyed.Length];
+                foreach (var k in keyed) sorted[to[k.key]++] = k;
+                keyed = sorted;
+            }
             d.items = new Instance[keyed.Length];
             for (int n = 0; n < keyed.Length; n++)
             {
                 d.items[n] = keyed[n].inst;
                 ref var it = ref d.items[n];
-                it.id = m.world ? (uint)MapHash.Hash((uint)System.BitConverter.SingleToInt32Bits(it.yaw), (uint)System.BitConverter.SingleToInt32Bits(it.scale)) : (uint)n;
+                it.id = m.world ? (uint)MapHash.Hash((uint)System.BitConverter.SingleToInt32Bits(it.yaw), it.proto) : (uint)n;   // #375: not by its size, whose last bits are the window's
             }
             for (int n = 0; n < keyed.Length;)
             {

@@ -181,7 +181,8 @@ namespace SailingGame.MapGen
         }
 
         /// <summary>Grade on the terrain grid before navigational, water and rendering data are baked.</summary>
-        public void GradeTerrain(MapData map, float[,] heights, float minHeight, float span, float mx, float mz)
+        public void GradeTerrain(MapData map, float[,] heights, float minHeight, float span, float mx, float mz,
+                                 Func<int, int, bool> done = null)   // done (row, column): dug already, its height stays (#375)
         {
             var work = Earthworks(mx, mz);
 
@@ -195,17 +196,21 @@ namespace SailingGame.MapGen
                 int Start(float v) => Math.Max(0, (int)Math.Floor((v - map.origin) / step));
                 int End(float v) => Math.Min(resolution - 1, (int)Math.Ceiling((v - map.origin) / step));
                 int startX = Start(grade.x - sx), endX = End(grade.x + sx);
-                for (int z = Start(grade.z - sz), endZ = End(grade.z + sz); z <= endZ; z++)
+                System.Threading.Tasks.Parallel.For(Start(grade.z - sz), End(grade.z + sz) + 1, MapThreads.Options, z =>
+                {
                     for (int x = startX; x <= endX; x++)
                     {
+                        if (done != null && done(z, x)) continue;
                         float h = heights[z, x] * span + minHeight;
                         float target = GradeHeight(grade, h, map.origin + x * step, map.origin + z * step, pad);
                         if (h != target) heights[z, x] = (target - minHeight) / span;
                     }
+                });
             }
 
             // Keep the coarse coast, seabed materials and minimap aligned with the graded terrain.
-            for (int z = 0; z < map.resolution; z++)
+            System.Threading.Tasks.Parallel.For(0, map.resolution, MapThreads.Options, z =>
+            {
                 for (int x = 0; x < map.resolution; x++)
                 {
                     float wx = map.WorldX(x), wz = map.WorldZ(z);
@@ -221,6 +226,7 @@ namespace SailingGame.MapGen
                     if (h < -3 && map.biome[i] == (byte)Biome.Reef) map.biome[i] = (byte)Biome.SeabedSand;
                     map.height[i] = h;
                 }
+            });
         }
 
         /// <summary>Soft local attenuation of coastal breakers, baked in scene metres.</summary>
