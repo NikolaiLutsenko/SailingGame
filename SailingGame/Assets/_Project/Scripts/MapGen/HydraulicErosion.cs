@@ -54,56 +54,65 @@ namespace SailingGame.MapGen
                     bDx.Add(dx); bDy.Add(dy); bW.Add(w); wSum += w;
                 }
             for (int i = 0; i < bW.Count; i++) bW[i] /= wSum;
+            int brush = bW.Count;
+            var weight = bW.ToArray();
+            var offset = new int[brush];
+            for (int b = 0; b < brush; b++) offset[b] = bDy[b] * res + bDx[b];
+            var starts = land.ToArray();
+            int lifetime = p.lifetime;
+            float inertia = p.inertia, capacity = p.capacity, minCapacity = p.minCapacity, gravity = p.gravity;
+            float erodeSpeed = p.erodeSpeed, depositSpeed = p.depositSpeed;
 
             var rng = new MapRandom(seed);
             int droplets = (int)(land.Count * dropletsPerLandCell);
             for (int n = 0; n < droplets; n++)
             {
-                int start = land[rng.Range(0, land.Count)];
+                int start = starts[rng.Range(0, starts.Length)];
                 float posX = start % res + rng.NextFloat();
                 float posY = start / res + rng.NextFloat();
                 float dirX = 0f, dirY = 0f, speed = 1f, water = 1f, sediment = 0f;
 
-                for (int life = 0; life < p.lifetime; life++)
+                for (int life = 0; life < lifetime; life++)
                 {
                     int nodeX = (int)posX, nodeY = (int)posY;
                     float offX = posX - nodeX, offY = posY - nodeY;
                     float height = Sample(h, res, posX, posY, out float gx, out float gy);
 
-                    dirX = dirX * p.inertia - gx * (1f - p.inertia);
-                    dirY = dirY * p.inertia - gy * (1f - p.inertia);
+                    dirX = dirX * inertia - gx * (1f - p.inertia);
+                    dirY = dirY * inertia - gy * (1f - p.inertia);
                     float len = (float)Math.Sqrt(dirX * dirX + dirY * dirY);
                     if (len < 1e-6f) break;
                     dirX /= len; dirY /= len;
                     posX += dirX; posY += dirY;
                     if (posX < 1f || posY < 1f || posX >= res - 2 || posY >= res - 2) break;
 
-                    float newHeight = Sample(h, res, posX, posY, out _, out _);
+                    float newHeight = Height(h, res, posX, posY);
                     float deltaH = newHeight - height;
-                    float cap = Math.Max(-deltaH * speed * water * p.capacity, p.minCapacity);
+                    float cap = Math.Max(-deltaH * speed * water * capacity, minCapacity);
 
                     if (sediment > cap || deltaH > 0f)
                     {
-                        float amount = deltaH > 0f ? Math.Min(deltaH, sediment) : (sediment - cap) * p.depositSpeed;
+                        float amount = deltaH > 0f ? Math.Min(deltaH, sediment) : (sediment - cap) * depositSpeed;
                         sediment -= amount;
                         Deposit(h, res, nodeX, nodeY, offX, offY, amount);
                     }
                     else
                     {
-                        float amount = Math.Min((cap - sediment) * p.erodeSpeed, -deltaH);
-                        for (int b = 0; b < bW.Count; b++)
+                        float amount = Math.Min((cap - sediment) * erodeSpeed, -deltaH);
+                        int node = nodeY * res + nodeX;
+                        bool inside = nodeX >= rad && nodeY >= rad && nodeX < res - rad && nodeY < res - rad;
+                        for (int b = 0; b < offset.Length; b++)
                         {
-                            int cx = nodeX + bDx[b], cy = nodeY + bDy[b];
-                            if (cx < 0 || cy < 0 || cx >= res || cy >= res) continue;
-                            int idx = cy * res + cx;
-                            float take = amount * bW[b];
-                            if (h[idx] < take) take = Math.Max(0f, h[idx]);   // never dig a land cell below sea level
-                            h[idx] -= take;
+                            if (!inside && (nodeX + bDx[b] < 0 || nodeY + bDy[b] < 0 || nodeX + bDx[b] >= res || nodeY + bDy[b] >= res)) continue;
+                            int idx = node + offset[b];
+                            float take = amount * weight[b], has = h[idx];
+                            if (has < take) take = has > 0f ? has : 0f;   // never dig a land cell below sea level
+                            h[idx] = has - take;
                             sediment += take;
                         }
                     }
 
-                    speed = (float)Math.Sqrt(Math.Max(0f, speed * speed - deltaH * p.gravity));
+                    speed = (float)Math.Sqrt(Math.Max(0f, speed * speed - deltaH * gravity));
                     water *= 1f - p.evaporate;
 
                     // reached the sea: the load is carried off (dumping it at one point grew sand spikes off every
@@ -124,6 +133,16 @@ namespace SailingGame.MapGen
             gx = (ne - nw) * (1f - fy) + (se - sw) * fy;
             gy = (sw - nw) * (1f - fx) + (se - ne) * fx;
             return nw * (1f - fx) * (1f - fy) + ne * fx * (1f - fy) + sw * (1f - fx) * fy + se * fx * fy;
+        }
+
+        // not inlined: Mono would keep x and y in more bits than Sample gets, and the droplets would run another way
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+        static float Height(float[] h, int res, float x, float y)
+        {
+            int cx = (int)x, cy = (int)y;
+            float fx = x - cx, fy = y - cy;
+            int i = cy * res + cx;
+            return h[i] * (1f - fx) * (1f - fy) + h[i + 1] * fx * (1f - fy) + h[i + res] * (1f - fx) * fy + h[i + res + 1] * fx * fy;
         }
 
         static void Deposit(float[] h, int res, int cx, int cy, float fx, float fy, float amount)

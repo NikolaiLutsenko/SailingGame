@@ -343,13 +343,17 @@ namespace SailingGame.MapGen
                 float reach = isl.BoundRadius + 3f * s.cellSize;
                 Box(map, isl, reach, out int i0, out int i1, out int j0, out int j1);
                 int own = idx;
+                bool alone = map.islands.Count == 1;
                 System.Threading.Tasks.Parallel.For(j0, j1 + 1, SailingGame.MapGen.MapThreads.Options, j =>
                 {
                     float z = map.WorldZ(j);
                     for (int i = i0; i <= i1; i++)
                     {
                         int k = j * res + i;
-                        float v = isl.LandMask(map.WorldX(i), z, out float cf);
+                        float x = map.WorldX(i);
+                        // far out at sea only "sea" is wanted of it: the sea floor is made anew below (#356)
+                        if (alone && isl.Surely(x, z, 0f) < 0) { h[k] = -1f; owner[k] = own; continue; }
+                        float v = isl.LandMask(x, z, out float cf);
                         if (v > h[k]) { h[k] = v; owner[k] = own; cliff[k] = cf; }
                     }
                 });
@@ -371,6 +375,7 @@ namespace SailingGame.MapGen
 
             MapGenTimes.Mark("small land");
             // 1b. land height from the real distance inland (to the nearest water)
+            float[] inlandWas = null, inlandMaxWas = null, cliffWas = null;
             void LandHeights()
             {
                 var water = new bool[n];
@@ -382,6 +387,7 @@ namespace SailingGame.MapGen
                 var inlandMax = new float[map.islands.Count];
                 for (int k = 0; k < n; k++)
                     if (h[k] >= 0f && owner[k] >= 0) inlandMax[owner[k]] = Math.Max(inlandMax[owner[k]], inland[k] * s.cellSize);
+                float[] was = inlandWas, maxWas = inlandMaxWas, steepWas = cliffWas;
                 System.Threading.Tasks.Parallel.For(0, res, SailingGame.MapGen.MapThreads.Options, j =>
                 {
                     float z = map.WorldZ(j);
@@ -389,6 +395,8 @@ namespace SailingGame.MapGen
                     {
                         int k = j * res + i;
                         if (h[k] < 0f || owner[k] < 0) continue;
+                        // the second time (the rias) most of the land has all it is made of unchanged, and its height (#356)
+                        if (was != null && was[k] == inland[k] && steepWas[k] == cliff[k] && maxWas[owner[k]] == inlandMax[owner[k]]) continue;
                         // distance to the water's edge, not to the center of the first water cell
                         float d = Math.Max(0f, (inland[k] - 0.5f) * s.cellSize);
                         // a wave-built bar is a low bank of sand whatever island it joins
@@ -396,8 +404,10 @@ namespace SailingGame.MapGen
                         else h[k] = map.islands[owner[k]].LandHeight(map.WorldX(i), z, d, inlandMax[owner[k]], cliff[k]);
                     }
                 });
+                inlandWas = inland; inlandMaxWas = inlandMax;
             }
             LandHeights();
+            cliffWas = (float[])cliff.Clone();
 
             // 1c. v16: the largest streams reach the sea in a drowned valley (a ria); the land is shaped again round it
             var ria = new bool[n];
@@ -435,7 +445,9 @@ namespace SailingGame.MapGen
             //    the same way, weighted by "this coast has a reef" (reefP), and it is broken by passes.
             var shW = new float[n]; var shD = new float[n]; var shDrop = new float[n]; var shCurve = new float[n];
             var reefP = new float[n]; var reefD = new float[n]; var reefW = new float[n]; var reefC = new float[n];
-            for (int k = 0; k < n; k++)
+            System.Threading.Tasks.Parallel.For(0, res, MapThreads.Options, j =>
+            {
+            for (int k = j * res, end = k + res; k < end; k++)
             {
                 int c = anyCoast ? nearest[k] : -1;
                 if (c < 0) { shW[k] = 100f; shD[k] = 8f; shDrop[k] = 0.2f; shCurve[k] = 1f; continue; }
@@ -448,11 +460,12 @@ namespace SailingGame.MapGen
                     reefP[k] = p; reefD[k] = isl.reefDist * p; reefW[k] = isl.reefWidth * p; reefC[k] = isl.reefCrest * p;
                 }
             }
+            });
             int blurR = Math.Max(2, (int)(150f / s.cellSize));
             for (int it = 0; it < 2; it++)
             {
                 var fields = new[] { shW, shD, shDrop, shCurve, reefP, reefD, reefW, reefC };
-                System.Threading.Tasks.Parallel.For(0, fields.Length, SailingGame.MapGen.MapThreads.Options, q => BoxBlur(fields[q], res, blurR));
+                foreach (var field in fields) GridFilter.Mean(field, res, blurR);
             }
             MapGenTimes.Mark("shelf blur");
             var reef = new bool[n];
@@ -460,7 +473,7 @@ namespace SailingGame.MapGen
             var seaSand = new bool[n];
             ulong sGap = MapHash.Hash(useed, MapStream.Reef, 0);
             ulong sd = MapHash.Hash(useed, MapStream.Seabed, 2);
-            for (int j = 0; j < res; j++)
+            System.Threading.Tasks.Parallel.For(0, res, MapThreads.Options, j =>
             {
                 float z = map.WorldZ(j);
                 for (int i = 0; i < res; i++)
@@ -501,11 +514,11 @@ namespace SailingGame.MapGen
                     }
                     h[k] = Math.Min(-0.05f, f);
                 }
-            }
+            });
 
             MapGenTimes.Mark("sea floor");
             int rockBlur = Math.Max(2, (int)(45f / s.cellSize));
-            BoxBlur(seaRock, res, rockBlur); BoxBlur(seaRock, res, rockBlur);
+            GridFilter.Mean(seaRock, res, rockBlur); GridFilter.Mean(seaRock, res, rockBlur);
 
             MapGenTimes.Mark("rock blur");
             // 3b. channels cut through islands (v6): dredged to their depth along the whole cut and out across the shelf
@@ -602,7 +615,7 @@ namespace SailingGame.MapGen
                 ulong sMask = MapHash.Hash(useed, MapStream.Reef, 1), sHead = MapHash.Hash(useed, MapStream.Reef, 2);
                 ulong sKind = MapHash.Hash(useed, MapStream.Reef, 3), sWall = MapHash.Hash(useed, MapStream.Reef, 4);
                 ulong sSeg = MapHash.Hash(useed, MapStream.Reef, 5);
-                for (int j = 0; j < res; j++)
+                System.Threading.Tasks.Parallel.For(0, res, MapThreads.Options, j =>
                 {
                     float z = map.WorldZ(j);
                     for (int i = 0; i < res; i++)
@@ -626,7 +639,7 @@ namespace SailingGame.MapGen
                         h[k] = nh;
                         if (nh > -2.5f) reef[k] = true;
                     }
-                }
+                });
             }
 
             MapGenTimes.Mark("corals");
@@ -996,7 +1009,7 @@ namespace SailingGame.MapGen
             DistanceField.Compute(land, res, toLand, new int[n]);
             var field = new float[n];
             for (int k = 0; k < n; k++) field[k] = land[k] ? toWater[k] - 0.5f : 0.5f - toLand[k];
-            for (int pass = 0; pass < 2; pass++) BoxBlur(field, res, 1);
+            for (int pass = 0; pass < 2; pass++) GridFilter.Mean(field, res, 1);
             // cells at the waterline itself (0, or the ±0.05 m floors of the erosion and the sea floor) put the crossing
             // exactly on the grid point: give them a height from the field (≈ 1 m a cell on land, 1.5 m at sea)
             // v15 (2026-12-10, the user's photo: "dirty" water round a sandy islet): at sea no deeper than CoastFlatDeep.
@@ -1078,7 +1091,6 @@ namespace SailingGame.MapGen
             j1 = Math.Min(res - 1, (int)((isl.z + reach - map.origin) / map.cellSize) + 1);
         }
 
-        /// <summary>Separable box blur (running sums, cost independent of the radius), radius in cells.</summary>
         /// <summary>Land pieces (4-connected cells with h ≥ 0) smaller than <paramref name="minArea"/> m² are sunk just under the water.</summary>
         static void RemoveSmallLand(float[] h, int res, float cell, float minArea)
         {
@@ -1108,30 +1120,6 @@ namespace SailingGame.MapGen
                 if (seen[k] || h[k] < 0f) return;
                 seen[k] = true;
                 stack.Push(k);
-            }
-        }
-
-        static void BoxBlur(float[] a, int res, int r)
-        {
-            var tmp = new float[a.Length];
-            for (int pass = 0; pass < 2; pass++)
-            {
-                var src = pass == 0 ? a : tmp;
-                var dst = pass == 0 ? tmp : a;
-                int stride = pass == 0 ? 1 : res, lineStep = pass == 0 ? res : 1;
-                for (int line = 0; line < res; line++)
-                {
-                    int b = line * lineStep;
-                    double sum = 0; int cnt = 0;
-                    for (int q = 0; q <= Math.Min(r, res - 1); q++) { sum += src[b + q * stride]; cnt++; }
-                    for (int p = 0; p < res; p++)
-                    {
-                        dst[b + p * stride] = (float)(sum / cnt);
-                        int add = p + r + 1, rem = p - r;
-                        if (add < res) { sum += src[b + add * stride]; cnt++; }
-                        if (rem >= 0) { sum -= src[b + rem * stride]; cnt--; }
-                    }
-                }
             }
         }
 

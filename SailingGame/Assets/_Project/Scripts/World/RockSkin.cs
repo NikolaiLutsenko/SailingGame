@@ -50,7 +50,7 @@ namespace SailingGame.World
         public static byte[] Relief;   // RockScanRelief.bytes: 512 × 256
 
         readonly MapData map;
-        readonly float[,] heights;
+        readonly float[] heights;
         readonly ushort[] packed;   // or these, IslandMap.Pack
         readonly int samples;
         // where the map lies in the world: its middle, its corner; the first point of the skin's grid and the first tile in it.
@@ -66,10 +66,10 @@ namespace SailingGame.World
         float[] land;
         byte[] water;
 
-        RockSkin(MapData map, byte[] rockKind, float[,] heights, ushort[] packed, float minH, float span, int level)
+        RockSkin(MapData map, byte[] rockKind, float[] heights, ushort[] packed, float minH, float span, int level)
         {
             this.map = map; this.heights = heights; this.packed = packed; this.minH = minH; this.span = span;
-            samples = heights != null ? heights.GetLength(0) : Mathf.RoundToInt(Mathf.Sqrt(packed.Length));
+            samples = Mathf.RoundToInt(Mathf.Sqrt(heights != null ? heights.Length : packed.Length));
             this.level = level; Step = Steps[level]; Cells = Sides[level];
             seed = MapHash.Hash((ulong)(uint)map.seed, 0x371UL);
             (midX, midZ) = Middle(map);
@@ -117,9 +117,11 @@ namespace SailingGame.World
         {
             if (Relief == null) return null;
             if (map.world) Forget(map);
+            var flat = new float[heights.Length];   // Mono reads a row of one array much quicker than [,] (#356)
+            System.Buffer.BlockCopy(heights, 0, flat, 0, flat.Length * sizeof(float));
             var all = new List<Rock>();
             List<Rock> last = null;   // the coarsest first: the finer one goes over into it
-            for (int level = Levels - 1; level > 0; level--) all.AddRange(last = new RockSkin(map, rockKind, heights, null, minH, span, level) { coarser = ByPlace(last) }.Everything());
+            for (int level = Levels - 1; level > 0; level--) all.AddRange(last = new RockSkin(map, rockKind, flat, null, minH, span, level) { coarser = ByPlace(last) }.Everything());
             return all.ToArray();
         }
 
@@ -265,17 +267,17 @@ namespace SailingGame.World
         {
             int n = samples;
             float fx = x * f.toHeights + f.hx, fz = z * f.toHeights + f.hz;
-            int i = Mathf.FloorToInt(fx), j = Mathf.FloorToInt(fz);
-            float tx = fx - i, tz = fz - j;
+            int i = (int)fx, j = (int)fz;
+            if (fx < i) i--;
+            if (fz < j) j--;
+            double tx = fx - i, tz = fz - j;
             i += f.hi; j += f.hk;
-            if (i < 0) { i = 0; tx = 0f; } else if (i > n - 2) { i = n - 2; tx = 1f; }
-            if (j < 0) { j = 0; tz = 0f; } else if (j > n - 2) { j = n - 2; tz = 1f; }
+            if (i < 0) { i = 0; tx = 0.0; } else if (i > n - 2) { i = n - 2; tx = 1.0; }
+            if (j < 0) { j = 0; tz = 0.0; } else if (j > n - 2) { j = n - 2; tz = 1.0; }
+            int o = j * n + i;
             if (packed != null)
-            {
-                int o = j * n + i;
-                return minH + span / IslandMap.FineMax * ((packed[o] * (1f - tx) + packed[o + 1] * tx) * (1f - tz) + (packed[o + n] * (1f - tx) + packed[o + n + 1] * tx) * tz);
-            }
-            return minH + span * ((heights[j, i] * (1f - tx) + heights[j, i + 1] * tx) * (1f - tz) + (heights[j + 1, i] * (1f - tx) + heights[j + 1, i + 1] * tx) * tz);
+                return (float)(minH + span / IslandMap.FineMax * ((packed[o] * (1.0 - tx) + packed[o + 1] * tx) * (1.0 - tz) + (packed[o + n] * (1.0 - tx) + packed[o + n + 1] * tx) * tz));
+            return (float)(minH + span * ((heights[o] * (1.0 - tx) + heights[o + 1] * tx) * (1.0 - tz) + (heights[o + n] * (1.0 - tx) + heights[o + n + 1] * tx) * tz));
         }
 
         Vector3 Normal(in Frame f, float x, float z, float r) =>
@@ -297,6 +299,7 @@ namespace SailingGame.World
             {
                 float next = 0f;
                 for (int b = -1; b <= 2; b++) for (int a = -1; a <= 2; a++) next = Mathf.Max(next, At(Mathf.Clamp(j + b, 0, res - 1) * res + Mathf.Clamp(i + a, 0, res - 1)));
+                if (next <= 0f) return 0f;   // no rock near at all
                 float steep = 1f / Mathf.Max(0.05f, Normal(f, x, z, 5f).y);   // 1.41 at 45°, 2 at 60°
                 share = Mathf.Max(share, 0.6f * next * Mathf.Clamp01((steep - 1.45f) / 0.35f));
             }
@@ -452,15 +455,24 @@ namespace SailingGame.World
         {
             p += new Vector3(Mathf.Sin(p.y / 41f + p.z / 59f), Mathf.Sin(p.x / 47f), Mathf.Sin(p.x / 53f + p.y / 61f)) * 12f;
             int bx = Mathf.FloorToInt(p.x / size), by = Mathf.FloorToInt(p.y / size), bz = Mathf.FloorToInt(p.z / size);
-            float best = 1e9f; ulong own = 0;
-            for (int y = by - 1; y <= by + 1; y++) for (int z = bz - 1; z <= bz + 1; z++) for (int x = bx - 1; x <= bx + 1; x++)
+            double best = 1e9, tx = p.x / size - bx, ty = p.y / size - by, tz = p.z / size - bz;
+            ulong own = 0;
+            for (int q = 0; q < 27; q++)
             {
-                ulong h = MapHash.Hash(seed, (ulong)(uint)(x * 73856093 ^ y * 83492791 ^ z * 19349663));
-                float to = (new Vector3(x + Of(h, 4), y + Of(h, 16), z + Of(h, 28)) * size - p).sqrMagnitude;
+                int o = Nearby[q], dx = o % 3 - 1, dy = o / 3 % 3 - 1, dz = o / 9 - 1;
+                // the points of a cell are none nearer than its side
+                double gx = dx == 0 ? 0.0 : dx < 0 ? tx : 1.0 - tx, gy = dy == 0 ? 0.0 : dy < 0 ? ty : 1.0 - ty, gz = dz == 0 ? 0.0 : dz < 0 ? tz : 1.0 - tz;
+                if (gx * gx + gy * gy + gz * gz >= best) continue;
+                ulong h = MapHash.Hash(seed, (ulong)(uint)((bx + dx) * 73856093 ^ (by + dy) * 83492791 ^ (bz + dz) * 19349663));
+                gx = dx + (h >> 4 & 0xFFF) / 4095.0 - tx; gy = dy + (h >> 16 & 0xFFF) / 4095.0 - ty; gz = dz + (h >> 28 & 0xFFF) / 4095.0 - tz;
+                double to = gx * gx + gy * gy + gz * gz;
                 if (to < best) { best = to; own = h; }
             }
             return MapHash.Hash(own, 7UL);
         }
+
+        // the cells round one, itself first, then by the sides, the edges and the corners they share
+        static readonly int[] Nearby = { 13, 12, 14, 10, 16, 4, 22, 9, 11, 15, 17, 1, 7, 19, 25, 3, 5, 21, 23, 0, 2, 6, 8, 18, 20, 24, 26 };
 
         /// <summary>Sandstone: thick level beds with smooth walls, each out by its own measure, and few upright joints.</summary>
         static float Beds(Vector3 p, ulong seed)
@@ -528,8 +540,8 @@ namespace SailingGame.World
             var needed = new HashSet<(int, int, int)>();
             for (int q = 0; q < jobs.Count; q++) for (int e = 0; e < 4; e++) if (done[q] == null) needed.Add((jobs[q].x + e % 2, jobs[q].z + e / 2, jobs[q].kind));
             var list = new List<(int, int, int)>(needed);
-            Parallel.For(0, list.Count, MapThreads.Options, q => PartOf(list[q].Item1, list[q].Item2, list[q].Item3));
-            Parallel.For(0, jobs.Count, MapThreads.Options, q =>
+            OneByOne(list.Count, q => PartOf(list[q].Item1, list[q].Item2, list[q].Item3));
+            OneByOne(jobs.Count, q =>
             {
                 if (done[q] != null) return;
                 var (kind, x, z) = jobs[q];
@@ -540,6 +552,22 @@ namespace SailingGame.World
             foreach (var d in done) all.AddRange(d);
             return all;
         }
+
+        /// <summary>A loop on the map's threads whose steps are few and unlike (a part of bare sea, a part of cliffs): each thread
+        /// takes the next one when it is free, not a row of them (#356).</summary>
+        static void OneByOne(int count, System.Action<int> step)
+        {
+            if (count > 0) Parallel.ForEach(System.Collections.Concurrent.Partitioner.Create(0, count, 1), MapThreads.Options, range => { for (int q = range.Item1; q < range.Item2; q++) step(q); });
+        }
+
+        // the parts' volumes, ≈ 7 MB each: one is taken again when its part is done (new ones were 1.7 GB a window). Not by the
+        // thread: one that waits for its own loop may begin another part meanwhile
+        readonly System.Collections.Concurrent.ConcurrentBag<float[]> volumes = new System.Collections.Concurrent.ConcurrentBag<float[]>();
+        readonly System.Collections.Concurrent.ConcurrentBag<int[]> numbers = new System.Collections.Concurrent.ConcurrentBag<int[]>();
+
+        /// <summary>At least so long, with whatever was in it.</summary>
+        static T[] Room<T>(System.Collections.Concurrent.ConcurrentBag<T[]> of, int length) =>
+            of.TryTake(out var room) && room.Length >= length ? room : new T[length + length / 4];
 
         Part3 PartOf(int x, int z, int kind) => made.GetOrAdd((x, z, kind), _ => new System.Lazy<Part3>(() => Skin(x, z, kind))).Value;
 
@@ -738,8 +766,8 @@ namespace SailingGame.World
                         if (water[On(i + a, k + b)] != 1) { rock[k + b, i + a] = 1f; ground[k + b, i + a] = Mathf.Max(ground[k + b, i + a], 0.5f); }
             for (int k = pad; k < pad + inside; k++) for (int i = pad; i < pad + inside; i++) if (rock[k, i] > 0f) top = Mathf.Max(top, ground[k, i]);
             int ny = Mathf.CeilToInt((top + Over + 6f - y0) / s) + 1;
-            var d = new float[inside * inside * ny];
-            int At(int i, int j, int k) => ((k - pad) * ny + j) * inside + i - pad;
+            var d = Room(volumes, inside * inside * ny);
+            int At(int i, int j, int k) => ((k - pad) * inside + i - pad) * ny + j;   // column by column, as it is made and read
             int Near = Mathf.Clamp(Mathf.RoundToInt(15f / s), 2, 4);
             // the ground without its small flutes
             var calm = Blur(ground, Cell(7f));
@@ -844,15 +872,18 @@ namespace SailingGame.World
             var spots = new List<Vector3>();
             var ids = new List<long>();
             int end = pad + inside;
-            var number = new int[d.Length];
+            var number = Room(numbers, inside * inside * ny);   // read only where an edge is crossed, and there every cell has its corner
             for (int k = pad; k + 1 < end; k++)
                 for (int i = pad; i + 1 < end; i++)
+                {
+                    int c0 = At(i, 0, k), c1 = c0 + ny, c2 = c0 + ny * inside, c3 = c2 + ny;
+                    int Signs(int j) => (d[c0 + j] < 0f ? 1 : 0) + (d[c1 + j] < 0f ? 1 : 0) + (d[c2 + j] < 0f ? 1 : 0) + (d[c3 + j] < 0f ? 1 : 0);
+                    int over = Signs(0);
                     for (int j = 0; j + 1 < ny; j++)
                     {
-                        int o000 = At(i, j, k), up = inside, deep = ny * inside;
-                        bool sign = d[o000] < 0f;
-                        if (d[o000 + 1] < 0f == sign && d[o000 + up] < 0f == sign && d[o000 + up + 1] < 0f == sign && d[o000 + deep] < 0f == sign
-                            && d[o000 + deep + 1] < 0f == sign && d[o000 + deep + up] < 0f == sign && d[o000 + deep + up + 1] < 0f == sign) continue;
+                        int here = over;
+                        over = Signs(j + 1);
+                        if (here == over && (here == 0 || here == 4)) continue;   // all of one side
                         Vector3 sum = default; int m = 0;
                         for (int e = 0; e < 12; e++)
                         {
@@ -869,6 +900,7 @@ namespace SailingGame.World
                         ids.Add((((long)(k + k0) + (1 << 20)) << 21 | (long)(i + i0 + (1 << 20))) << 10 | (long)j);
                         spots.Add(new Vector3(x0, y0, z0) + (new Vector3(i, j, k) + sum / m) * s);
                     }
+                }
             var tris = new List<int>();
             var mine = new HashSet<(int, int, int)>();   // this part's own faces
             bool own = false;
@@ -909,21 +941,24 @@ namespace SailingGame.World
                 tris = Whole(tris, on, Mathf.Max(12, Mathf.RoundToInt(1800f / (s * s))));
             }
             if (level < 2) Press(f, where, tris, kind);
-            if (kind != 1) Sharpen(where, tris);
+            var ours = new bool[tris.Count / 3];
+            for (int f0 = 0; f0 < ours.Length; f0++) ours[f0] = mine.Contains((tris[f0 * 3], tris[f0 * 3 + 1], tris[f0 * 3 + 2]));
+            if (kind != 1) Sharpen(where, tris, ours);
             // the own faces only, and their corners
             var left = new Part3 { tris = new List<int>() };
             var place = new Dictionary<int, int>();
             var from = new List<int>();
             for (int t = 0; t < tris.Count; t += 3)
             {
-                if (!mine.Contains((tris[t], tris[t + 1], tris[t + 2]))) continue;
+                if (!ours[t / 3]) continue;
                 for (int e = 0; e < 3; e++)
                 {
                     if (!place.TryGetValue(tris[t + e], out int o)) { place[tris[t + e]] = o = from.Count; from.Add(tris[t + e]); }
                     left.tris.Add(o);
                 }
             }
-            if (from.Count == 0) return null;
+            numbers.Add(number);
+            if (from.Count == 0) { volumes.Add(d); return null; }
             left.v = new Vector3[from.Count]; left.id = new long[from.Count]; left.seam = new bool[from.Count];
             for (int i = 0; i < from.Count; i++)
             {
@@ -946,6 +981,7 @@ namespace SailingGame.World
                 return j >= ny ? 1f : Mathf.Clamp01(d[At(i, Mathf.Max(j, 0), k)] / far);
             }
             for (int i = 0; i < way.Length; i++) { Vector3 to = way[i].normalized; left.open[i] = 0.5f * (Free(left.v[i] + to * 4f, 4f) + Free(left.v[i] + to * 11f, 11f)); }
+            volumes.Add(d);
             left.tris = Merge(left.v, left.tris, Flat[kind, level], null);
             var pinned = new bool[from.Count];   // the next part has them too
             for (int i = 0; i < pinned.Length; i++)
@@ -958,46 +994,119 @@ namespace SailingGame.World
         }
 
         /// <summary>The mesh rounds every edge by its step. Each face takes the direction of the neighbours that look nearly its way
-        /// (not of those over an edge), then the corners go back onto their faces' planes: flat faces, sharp edges.</summary>
-        static void Sharpen(Vector3[] v, List<int> tris)
+        /// (not of those over an edge), then the corners go back onto their faces' planes: flat faces, sharp edges.
+        /// #356: only the faces in <paramref name="ours"/> come out right, the margin round them as far as they look: with every
+        /// pass one ring of corners less. Plain numbers, not vectors: Mono makes a call of each vector's sum.</summary>
+        static void Sharpen(Vector3[] v, List<int> list, bool[] ours)
         {
-            int faces = tris.Count / 3;
-            var around = new List<int>[v.Length];
-            for (int t = 0; t < tris.Count; t++) (around[tris[t]] ??= new List<int>(7)).Add(t / 3);
-            var n = new Vector3[faces]; var next = new Vector3[faces]; var area = new float[faces];
-            Parallel.For(0, faces, MapThreads.Options, f =>
+            const int Turns = 5, Moves = 12;
+            var tris = list.ToArray();
+            int faces = tris.Length / 3, count = v.Length;
+            // the faces round each corner, one after another
+            var first = new int[count + 1];
+            foreach (int i in tris) first[i + 1]++;
+            for (int i = 0; i < count; i++) first[i + 1] += first[i];
+            var around = new int[tris.Length];
+            var put = new int[count];
+            for (int t = 0; t < tris.Length; t++) { int i = tris[t]; around[first[i] + put[i]++] = t / 3; }
+            // the corners and the faces by the ring they lie in round our own
+            var corners = new List<int>(count); var plates = new List<int>(faces);
+            var cornersTo = new int[Turns + Moves]; var platesTo = new int[Turns + Moves];
+            var seen = new bool[count]; var had = new bool[faces];
+            for (int f = 0; f < faces; f++) if (ours[f]) for (int e = 0; e < 3; e++) { int i = tris[f * 3 + e]; if (!seen[i]) { seen[i] = true; corners.Add(i); } }
+            for (int ring = 0, from = 0; ring < Turns + Moves; ring++)
             {
-                Vector3 c = Vector3.Cross(v[tris[f * 3 + 1]] - v[tris[f * 3]], v[tris[f * 3 + 2]] - v[tris[f * 3]]);
-                area[f] = c.magnitude; n[f] = c.normalized;
-            });
-            for (int pass = 0; pass < 5; pass++)
-            {
-                Parallel.For(0, faces, MapThreads.Options, f =>
+                int to = corners.Count;
+                cornersTo[ring] = to;
+                for (; from < to; from++)
                 {
-                    Vector3 sum = default;
-                    for (int e = 0; e < 3; e++)
-                        foreach (int o in around[tris[f * 3 + e]]) sum += n[o] * (area[o] * Mathf.Exp(-(n[o] - n[f]).sqrMagnitude / (2f * 0.2f * 0.2f)));
-                    next[f] = sum.normalized;
+                    int i = corners[from];
+                    for (int q = first[i]; q < first[i + 1]; q++)
+                    {
+                        int f = around[q];
+                        if (had[f]) continue;
+                        had[f] = true; plates.Add(f);
+                        for (int e = 0; e < 3; e++) { int o = tris[f * 3 + e]; if (!seen[o]) { seen[o] = true; corners.Add(o); } }
+                    }
+                }
+                platesTo[ring] = plates.Count;
+            }
+            var n = new Vector3[faces]; var next = new Vector3[faces]; var area = new float[faces];
+            Shares(platesTo[Turns + Moves - 1], q =>
+            {
+                int f = plates[q];
+                Vector3 a = v[tris[f * 3]], b = v[tris[f * 3 + 1]], c = v[tris[f * 3 + 2]];
+                double ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, wx = c.x - a.x, wy = c.y - a.y, wz = c.z - a.z;
+                double x = uy * wz - uz * wy, y = uz * wx - ux * wz, z = ux * wy - uy * wx, l = System.Math.Sqrt(x * x + y * y + z * z);
+                area[f] = (float)l;
+                n[f] = l > 1e-5 ? new Vector3((float)(x / l), (float)(y / l), (float)(z / l)) : default;
+            });
+            for (int pass = 0; pass < Turns; pass++)
+            {
+                Shares(platesTo[Moves + Turns - 2 - pass], q =>
+                {
+                    int f = plates[q];
+                    double x = 0.0, y = 0.0, z = 0.0, mx = n[f].x, my = n[f].y, mz = n[f].z;
+                    for (int t = f * 3; t < f * 3 + 3; t++)
+                        for (int r = first[tris[t]]; r < first[tris[t] + 1]; r++)
+                        {
+                            int o = around[r];
+                            double ox = n[o].x, oy = n[o].y, oz = n[o].z, dx = ox - mx, dy = oy - my, dz = oz - mz, far = (dx * dx + dy * dy + dz * dz) * AlikeBy;
+                            if (far >= AlikeSteps) continue;   // over an edge: less than a millionth
+                            int k = (int)far;
+                            double by = area[o] * (Alike[k] + (Alike[k + 1] - Alike[k]) * (far - k));
+                            x += ox * by; y += oy * by; z += oz * by;
+                        }
+                    double l = System.Math.Sqrt(x * x + y * y + z * z);
+                    next[f] = l > 1e-5 ? new Vector3((float)(x / l), (float)(y / l), (float)(z / l)) : default;
                 });
                 (n, next) = (next, n);
             }
-            var moved = new Vector3[v.Length];
-            for (int pass = 0; pass < 12; pass++)
+            var moved = new Vector3[count];
+            var level = new float[faces];   // each face's plane
+            for (int pass = 0; pass < Moves; pass++)
             {
-                Parallel.For(0, v.Length, MapThreads.Options, i =>
+                Shares(platesTo[Moves - 1 - pass], q =>
                 {
-                    moved[i] = v[i];
-                    if (around[i] == null) return;
-                    Vector3 sum = default;
-                    foreach (int f in around[i])
-                    {
-                        Vector3 c = (v[tris[f * 3]] + v[tris[f * 3 + 1]] + v[tris[f * 3 + 2]]) / 3f;
-                        sum += n[f] * Vector3.Dot(n[f], c - v[i]);
-                    }
-                    moved[i] = v[i] + sum / around[i].Count;
+                    int f = plates[q];
+                    Vector3 a = v[tris[f * 3]], b = v[tris[f * 3 + 1]], c = v[tris[f * 3 + 2]], w = n[f];
+                    level[f] = (float)((((double)a.x + b.x + c.x) * w.x + ((double)a.y + b.y + c.y) * w.y + ((double)a.z + b.z + c.z) * w.z) / 3.0);
                 });
-                System.Array.Copy(moved, v, v.Length);
+                int many = cornersTo[Moves - 1 - pass];
+                Shares(many, q =>
+                {
+                    int i = corners[q], from = first[i], to = first[i + 1];
+                    double px = v[i].x, py = v[i].y, pz = v[i].z, x = 0.0, y = 0.0, z = 0.0;
+                    for (int r = from; r < to; r++)
+                    {
+                        int f = around[r];
+                        double nx = n[f].x, ny = n[f].y, nz = n[f].z, off = level[f] - (nx * px + ny * py + nz * pz);
+                        x += nx * off; y += ny * off; z += nz * off;
+                    }
+                    double by = 1.0 / (to - from);
+                    moved[i] = new Vector3((float)(px + x * by), (float)(py + y * by), (float)(pz + z * by));
+                });
+                for (int q = 0; q < many; q++) v[corners[q]] = moved[corners[q]];
             }
+        }
+
+        // how much a neighbour's direction counts by the square of the way between them: exp(−d² / (2 · 0.2²))
+        const int AlikeSteps = 1024;
+        const double AlikeBy = AlikeSteps / 1.2;
+        static readonly double[] Alike = MakeAlike();
+        static double[] MakeAlike()
+        {
+            var all = new double[AlikeSteps + 1];
+            for (int k = 0; k <= AlikeSteps; k++) all[k] = System.Math.Exp(-k / AlikeBy / (2.0 * 0.2 * 0.2));
+            return all;
+        }
+
+        /// <summary>A loop on the map's threads by shares of 4096: most parts are small, and a step costs less than its handing out.</summary>
+        static void Shares(int count, System.Action<int> step)
+        {
+            const int Share = 4096;
+            if (count <= Share) { for (int i = 0; i < count; i++) step(i); return; }
+            Parallel.For(0, (count + Share - 1) / Share, MapThreads.Options, q => { for (int i = q * Share, to = System.Math.Min(count, i + Share); i < to; i++) step(i); });
         }
 
         /// <summary>Without the chips that hang in the air by themselves.</summary>
@@ -1026,27 +1135,33 @@ namespace SailingGame.World
             {
                 System.Array.Clear(push, 0, push.Length);
                 var each = new Vector3[tris.Count];
-                Parallel.For(0, tris.Count / 3, MapThreads.Options, f =>
+                Shares(tris.Count / 3, f =>
                 {
                     int t = f * 3;
                     if (pass > 0 && !touched[tris[t]] && !touched[tris[t + 1]] && !touched[tris[t + 2]]) return;
                     Vector3 a = v[tris[t]], b = v[tris[t + 1]], c = v[tris[t + 2]], face = Vector3.Cross(b - a, c - a).normalized;
                     int m = Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max((b - a).sqrMagnitude, Mathf.Max((c - b).sqrMagnitude, (a - c).sqrMagnitude))) / Mathf.Max(2.5f, 0.6f * Step)), 1, 16);
+                    double fx = face.x, fy = face.y, fz = face.z, one = 1.0 / m;
                     for (int i = 0; i <= m; i++)
                         for (int j = 0; j <= m - i; j++)
                         {
-                            float x = i / (float)m, y = j / (float)m, z = 1f - x - y;
-                            Vector3 p = a * z + b * x + c * y;
-                            if (p.y < 0f) continue;
-                            float over = p.y - Ground(at, p.x, p.z);
-                            if (over > 8f) continue;
-                            Vector3 n = Normal(at, p.x, p.z, 5f);
-                            float under = 0.5f - over * n.y;
-                            if (under <= 0f || Vector3.Dot(n, face) < 0.3f || Rock(at, p.x, p.z, kind) < 0.95f) continue;
+                            double x = i * one, y = j * one, z = 1.0 - x - y, py = a.y * z + b.y * x + c.y * y;
+                            if (py < 0.0) continue;
+                            float px = (float)(a.x * z + b.x * x + c.x * y), pz = (float)(a.z * z + b.z * x + c.z * y);
+                            double over = py - Ground(at, px, pz);
+                            if (over > 8.0) continue;
+                            // the ground's normal (Normal), its height first: most places end there
+                            const float R = 5f;
+                            double nx = Ground(at, px - R, pz) - Ground(at, px + R, pz), most = over > 0.5 ? 4.0 * R * R * (4.0 * over * over - 1.0) : 0.0, nz = Ground(at, px, pz - R) - Ground(at, px, pz + R), flat = nx * nx + nz * nz;
+                            if (over > 0.5 && flat <= most) continue;   // 0.5 − over · n.y ≤ 0
+                            double l = 1.0 / System.Math.Sqrt(flat + 4.0 * R * R), ny = 2.0 * R * l, under = 0.5 - over * ny;
+                            nx *= l; nz *= l;
+                            if (under <= 0.0 || nx * fx + ny * fy + nz * fz < 0.3 || Rock(at, px, pz, kind) < 0.95f) continue;
+                            if (under > Most) under = Most;
                             for (int e = 0; e < 3; e++)
                             {
-                                Vector3 by = n * (Mathf.Min(under, Most) * (e == 0 ? z : e == 1 ? x : y));
-                                if (each[t + e].sqrMagnitude < by.sqrMagnitude) each[t + e] = by;
+                                double by = under * (e == 0 ? z : e == 1 ? x : y);
+                                if (each[t + e].sqrMagnitude < by * by) each[t + e] = new Vector3((float)(nx * by), (float)(ny * by), (float)(nz * by));
                             }
                         }
                 });
@@ -1078,12 +1193,13 @@ namespace SailingGame.World
             }
             int cellX = (int)System.Math.Floor(at.x / 46.0), cellZ = (int)System.Math.Floor(at.z / 46.0);
             float restX = (float)(at.x - cellX * 46.0), restZ = (float)(at.z - cellZ * 46.0);
-            Parallel.For(0, v.Length, MapThreads.Options, i =>
+            Shares(v.Length, i =>
             {
                 Vector3 p = v[i];
-                float x = Mathf.Pow(Mathf.Abs(n[i].x), 5f) + 1e-9f, z = Mathf.Pow(Mathf.Abs(n[i].z), 5f) + 1e-9f;
+                float x = Mathf.Abs(n[i].x), z = Mathf.Abs(n[i].z);
+                x = x * x * x * x * x + 1e-9f; z = z * z * z * z * z + 1e-9f;
                 x /= x + z; z = 1f - x;
-                float h = (x > 0.02f ? Scan(p.z + restZ, cellZ, p.y, 1, Roll[kind]) * x : 0f) + (z > 0.02f ? Scan(p.x + restX, cellX, p.y, 2, Roll[kind]) * z : 0f);
+                float h = (x > 0.02f ? Scan(p.z + restZ, cellZ, p.y, 1, kind) * x : 0f) + (z > 0.02f ? Scan(p.x + restX, cellX, p.y, 2, kind) * z : 0f);
                 v[i] = p + new Vector3(n[i].x, n[i].y * 0.4f, n[i].z).normalized * (Mathf.Max(h, -0.5f) * Deep[kind] * Mathf.Clamp01((p.y + 3f) / 8f));
             });
         }
@@ -1092,26 +1208,43 @@ namespace SailingGame.World
 
         /// <summary>The scans over a plane, m: overlapping patches ≈ 80 × 34 m, each its own piece of a scan, turned, scaled and
         /// mirrored by its own measure, the higher rock over the lower. RockSkin.shader has the same patches: change both.</summary>
-        static float Scan(float u, int cells, float w, uint side, float roll)
+        static float Scan(float u, int cells, float w, uint side, int kind)
         {
             int ci = Mathf.FloorToInt(u / 46f), cj = Mathf.FloorToInt(w / 17f);
-            float f1 = -1e9f, f2 = -1e9f, f3 = -1e9f, x1 = 0f, y1 = 0f, x2 = 0f, y2 = 0f; uint h1 = 0, h2 = 0;
+            double f1 = -1e9, f2 = -1e9, f3 = -1e9, x1 = 0.0, y1 = 0.0, x2 = 0.0, y2 = 0.0; uint h1 = 0, h2 = 0;
+            double[] cos = TurnCos[kind], sin = TurnSin[kind];
             for (int b = -1; b <= 1; b++)
                 for (int a = -1; a <= 1; a++)
                 {
                     uint h = unchecked(Mix((uint)(ci + cells + a) * 0x9E3779B1u ^ (uint)(cj + b) * 0x85EBCA77u ^ side * 0xC2B2AE3Du));
-                    float x = u - (ci + a + 0.15f + 0.7f * (h & 255) / 255f) * 46f, y = w - (cj + b + 0.15f + 0.7f * (h >> 8 & 255) / 255f) * 17f;
-                    float turn = (roll + 12f * ((h >> 16 & 255) / 255f - 0.5f)) * Mathf.Deg2Rad, c = Mathf.Cos(turn), s = Mathf.Sin(turn), size = 0.75f + 0.55f * (h >> 24) / 255f;
-                    float px = (x * c + y * s) / size, py = (y * c - x * s) / size, f = 1f - Mathf.Max(Mathf.Abs(px) / 40f, Mathf.Abs(py) / 17f);
+                    double x = u - (ci + a + 0.15 + 0.7 / 255.0 * (h & 255)) * 46.0, y = w - (cj + b + 0.15 + 0.7 / 255.0 * (h >> 8 & 255)) * 17.0;
+                    double c = cos[h >> 16 & 255], s = sin[h >> 16 & 255], by = PatchSize[h >> 24];
+                    double px = (x * c + y * s) * by, py = (y * c - x * s) * by, wide = (px < 0.0 ? -px : px) * (1.0 / 40.0), high = (py < 0.0 ? -py : py) * (1.0 / 17.0), f = 1.0 - (wide > high ? wide : high);
                     if (f > f1) { f3 = f2; f2 = f1; x2 = x1; y2 = y1; h2 = h1; f1 = f; x1 = px; y1 = py; h1 = h; }
                     else if (f > f2) { f3 = f2; f2 = f; x2 = px; y2 = py; h2 = h; }
                     else if (f > f3) f3 = f;
                 }
-            float r1 = Read(x1, y1, h1), r2 = Read(x2, y2, h2);
+            double r1 = Read((float)x1, (float)y1, h1), r2 = Read((float)x2, (float)y2, h2);
             // the second is nothing where a third takes its place: no seam
-            float k1 = Mathf.Pow((f1 - f3) * Mathf.Exp(0.5f * r1), 4f) + 1e-12f, k2 = Mathf.Pow((f2 - f3) * Mathf.Exp(0.5f * r2), 4f);
-            return (r1 * k1 + r2 * k2) / (k1 + k2);
+            double k1 = (f1 - f3) * System.Math.Exp(0.5 * r1), k2 = (f2 - f3) * System.Math.Exp(0.5 * r2);
+            k1 *= k1; k1 = k1 * k1 + 1e-12; k2 *= k2; k2 *= k2;
+            return (float)((r1 * k1 + r2 * k2) / (k1 + k2));
         }
+
+        // a patch's turn by the rock and its size (÷), each by a byte of its number
+        static readonly double[][] TurnCos = Turns(System.Math.Cos), TurnSin = Turns(System.Math.Sin);
+        static readonly double[] PatchSize = new double[256];
+        static double[][] Turns(System.Func<double, double> of)
+        {
+            var all = new double[Roll.Length][];
+            for (int k = 0; k < all.Length; k++)
+            {
+                all[k] = new double[256];
+                for (int q = 0; q < 256; q++) all[k][q] = of((Roll[k] + 12.0 * (q / 255.0 - 0.5)) * (System.Math.PI / 180.0));
+            }
+            return all;
+        }
+        static RockSkin() { for (int q = 0; q < 256; q++) PatchSize[q] = 1.0 / (0.75 + 0.55 * q / 255.0); }
 
         static float Read(float x, float y, uint h)
         {

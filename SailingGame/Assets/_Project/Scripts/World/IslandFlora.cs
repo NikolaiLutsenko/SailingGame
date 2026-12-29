@@ -292,9 +292,9 @@ namespace SailingGame.World
                     slope[k] = (float)System.Math.Sqrt(gx * gx + gz * gz);
                 }
             var wall = (float[])slope.Clone();
-            RockRelief.MaxFilter(wall, res, 3);
+            GridFilter.Extreme(wall, res, 3);
             var high = (float[])h.Clone();
-            RockRelief.MaxFilter(high, res, 3);
+            GridFilter.Extreme(high, res, 3);
             var sc = new float[n];
             for (int k = 0; k < n; k++)
             {
@@ -441,7 +441,7 @@ namespace SailingGame.World
 
             // the highest ground within ≈ 200 m: rock in the sea only off high rocky shores (as RockRelief's stacks)
             var nearHigh = (float[])h.Clone();
-            RockRelief.MaxFilter(nearHigh, res, 12);
+            GridFilter.Extreme(nearHigh, res, 12);
 
             // M19.24 (9.4): the ground's hollowness — the mean of the heights round it (≈ ±50 m) minus its own: + in
             // valleys and hollows (wet), − on crests and spurs (dry); and each island's top (the highest ground within
@@ -462,7 +462,7 @@ namespace SailingGame.World
                     int q = (j / 4) * cr + i / 4;
                     if (h[j * res + i] > topC[q]) topC[q] = h[j * res + i];
                 }
-            RockRelief.MaxFilter(topC, cr, 10);
+            GridFilter.Extreme(topC, cr, 10);
             float IslandTop(int i, int j) => topC[(j / 4) * cr + i / 4];
 
             ulong seed = FloraSeed(m);
@@ -570,8 +570,8 @@ namespace SailingGame.World
                         PutAt(proto, x0 + rng.Range(-0.5f, 0.5f) * cell, z0 + rng.Range(-0.5f, 0.5f) * cell, scale, sink, tilt, peakR);
                     Vector2? PutAt(int proto, float x, float z, float scale, float sink, float tilt, float peakR = 2.5f, byte share = 0)
                     {
-                        if (detail != null && detail.Peak(x, z, peakR) > 0.6f * peakR) return null;
-                        float y = detail != null ? detail.Height(x, z) : m.Sample(x, z);
+                        if (detail != null && detail.Pointed(x, z, peakR, 0.6f * peakR)) return null;
+                        float y = detail != null ? detail.Drawn(x, z) : m.Sample(x, z);
                         rl.Add(new Instance
                         {
                             proto = (ushort)proto, x = x, y = y - sink, z = z, yaw = rng.Range(0f, 360f),
@@ -590,7 +590,7 @@ namespace SailingGame.World
                         int q0 = jj * res + ii;
                         return (S(q0) * (1f - tx) + S(q0 + 1) * tx) * (1f - tz) + (S(q0 + res) * (1f - tx) + S(q0 + res + 1) * tx) * tz;
                     }
-                    float G(float px, float pz) => detail != null ? detail.Height(px, pz) : m.Sample(px, pz);
+                    float G(float px, float pz) => detail != null ? detail.Drawn(px, pz) : m.Sample(px, pz);
                     // something lying flat on the ground at (px, pz): turned round yaw, tilted to the ground's slope there
                     void Lay(int proto, float px, float pz, float scale, float lift, float yaw)
                     {
@@ -777,7 +777,7 @@ namespace SailingGame.World
                             float x = cx + Mathf.Cos(ang) * rr, z = cz + Mathf.Sin(ang) * rr;
                             int shape = rng.Chance(0.3f) ? 4 : rng.Chance(0.35f) ? rng.Range(5, 7) : rng.Range(0, 4);
                             float tilt = shape == 4 ? 6f : 18f;
-                            float y = detail != null ? detail.Height(x, z) : m.Sample(x, z);
+                            float y = detail != null ? detail.Drawn(x, z) : m.Sample(x, z);
                             rl.Add(new Instance
                             {
                                 proto = (ushort)RockProto(shape, sc > 2.5f, BeachRockKind), x = x, y = y - sc * rng.Range(0.2f, 0.45f), z = z,
@@ -834,12 +834,12 @@ namespace SailingGame.World
                         float dx = slope > 0.05f ? -gx / len : 0f, dz = slope > 0.05f ? -gz / len : 1f;
                         float yaw = Mathf.Atan2(dx, dz) * Mathf.Rad2Deg + rng.Range(-25f, 25f);
                         float x = x0 + rng.Range(-0.5f, 0.5f) * cell - dx * sc * 0.3f, z = z0 + rng.Range(-0.5f, 0.5f) * cell - dz * sc * 0.3f;
-                        float y = detail != null ? detail.Height(x, z) : m.Sample(x, z);
+                        float y = detail != null ? detail.Drawn(x, z) : m.Sample(x, z);
                         // M19.12 (the user's sea stack: blocks stuck on a smooth cone, hanging off its top): the mass's back
                         // (uphill) and both sides must be in the ground — where the ground falls away behind or beside it
                         // (a narrow top, a ridge, a stack) it would hang in the air like a box glued on
                         {
-                            float Gh(float px, float pz) => detail != null ? detail.Height(px, pz) : m.Sample(px, pz);
+                            float Gh(float px, float pz) => detail != null ? detail.Drawn(px, pz) : m.Sample(px, pz);
                             float sx = dz, sz = -dx;   // along the contour
                             float r = sc * 0.9f;
                             if (Gh(x - dx * r, z - dz * r) < y - sc * 0.25f) return;            // the back

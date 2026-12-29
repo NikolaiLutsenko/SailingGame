@@ -28,7 +28,7 @@ namespace SailingGame.MapGen
             float cell = map.cellSize;
             var h = map.height;
             var low = (float[])h.Clone();
-            MinFilter(low, res, 3);
+            GridFilter.Extreme(low, res, 3, low: true);
             var cone = new float[n];
             var isWall = new bool[n];
             var slope = new float[n];
@@ -89,25 +89,6 @@ namespace SailingGame.MapGen
                     talus[k] = Math.Min(1f, fill / 6f);
                 }
             map.talus = talus;
-        }
-
-        static void MinFilter(float[] a, int res, int r)
-        {
-            var tmp = new float[a.Length];
-            for (int j = 0; j < res; j++)
-                for (int i = 0; i < res; i++)
-                {
-                    float m = float.MaxValue;
-                    for (int d = -r; d <= r; d++) { int q = i + d; if (q >= 0 && q < res) m = Math.Min(m, a[j * res + q]); }
-                    tmp[j * res + i] = m;
-                }
-            for (int j = 0; j < res; j++)
-                for (int i = 0; i < res; i++)
-                {
-                    float m = float.MaxValue;
-                    for (int d = -r; d <= r; d++) { int q = j + d; if (q >= 0 && q < res) m = Math.Min(m, tmp[q * res + i]); }
-                    a[j * res + i] = m;
-                }
         }
     }
 }

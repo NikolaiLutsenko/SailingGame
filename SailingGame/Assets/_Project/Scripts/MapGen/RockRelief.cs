@@ -96,22 +96,23 @@ namespace SailingGame.MapGen
             if (anyWater) DistanceField.Compute(water, res, inland, new int[n]);
             var landFrac = new float[n];
             for (int k = 0; k < n; k++) landFrac[k] = h0[k] >= 0f ? 1f : 0f;
-            Blur(landFrac, res, 7);
+            GridFilter.MeanHeld(landFrac, res, 7);
             // the highest ground within 12 cells (≈ 200 m): towers and stacks stand only by high rock (2026-12-09, late
             // night, the user: pillars beside the flattest island looked odd — by a tall mountain they would not)
             var nearHigh = (float[])h0.Clone();
-            MaxFilter(nearHigh, res, 12);
+            GridFilter.Extreme(nearHigh, res, 12);
             // the highest ground within 4 cells (≈ 65 m): how high a sea cliff here would stand (v11)
             var ahead = (float[])h0.Clone();
-            MaxFilter(ahead, res, 4);
+            GridFilter.Extreme(ahead, res, 4);
             // v19 (#222): the highest ground within 3 cells (≈ 50 m): a sea stack only off a shore that rises steeply
             var cliffNear = (float[])h0.Clone();
-            MaxFilter(cliffNear, res, 3);
+            GridFilter.Extreme(cliffNear, res, 3);
             var smooth = (float[])h0.Clone();
-            Blur(smooth, res, 4); Blur(smooth, res, 4);
+            GridFilter.MeanHeld(smooth, res, 4); GridFilter.MeanHeld(smooth, res, 4);
             // v18 (#76): the 3×3 mean, for the basalt crests (one cell standing alone is not a crest)
             var fine = new float[n];
-            for (int j = 0; j < res; j++)
+            System.Threading.Tasks.Parallel.For(0, res, MapThreads.Options, j =>
+            {
                 for (int i = 0; i < res; i++)
                 {
                     float acc = 0f;
@@ -120,11 +121,15 @@ namespace SailingGame.MapGen
                             acc += h0[Math.Max(0, Math.Min(res - 1, j + dj)) * res + Math.Max(0, Math.Min(res - 1, i + di))];
                     fine[j * res + i] = acc / 9f;
                 }
+            });
 
             ulong sFlute = MapHash.Hash(seed, 0xB0C1), sTer = MapHash.Hash(seed, 0xB0C2), sCliff = MapHash.Hash(seed, 0xB0C3);
             ulong sTower = MapHash.Hash(seed, 0xB0C4), sStack = MapHash.Hash(seed, 0xB0C5), sWall = MapHash.Hash(seed, 0xB0C6);
             ulong sPlunge = MapHash.Hash(seed, 0xB0C7);
 
+            // #356: which towers and stacks stand is settled once for the whole grid, not again for every cell near them
+            var towers = new Standing(map, nearHigh, inland, cliffNear, TowerGrid, sTower, false, owner, geo, rocky);
+            var stacksUp = new Standing(map, nearHigh, inland, cliffNear, StackGrid, sStack, true, owner, geo, rocky);
             // rows in parallel: each writes only its own cells of outH, reads h0 / h (untouched until the end)
             System.Threading.Tasks.Parallel.For(0, res, SailingGame.MapGen.MapThreads.Options, j =>
             {
@@ -195,24 +200,13 @@ namespace SailingGame.MapGen
                     // decided by its centre's island (Towers); it is drawn on every cell it covers — it was only drawn
                     // where this cell was ≤ 5 u deep and owned by a rocky limestone island, so its foot was cut by a
                     // vertical plane along the isobath or the line between two islands
-                    v = Math.Max(v, Towers(map, nearHigh, inland, cliffNear, x, z, TowerGrid, sTower, sWall, false, owner, geo, rocky));
-                    v = Math.Max(v, Towers(map, nearHigh, inland, cliffNear, x, z, StackGrid, sStack, sWall, true, owner, geo, rocky));
+                    v = Math.Max(v, towers.Over(map, x, z, sWall));
+                    v = Math.Max(v, stacksUp.Over(map, x, z, sWall));
                     outH[k] = v;
                 }
             });
             // #222: count the stacks for MapGenPreview — how many, how many off a gentle shore (before h changes: map.Sample reads it)
-            {
-                int g0x = (int)Math.Floor(map.WorldX(0) / StackGrid), g1x = (int)Math.Floor(map.WorldX(res - 1) / StackGrid);
-                int g0z = (int)Math.Floor(map.WorldZ(0) / StackGrid), g1z = (int)Math.Floor(map.WorldZ(res - 1) / StackGrid);
-                for (int gz = g0z; gz <= g1z; gz++)
-                    for (int gx = g0x; gx <= g1x; gx++)
-                        if (Candidate(map, nearHigh, inland, cliffNear, gx, gz, StackGrid, sStack, true, owner, geo, rocky,
-                                      out _, out _, out _, out _, out _, out _, out _, out int ck))
-                        {
-                            map.seaStacks++;
-                            if (cliffNear[ck] < 8f) map.seaStacksGentle++;
-                        }
-            }
+            stacksUp.Count(map, cliffNear);
             Array.Copy(outH, h, n);
         }
 
@@ -258,106 +252,117 @@ namespace SailingGame.MapGen
             return r2 < p;
         }
 
-        /// <summary>The highest tower over (x, z) from the jittered grid around it; float.MinValue if none.</summary>
-        static float Towers(MapData map, float[] nearHigh, float[] inland, float[] cliffNear, float x, float z, float grid, ulong seed, ulong sWall, bool stacks,
-                            int[] owner, byte[] geo, bool[] rocky)
+        /// <summary>The towers (or the stacks) that stand on the map: the jittered grid, one cell more on every side.</summary>
+        sealed class Standing
         {
-            float best = float.MinValue;
-            int gx0 = (int)Math.Floor(x / grid), gz0 = (int)Math.Floor(z / grid);
-            for (int dz = -1; dz <= 1; dz++)
-                for (int dx = -1; dx <= 1; dx++)
-                {
-                    if (!Candidate(map, nearHigh, inland, cliffNear, gx0 + dx, gz0 + dz, grid, seed, stacks, owner, geo, rocky,
-                                   out ulong hsh, out float cx, out float cz, out float baseH, out float p, out float r2, out float r3, out _)) continue;
-                    // v10: no two towers alike — an outline stretched up to 2.2× along a random direction, and one of
-                    // four forms: dome, tilted block, crown of spires, fin (a long blade with a ragged crest)
-                    ulong h2 = MapHash.Hash(hsh, 0x70E7);
-                    float q0 = (h2 & 0xFFFF) / 65535f, q1 = ((h2 >> 16) & 0xFFFF) / 65535f,
-                          q2 = ((h2 >> 32) & 0xFFFF) / 65535f, q3 = ((h2 >> 48) & 0xFFFF) / 65535f;
-                    int form = stacks ? (q0 < 0.6f ? 0 : 2) : (int)(q0 * 3.999f);
-                    float stretch = form == 3 ? 1.8f + 0.6f * q1 : 1f + 0.8f * q1;
-                    float ang = q2 * 6.2831853f, ca = (float)Math.Cos(ang), sa = (float)Math.Sin(ang);
-                    // a tower must be several heightmap samples (≈ 4 u) across, or it reads as a cone (first try: 6–15 u)
-                    // v12 (2026-12-10, the user: the tower in the sea "somehow too big"): karst in the water 14–32 → 10–20 u
-                    // across, 14–40 → 12–30 u tall (≈ 32–81 m); on the land as before
-                    bool inSea = !stacks && baseH < 0f;
-                    float rad = stacks ? 6f + 6f * r3 : inSea ? 10f + 10f * r3 : 14f + 18f * r3;
-                    float tall = stacks ? 8f + 12f * r2 / Math.Max(p, 0.01f)
-                               : inSea ? 12f + 18f * r2 / Math.Max(p, 0.01f) : 14f + 26f * r2 / Math.Max(p, 0.01f);
-                    if (form == 2) tall *= 1.2f;
-                    float top = Math.Max(baseH, 0f) + tall;
-                    float ex = x - cx, ez = z - cz;
-                    float lu = (ex * ca + ez * sa) / (float)Math.Sqrt(stretch), lv = (-ex * sa + ez * ca) * (float)Math.Sqrt(stretch);
-                    // ragged outline, near-vertical wall (≈ 4 u wide)
-                    float d = (float)Math.Sqrt(lu * lu + lv * lv);
-                    d *= 1f + 0.3f * Noise2D.Fbm(sWall + hsh, x / 14f, z / 14f, 2);
-                    if (d >= rad) continue;
-                    float wall = MapMath.Smoothstep(rad, rad - 5f, d);
-                    float u = d / rad;
-                    float rough = 1.5f * Noise2D.Fbm(sWall + 7UL, x / 9f, z / 9f, 2);
-                    float hgt;
-                    switch (form)
-                    {
-                        case 1:   // tilted block: a flat top dipping 25–50 % of its height across the tower
-                            hgt = top * (1f - (0.25f + 0.25f * q3) * 0.5f * (1f + lu / (rad * (float)Math.Sqrt(stretch)))) + rough;
-                            break;
-                        case 2:   // crown of spires: ridged noise cuts the top into pinnacles 30–45 % of the height deep
-                            hgt = top * (1f - (0.3f + 0.15f * q3) * (1f - Noise2D.Ridged(sWall + hsh + 3UL, x / 7f, z / 7f, 2)) - 0.1f * u * u) + rough;
-                            break;
-                        case 3:   // fin: the crest falls toward both ends, ragged along its length
-                            hgt = top * (1f - 0.35f * u * u + 0.08f * Noise2D.Fbm(sWall + hsh + 5UL, lu / 6f, 0.5f, 2)) + rough;
-                            break;
-                        default:  // dome
-                            hgt = top * (1f - 0.15f * u * u) + rough;
-                            break;
-                    }
-                    float ground = map.Sample(x, z);
-                    float v = MapMath.Lerp(ground, Math.Max(ground, hgt), wall);
-                    if (v > best) best = v;
-                }
-            return best;
-        }
-
-        /// <summary>Each cell becomes the highest value within r cells (square, two passes).</summary>
-        public static void MaxFilter(float[] a, int res, int r)
-        {
-            var tmp = new float[a.Length];
-            for (int j = 0; j < res; j++)
-                for (int i = 0; i < res; i++)
-                {
-                    float m = float.MinValue;
-                    for (int q = Math.Max(0, i - r); q <= Math.Min(res - 1, i + r); q++) m = Math.Max(m, a[j * res + q]);
-                    tmp[j * res + i] = m;
-                }
-            for (int j = 0; j < res; j++)
-                for (int i = 0; i < res; i++)
-                {
-                    float m = float.MinValue;
-                    for (int q = Math.Max(0, j - r); q <= Math.Min(res - 1, j + r); q++) m = Math.Max(m, tmp[q * res + i]);
-                    a[j * res + i] = m;
-                }
-        }
-
-        static void Blur(float[] a, int res, int r)
-        {
-            var tmp = new float[a.Length];
-            float inv = 1f / (2 * r + 1);
-            for (int pass = 0; pass < 2; pass++)
+            sealed class Tower
             {
-                var src = pass == 0 ? a : tmp;
-                var dst = pass == 0 ? tmp : a;
-                for (int line = 0; line < res; line++)
-                {
-                    float acc = 0f;
-                    for (int q = -r; q <= r; q++) acc += src[Idx(line, Math.Min(res - 1, Math.Max(0, q)), pass)];
-                    for (int p = 0; p < res; p++)
-                    {
-                        dst[Idx(line, p, pass)] = acc * inv;
-                        acc += src[Idx(line, Math.Min(res - 1, p + r + 1), pass)] - src[Idx(line, Math.Max(0, p - r), pass)];
-                    }
-                }
+                public ulong hsh;
+                public float cx, cz, ca, sa, root, rad, top, q3;   // root: √ of how far the outline is stretched
+                public int form, ck;
             }
-            int Idx(int line, int p, int pass) => pass == 0 ? line * res + p : p * res + line;
+
+            readonly float grid;
+            readonly int x0, z0, wide, high;
+            readonly Tower[] all;
+            readonly bool[] near;   // one stands in the grid cell or in the eight round it
+
+            public Standing(MapData map, float[] nearHigh, float[] inland, float[] cliffNear, float grid, ulong seed, bool stacks,
+                            int[] owner, byte[] geo, bool[] rocky)
+            {
+                this.grid = grid;
+                int last = map.resolution - 1;
+                x0 = (int)Math.Floor(map.WorldX(0) / grid) - 1; z0 = (int)Math.Floor(map.WorldZ(0) / grid) - 1;
+                wide = (int)Math.Floor(map.WorldX(last) / grid) + 2 - x0; high = (int)Math.Floor(map.WorldZ(last) / grid) + 2 - z0;
+                all = new Tower[wide * high];
+                near = new bool[wide * high];
+                for (int gz = 0; gz < high; gz++)
+                    for (int gx = 0; gx < wide; gx++)
+                    {
+                        if (!Candidate(map, nearHigh, inland, cliffNear, x0 + gx, z0 + gz, grid, seed, stacks, owner, geo, rocky,
+                                       out ulong hsh, out float cx, out float cz, out float baseH, out float p, out float r2, out float r3, out int ck)) continue;
+                        // v10: no two towers alike — an outline stretched up to 2.2× along a random direction, and one of
+                        // four forms: dome, tilted block, crown of spires, fin (a long blade with a ragged crest)
+                        ulong h2 = MapHash.Hash(hsh, 0x70E7);
+                        float q0 = (h2 & 0xFFFF) / 65535f, q1 = ((h2 >> 16) & 0xFFFF) / 65535f,
+                              q2 = ((h2 >> 32) & 0xFFFF) / 65535f, q3 = ((h2 >> 48) & 0xFFFF) / 65535f;
+                        int form = stacks ? (q0 < 0.6f ? 0 : 2) : (int)(q0 * 3.999f);
+                        float stretch = form == 3 ? 1.8f + 0.6f * q1 : 1f + 0.8f * q1;
+                        float ang = q2 * 6.2831853f, ca = (float)Math.Cos(ang), sa = (float)Math.Sin(ang);
+                        // a tower must be several heightmap samples (≈ 4 u) across, or it reads as a cone (first try: 6–15 u)
+                        // v12 (2026-12-10, the user: the tower in the sea "somehow too big"): karst in the water 14–32 → 10–20 u
+                        // across, 14–40 → 12–30 u tall (≈ 32–81 m); on the land as before
+                        bool inSea = !stacks && baseH < 0f;
+                        float rad = stacks ? 6f + 6f * r3 : inSea ? 10f + 10f * r3 : 14f + 18f * r3;
+                        float tall = stacks ? 8f + 12f * r2 / Math.Max(p, 0.01f)
+                                   : inSea ? 12f + 18f * r2 / Math.Max(p, 0.01f) : 14f + 26f * r2 / Math.Max(p, 0.01f);
+                        if (form == 2) tall *= 1.2f;
+                        all[gz * wide + gx] = new Tower
+                        {
+                            hsh = hsh, cx = cx, cz = cz, ca = ca, sa = sa, root = (float)Math.Sqrt(stretch),
+                            rad = rad, top = Math.Max(baseH, 0f) + tall, q3 = q3, form = form, ck = ck,
+                        };
+                        for (int j = Math.Max(0, gz - 1); j <= Math.Min(high - 1, gz + 1); j++)
+                            for (int i = Math.Max(0, gx - 1); i <= Math.Min(wide - 1, gx + 1); i++) near[j * wide + i] = true;
+                    }
+            }
+
+            /// <summary>For MapGenPreview (#222): the stacks, and those off a gentle shore.</summary>
+            public void Count(MapData map, float[] cliffNear)
+            {
+                for (int gz = 1; gz < high - 1; gz++)
+                    for (int gx = 1; gx < wide - 1; gx++)
+                    {
+                        var t = all[gz * wide + gx];
+                        if (t == null) continue;
+                        map.seaStacks++;
+                        if (cliffNear[t.ck] < 8f) map.seaStacksGentle++;
+                    }
+            }
+
+            /// <summary>The highest tower over (x, z), a point of the map; float.MinValue if none.</summary>
+            public float Over(MapData map, float x, float z, ulong sWall)
+            {
+                float best = float.MinValue;
+                int at = ((int)Math.Floor(z / grid) - z0) * wide + (int)Math.Floor(x / grid) - x0;
+                if (!near[at]) return best;
+                for (int dz = -1; dz <= 1; dz++)
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        var t = all[at + dz * wide + dx];
+                        if (t == null) continue;
+                        float ex = x - t.cx, ez = z - t.cz, rad = t.rad, top = t.top, q3 = t.q3;
+                        float lu = (ex * t.ca + ez * t.sa) / t.root, lv = (-ex * t.sa + ez * t.ca) * t.root;
+                        // ragged outline, near-vertical wall (≈ 4 u wide)
+                        float d = (float)Math.Sqrt(lu * lu + lv * lv);
+                        if (d * 0.6f >= rad) continue;   // the noise takes off 0.3 of it, a little over at most
+                        d *= 1f + 0.3f * Noise2D.Fbm(sWall + t.hsh, x / 14f, z / 14f, 2);
+                        if (d >= rad) continue;
+                        float wall = MapMath.Smoothstep(rad, rad - 5f, d);
+                        float u = d / rad;
+                        float rough = 1.5f * Noise2D.Fbm(sWall + 7UL, x / 9f, z / 9f, 2);
+                        float hgt;
+                        switch (t.form)
+                        {
+                            case 1:   // tilted block: a flat top dipping 25–50 % of its height across the tower
+                                hgt = top * (1f - (0.25f + 0.25f * q3) * 0.5f * (1f + lu / (rad * t.root))) + rough;
+                                break;
+                            case 2:   // crown of spires: ridged noise cuts the top into pinnacles 30–45 % of the height deep
+                                hgt = top * (1f - (0.3f + 0.15f * q3) * (1f - Noise2D.Ridged(sWall + t.hsh + 3UL, x / 7f, z / 7f, 2)) - 0.1f * u * u) + rough;
+                                break;
+                            case 3:   // fin: the crest falls toward both ends, ragged along its length
+                                hgt = top * (1f - 0.35f * u * u + 0.08f * Noise2D.Fbm(sWall + t.hsh + 5UL, lu / 6f, 0.5f, 2)) + rough;
+                                break;
+                            default:  // dome
+                                hgt = top * (1f - 0.15f * u * u) + rough;
+                                break;
+                        }
+                        float ground = map.Sample(x, z);
+                        float v = MapMath.Lerp(ground, Math.Max(ground, hgt), wall);
+                        if (v > best) best = v;
+                    }
+                return best;
+            }
         }
     }
 }

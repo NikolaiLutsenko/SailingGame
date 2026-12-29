@@ -17,41 +17,48 @@ namespace SailingGame.MapGen
         /// <param name="nearest">out: index of the nearest site, −1 if there are no sites</param>
         public static void Compute(bool[] site, int res, float[] dist, int[] nearest)
         {
-            int n = res * res;
-            var colD = new double[n];
-            var colRow = new int[n];
+            var colRow = new int[res * res];   // the nearest site in the cell's own column (of two as near the lower), −1: none
 
-            // columns, then rows, in parallel: each line writes only its own cells
-            // pass 1: along each column (fixed i, varying j)
-            Parallel.For(0, res, MapThreads.Options, () => new Line(res), (i, _, line) =>
+            // pass 1: the columns, swept row by row (the grid lies by rows in memory); in parallel by strips of columns
+            const int Strip = 64;
+            Parallel.For(0, (res + Strip - 1) / Strip, MapThreads.Options, s =>
             {
-                double[] f = line.f, d = line.d; int[] arg = line.arg;
-                for (int j = 0; j < res; j++) f[j] = site[j * res + i] ? 0.0 : Inf;
-                Transform1D(f, res, d, arg, line.v, line.z);
-                for (int j = 0; j < res; j++)
-                {
-                    colD[j * res + i] = d[j];
-                    colRow[j * res + i] = arg[j];
-                }
-                return line;
-            }, _ => { });
+                int i0 = s * Strip, i1 = Math.Min(res, i0 + Strip);
+                for (int i = i0; i < i1; i++) colRow[i] = site[i] ? 0 : -1;
+                for (int j = 1; j < res; j++)
+                    for (int k = j * res + i0, end = j * res + i1; k < end; k++) colRow[k] = site[k] ? j : colRow[k - res];
+                var below = new int[i1 - i0];
+                for (int i = 0; i < below.Length; i++) below[i] = -1;
+                for (int j = res - 1; j >= 0; j--)
+                    for (int i = 0, k = j * res + i0; i < below.Length; i++, k++)
+                    {
+                        int up = colRow[k];
+                        if (up == j) { below[i] = j; continue; }
+                        int down = below[i];
+                        if (down >= 0 && (up < 0 || down - j < j - up)) colRow[k] = down;
+                    }
+            });
 
-            // pass 2: along each row, on top of the column result
+            // pass 2: along each row, on top of the column result; each row writes only its own cells
             Parallel.For(0, res, MapThreads.Options, () => new Line(res), (j, _, line) =>
             {
                 double[] f = line.f, d = line.d; int[] arg = line.arg;
                 int row = j * res;
-                for (int i = 0; i < res; i++) f[i] = colD[row + i];
+                for (int i = 0; i < res; i++)
+                {
+                    int r = colRow[row + i];
+                    f[i] = r >= 0 ? (double)(j - r) * (j - r) : Inf;
+                }
                 Transform1D(f, res, d, arg, line.v, line.z);
                 for (int i = 0; i < res; i++)
                 {
-                    int c = arg[i];
                     if (d[i] >= Inf * 0.5)
                     {
                         dist[row + i] = float.MaxValue;
                         nearest[row + i] = -1;
                         continue;
                     }
+                    int c = arg[i];
                     dist[row + i] = (float)Math.Sqrt(d[i]);
                     nearest[row + i] = colRow[row + c] * res + c;
                 }

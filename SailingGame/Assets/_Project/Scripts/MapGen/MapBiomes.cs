@@ -29,7 +29,7 @@ namespace SailingGame.MapGen
             ulong sVeg = MapHash.Hash(seed, 1), sVeg2 = MapHash.Hash(seed, 2), sRock = MapHash.Hash(seed, 3);
             ulong sBed = MapHash.Hash(seed, 4), sBed2 = MapHash.Hash(seed, 5);
             var h = m.height;
-            for (int j = 0; j < res; j++)
+            System.Threading.Tasks.Parallel.For(0, res, MapThreads.Options, j =>   // each row writes only its own cells
             {
                 float z = m.WorldZ(j);
                 for (int i = 0; i < res; i++)
@@ -79,7 +79,7 @@ namespace SailingGame.MapGen
                     }
                     biome[k] = (byte)b;
                 }
-            }
+            });
             return biome;
         }
 

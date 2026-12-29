@@ -1428,6 +1428,7 @@ namespace SailingGame.World
                 float stepM = size / (hr - 1);
                 b.needles = TerrainDetail.Despike(heights, stepM / span, (10f - minH) / span);
             }
+            detail.Ready(heights, minH, span);
             MapGenTimes.Mark("heights");
             // #371: beside all the rest, which only reads the heights
             var rocks = map.ice != null || SailingGame.Core.Looks.Off ? null
@@ -1614,13 +1615,23 @@ namespace SailingGame.World
         {
             int ar = alpha.GetLength(0), layers = alpha.GetLength(2), hr = heights.GetLength(0);
             if (radius < 1) return;
-            var a = new float[ar, ar, layers];
-            var tmp = new float[ar, ar, layers];
-            System.Array.Copy(alpha, a, alpha.Length);
+            // #356: only the layers this map has, side by side in one plain array
+            var has = new bool[layers];
+            for (int z = 0; z < ar; z++) for (int x = 0; x < ar; x++) for (int l = 0; l < layers; l++) if (alpha[z, x, l] != 0f) has[l] = true;
+            var used = new List<int>();
+            for (int l = 0; l < layers; l++) if (has[l]) used.Add(l);
+            int count = used.Count;
+            var layer = used.ToArray();
+            var a = new float[ar * ar * count];
+            var tmp = new float[a.Length];
+            Parallel.For(0, ar, SailingGame.MapGen.MapThreads.Options, z =>
+            {
+                for (int x = 0, at = z * ar * count; x < ar; x++) for (int q = 0; q < count; q++) a[at++] = alpha[z, x, layer[q]];
+            });
             for (int pass = 0; pass < 2; pass++)
             {
-                BlurAxis(a, tmp, radius, true);
-                BlurAxis(tmp, a, radius, false);
+                BlurRows(a, tmp, ar, count, radius);
+                BlurColumns(tmp, a, ar, count, radius);
             }
             // rows in parallel (PLAN_Perf step 6: 1.3 s on one thread in the game's Mono); the same result
             Parallel.For(0, ar, SailingGame.MapGen.MapThreads.Options, z =>
@@ -1631,7 +1642,7 @@ namespace SailingGame.World
                     float t = Mathf.Clamp01((-h - 1f) / 3f);   // 0 above −1 m … 1 below −4 m
                     if (t <= 0f) continue;
                     float sum = 0f;
-                    for (int l = 0; l < layers; l++) { alpha[z, x, l] = Mathf.Lerp(alpha[z, x, l], a[z, x, l], t); sum += alpha[z, x, l]; }
+                    for (int q = 0, at = (z * ar + x) * count; q < count; q++) { int l = layer[q]; alpha[z, x, l] = Mathf.Lerp(alpha[z, x, l], a[at + q], t); sum += alpha[z, x, l]; }
                     if (sum > 0f) for (int l = 0; l < layers; l++) alpha[z, x, l] /= sum;
                 }
             });
@@ -1703,23 +1714,47 @@ namespace SailingGame.World
             });
         }
 
-        /// <summary>Box blur of every layer along one axis (z = rows when <paramref name="alongX"/> is false).</summary>
-        static void BlurAxis(float[,,] src, float[,,] dst, int r, bool alongX)
+        /// <summary>Box blur along the rows, <paramref name="n"/> texels of <paramref name="layers"/> numbers each.</summary>
+        static void BlurRows(float[] src, float[] dst, int n, int layers, int r)
         {
-            int n = src.GetLength(0), layers = src.GetLength(2);
             float inv = 1f / (2 * r + 1);
-            // lines in parallel: each writes only its own row (or column) of dst
-            Parallel.For(0, n, SailingGame.MapGen.MapThreads.Options, line =>
+            Parallel.For(0, n, SailingGame.MapGen.MapThreads.Options, () => new float[layers], (z, _, acc) =>
             {
-                for (int l = 0; l < layers; l++)
+                int row = z * n * layers;
+                System.Array.Clear(acc, 0, layers);
+                for (int k = -r; k <= r; k++)
+                    for (int l = 0, at = row + Mathf.Clamp(k, 0, n - 1) * layers; l < layers; l++) acc[l] += src[at + l];
+                for (int p = 0; p < n; p++)
                 {
-                    float acc = 0f;
-                    for (int k = -r; k <= r; k++) acc += alongX ? src[line, Mathf.Clamp(k, 0, n - 1), l] : src[Mathf.Clamp(k, 0, n - 1), line, l];
-                    for (int p = 0; p < n; p++)
+                    int to = row + p * layers, add = row + Mathf.Min(n - 1, p + r + 1) * layers, sub = row + Mathf.Max(0, p - r) * layers;
+                    for (int l = 0; l < layers; l++)
                     {
-                        if (alongX) dst[line, p, l] = acc * inv; else dst[p, line, l] = acc * inv;
-                        int add = Mathf.Min(n - 1, p + r + 1), sub = Mathf.Max(0, p - r);
-                        acc += (alongX ? src[line, add, l] : src[add, line, l]) - (alongX ? src[line, sub, l] : src[sub, line, l]);
+                        dst[to + l] = acc[l] * inv;
+                        acc[l] += src[add + l] - src[sub + l];
+                    }
+                }
+                return acc;
+            }, _ => { });
+        }
+
+        /// <summary>The same down the columns, by strips of them row after row, as they lie in memory.</summary>
+        static void BlurColumns(float[] src, float[] dst, int n, int layers, int r)
+        {
+            const int Strip = 32;
+            float inv = 1f / (2 * r + 1);
+            Parallel.For(0, (n + Strip - 1) / Strip, SailingGame.MapGen.MapThreads.Options, s =>
+            {
+                int from = s * Strip * layers, wide = (Mathf.Min(n, (s + 1) * Strip) - s * Strip) * layers, row = n * layers;
+                var acc = new float[wide];
+                for (int k = -r; k <= r; k++)
+                    for (int i = 0, at = Mathf.Clamp(k, 0, n - 1) * row + from; i < wide; i++) acc[i] += src[at + i];
+                for (int p = 0; p < n; p++)
+                {
+                    int to = p * row + from, add = Mathf.Min(n - 1, p + r + 1) * row + from, sub = Mathf.Max(0, p - r) * row + from;
+                    for (int i = 0; i < wide; i++)
+                    {
+                        dst[to + i] = acc[i] * inv;
+                        acc[i] += src[add + i] - src[sub + i];
                     }
                 }
             });

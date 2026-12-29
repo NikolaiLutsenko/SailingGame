@@ -37,57 +37,67 @@ namespace SailingGame.MapGen
         public static void Run(float[] h, int res, float cell)
         {
             int n = res * res;
-            var land = new System.Collections.Generic.List<int>();
-            for (int k = 0; k < n; k++)
-            {
-                int i = k % res, j = k / res;
-                if (h[k] > 0f && i > 0 && j > 0 && i < res - 1 && j < res - 1) land.Add(k);
-            }
-            if (land.Count == 0) return;
+            var flow = new Drainage.Flow(h, res);   // the coast never moves here: the land cells stay the same ones
+            int count = flow.cell.Length;
+            if (count == 0) return;
             float cellA = cell * cell;
-            var h0 = (float[])h.Clone();
+            var v = new float[count];
+            for (int c = 0; c < count; c++) v[c] = h[flow.cell[c]];
+            var v0 = (float[])v.Clone();
 
             for (int it = 0; it < Iterations; it++)
             {
-                var dr = Drainage.Compute(h, res, FillEps);
+                flow.Run(v, FillEps);
+                int[] order = flow.order, rcv = flow.rcv;
+                float[] area = flow.area, dist = flow.dist;
                 // implicit incision, lowest first (each cell's receiver is already done). A cell in a pit lies below
                 // the way out: the same formula lifts it toward its receiver — the pit silts up
-                foreach (int k in dr.order)
+                for (int q = 0; q < flow.done; q++)
                 {
-                    int r = dr.rcv[k];
-                    float areaU = dr.area[k] * cellA;
-                    float ch = MapMath.Smoothstep(ChannelCells * 0.5f, ChannelCells * 4f, dr.area[k]);
-                    float f = K * (float)Math.Sqrt(areaU) / (dr.dist[k] * cell) * ch;
-                    float hr = Math.Max(0f, h[r]);
-                    float nh = (h[k] + f * hr) / (1f + f);
-                    h[k] = Math.Max(nh, 0.05f);   // land stays land: the coast is set before
+                    int c = order[q], r = rcv[c];
+                    float a = area[c];
+                    if (a <= ChannelCells * 0.5f) { if (v[c] < 0.05f) v[c] = 0.05f; continue; }   // cuts nothing
+                    float low = r >= 0 ? v[r] : h[~r];
+                    float areaU = a * cellA;
+                    float ch = MapMath.Smoothstep(ChannelCells * 0.5f, ChannelCells * 4f, a);
+                    float f = K * (float)Math.Sqrt(areaU) / (dist[c] * cell) * ch;
+                    float hr = Math.Max(0f, low);
+                    float nh = (v[c] + f * hr) / (1f + f);
+                    v[c] = Math.Max(nh, 0.05f);   // land stays land: the coast is set before
                 }
                 // talus: a side steeper than Talus gives material down to its lowest neighbour
-                foreach (int k in dr.order)
+                for (int q = 0; q < flow.done; q++)
                 {
-                    int r = dr.rcv[k];
-                    if (h[r] <= 0f) continue;
-                    float lim = Talus * dr.dist[k] * cell;
-                    float d = h[k] - h[r] - lim;
-                    if (d > 0f) { h[k] -= d * 0.5f; h[r] += d * 0.5f; }
+                    int c = order[q], r = rcv[c];
+                    float low = r >= 0 ? v[r] : h[~r];
+                    if (low <= 0f) continue;
+                    float lim = Talus * dist[c] * cell;
+                    float d = v[c] - low - lim;
+                    if (d <= 0f) continue;
+                    v[c] -= d * 0.5f;
+                    if (r >= 0) v[r] += d * 0.5f; else h[~r] += d * 0.5f;
                 }
             }
 
             // the cut, blurred (land only; the coast stays where it was)
             var cut = new float[n];
             var tmp = new float[n];
-            foreach (int k in land) cut[k] = h0[k] - h[k];
+            for (int c = 0; c < count; c++) cut[flow.cell[c]] = v0[c] - v[c];
             for (int pass = 0; pass < 2; pass++)
-                for (int j = 1; j < res - 1; j++)
-                    for (int i = 1; i < res - 1; i++)
+            {
+                float[] src = pass == 0 ? cut : tmp, dst = pass == 0 ? tmp : cut;
+                int step = pass == 0 ? 1 : res;
+                System.Threading.Tasks.Parallel.For(1, res - 1, MapThreads.Options, j =>
+                {
+                    for (int k = j * res + 1, end = j * res + res - 1; k < end; k++)
                     {
-                        int k = j * res + i;
                         float acc = 0f;
-                        for (int q = -SmoothRadius; q <= SmoothRadius; q++)
-                            acc += pass == 0 ? cut[k + q] : tmp[k + q * res];
-                        (pass == 0 ? tmp : cut)[k] = acc / (2 * SmoothRadius + 1);
+                        for (int q = -SmoothRadius; q <= SmoothRadius; q++) acc += src[k + q * step];
+                        dst[k] = acc / (2 * SmoothRadius + 1);
                     }
-            foreach (int k in land) h[k] = Math.Max(0.05f, h0[k] - cut[k]);
+                });
+            }
+            for (int c = 0; c < count; c++) h[flow.cell[c]] = Math.Max(0.05f, v0[c] - cut[flow.cell[c]]);
 
             // the pits the talus and the blur left are filled: every stream runs on to the sea
             var fin = Drainage.Compute(h, res, FillEps);
