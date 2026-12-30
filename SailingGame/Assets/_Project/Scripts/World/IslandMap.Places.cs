@@ -98,6 +98,8 @@ namespace SailingGame.World
 
         internal Transform HarborQuay(int id) => harborModels.TryGetValue(id, out var quay) ? quay : null;
 
+        internal HarborDistrict HarborPlan(int id) => harborPlans.TryGetValue(id, out var plan) ? plan : null;
+
         void ClearHarbors()
         {
             foreach (var quay in harborModels.Values)
