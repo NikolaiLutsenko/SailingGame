@@ -111,10 +111,6 @@ float4 _FarFlipInfo;   // x: the steepest look down that can meet them, as a slo
 // What the sea at pos mirrors of them along R (premultiplied, a: covers; less in the haze, the mirrored sky shows there)
 half4 FarFlipped(float3 pos, float3 R)
 {
-    // a ripple may only look higher up the islands, never past their feet: along the shore the mirror stays whole, its far edge
-    // is broken (the user, 2026-12-23)
-    float2 off = pos.xz - _WorldSpaceCameraPos.xz;
-    R.y = max(R.y, (_WorldSpaceCameraPos.y - pos.y) / max(length(off), 1.0) * length(R.xz));
     float4 cs = TransformWorldToHClip(pos + float3(R.x, -R.y, R.z) * 8000.0);
     return (half4)_FarFlipped.SampleLevel(sampler_LinearClamp, ComputeScreenPos(cs).xy / max(cs.w, 1e-3), 0);
 }

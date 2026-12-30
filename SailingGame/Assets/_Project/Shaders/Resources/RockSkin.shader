@@ -194,6 +194,8 @@ Shader "SailingGame/RockSkin"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
             #include "../WeatherFog.hlsl"
             #include "../FarIslands.hlsl"
+            TEXTURE2D(_IslandMapTex);
+            float4 _IslandMapParams;
 
             struct ReflectedRock
             {
@@ -215,7 +217,7 @@ Shader "SailingGame/RockSkin"
                 return o;
             }
 
-            half4 MirrorFrag(ReflectedRock i) : SV_Target
+            half4 MirrorFrag(ReflectedRock i, out float depth : SV_Depth) : SV_Target
             {
                 float3 fromEye = i.at - _WorldSpaceCameraPos * float3(1, -1, 1);
                 float3 n = FaceNormal(fromEye);
@@ -230,8 +232,32 @@ Shader "SailingGame/RockSkin"
                 float2 tile = float2(dot(uv, _RockTurn.xy), dot(uv, _RockTurn.zw)) + shift;
                 half4 scan = SAMPLE_TEXTURE2D(_Scan, sampler_Scan, tile);
                 float2 flat = i.at.xz - _WorldSpaceCameraPos.xz;
-                float range = 1.0 - smoothstep(1800.0, 2400.0, length(flat));
+                float flatDistance = length(flat);
+                float range = 1.0 - smoothstep(1800.0, 2400.0, flatDistance);
                 clip(min(i.at.y + 0.08, range - InterleavedGradientNoise(i.positionCS.xy, 0)));
+                depth = i.positionCS.z;
+                [branch] if (_IslandMapParams.w > 1.0 && flatDistance < 1200.0)
+                {
+                    float2 mapUV = ((i.at.xz - _IslandMapParams.xy) * _IslandMapParams.z + 0.5) / _IslandMapParams.w;
+                    if (all(mapUV > 0.0) && all(mapUV < 1.0))
+                    {
+                        float2 ground = _IslandMapTex.SampleLevel(sampler_LinearClamp, mapUV, 0).xy;
+                        // Keep the beach in front of inland rock and below the rock's exposed face.
+                        float shore = 1.0 - smoothstep(8.0, 36.0, abs(ground.y));
+                        float exposed = smoothstep(0.0, 2.0, i.at.y - max(ground.x, 0.0));
+                        float bias = 8.0 * shore * exposed * (1.0 - smoothstep(800.0, 1200.0, flatDistance));
+                        float3 flipped = i.at * float3(1.0, -1.0, 1.0);
+                        float4 cs = TransformWorldToHClip(flipped - normalize(flipped - _WorldSpaceCameraPos) * bias);
+                        if (cs.w > _ProjectionParams.y)
+                        {
+                            #if UNITY_REVERSED_Z
+                                depth = max(depth, cs.z / cs.w);
+                            #else
+                                depth = min(depth, (cs.z / cs.w - UNITY_NEAR_CLIP_VALUE) / (1.0 - UNITY_NEAR_CLIP_VALUE));
+                            #endif
+                        }
+                    }
+                }
 
                 half3 rock = scan.rgb * 4.0h * clamp(0.1h + 1.8h * scan.a, 0.5h, 1.35h);
                 rock = pow(max(rock, 0.02h), (half)_RockLook.y) * (half3)_RockTint.rgb * (half)_RockLook.z;
