@@ -52,6 +52,18 @@ half3 FarHaze(half3 color, float3 V, float way)
     return lerp(LandFogColor(V, (half)smoothstep(15000.0, 35000.0, way)), color, FarClear(way));
 }
 
+// Island and rock reflections keep their coverage through haze, just as the land above water does.
+// Use scene luminance for detail while keeping the same model colour and haze at every distance.
+half4 IslandReflectionColor(half3 color, float3 toEye, half3 sceneColor, half sceneShare)
+{
+    float way = length(toEye);
+    half3 shaded = FarHaze(color, toEye / max(way, 1e-3), way);
+    const half3 luminance = half3(0.2126h, 0.7152h, 0.0722h);
+    half level = dot(shaded, luminance);
+    half detail = clamp((dot(sceneColor, luminance) - level) / max(level, 0.05h), -0.3h, 0.3h);
+    return half4(shaded * (1.0h + detail * sceneShare), 1.0h);
+}
+
 // Depth past the camera's far plane: kept in order, before the sea there (OceanPinToFarPlane pins it at 1e-7)
 float FarDepth(float z, float w)
 {

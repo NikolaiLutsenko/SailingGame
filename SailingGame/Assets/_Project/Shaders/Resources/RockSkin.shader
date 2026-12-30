@@ -265,7 +265,7 @@ Shader "SailingGame/RockSkin"
                 half shade = CloudShadow(i.at);
                 half3 light = FarSH(n) + _MainLightColor.rgb * CloudGapTint(shade) * (shade * (half)saturate(dot(n, _MainLightPosition.xyz)));
                 half3 color = LandVapour(rock * light, i.at);
-                return half4(color, 1.0h) * FarClear(length(i.at - _WorldSpaceCameraPos));
+                return IslandReflectionColor(color, _WorldSpaceCameraPos - i.at, 0.0h, 0.0h);
             }
             ENDHLSL
         }
