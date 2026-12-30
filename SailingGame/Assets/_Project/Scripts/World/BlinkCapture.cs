@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
@@ -10,43 +11,52 @@ using UnityEngine.Rendering;
 namespace SailingGame.World
 {
     /// <summary>
-    /// #358, for the time of the search only (-blinkFrames): the last frames are kept; those round each change of the window over the world, and
-    /// round a picture that was another for one or two frames, go to Screenshots/blink. No times are to be measured with it.
+    /// #358, for the time of the search only (-blinkFrames): every frame of the last minute lies in Screenshots/blink/rec_*, and in frames.txt a
+    /// line for each of what the land was doing. The button in the check's chat (UI/CheckList) stops it when something has happened: that
+    /// minute stays for good, and the next goes on in a folder of its own. No times are to be measured with it.
     /// </summary>
     sealed class BlinkCapture : MonoBehaviour
     {
-        const int W = 960, H = 540, SmallW = 320, SmallH = 180, Kept = 24, Before = 4, After = 14, MostFound = 0;
+        const int W = 960, H = 540, Slots = 24, MostBehind = 12;
+        const float Last = 60f;   // s
+        const string Kept = "kept.txt";   // in a folder that was stopped by the button
 
-        readonly RenderTexture[] ring = new RenderTexture[Kept];
-        readonly int[] frames = new int[Kept];
-        readonly List<(int frame, byte[] rgba)> small = new List<(int, byte[])>();
-        readonly List<(int at, string name)> wanted = new List<(int, string)>();
-        RenderTexture whole, little;
-        string into;
-        int seenWindow, windows, found, quietTill;
+        static BlinkCapture instance;
+        readonly RenderTexture[] ring = new RenderTexture[Slots];
+        readonly Queue<(float at, string file)> files = new Queue<(float, string)>();
+        RenderTexture whole;
+        StreamWriter lines;
+        string into, folder;
+        int behind;
+
+        /// <summary>The game was started with it.</summary>
+        internal static bool On => instance != null;
+        internal static bool Recording => instance != null && instance.folder != null;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
         {
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-blinkFrames") < 0 || FindFirstObjectByType<BlinkCapture>() != null) return;
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-blinkFrames") < 0 || instance != null) return;
             var go = new GameObject("~Blink");
             DontDestroyOnLoad(go);
-            go.AddComponent<BlinkCapture>();
+            instance = go.AddComponent<BlinkCapture>();
         }
 
         IEnumerator Start()
         {
             into = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "blink"));
             Directory.CreateDirectory(into);
+            foreach (string old in Directory.GetDirectories(into, "rec_*"))   // the last runs', not stopped by the button
+                if (!File.Exists(Path.Combine(old, Kept)))
+                    try { Directory.Delete(old, true); } catch (IOException e) { Debug.LogWarning("[Blink] not deleted: " + e.Message); }
             FloraImpostors.Tell = true;
-            for (int k = 0; k < Kept; k++) { ring[k] = New(W, H); frames[k] = -1; }
-            little = New(SmallW, SmallH);
-            Debug.Log("[Blink] frames are kept: " + into);
+            for (int k = 0; k < Slots; k++) ring[k] = New(W, H);
+            Begin();
             var end = new WaitForEndOfFrame();
             while (true)
             {
                 yield return end;
-                Keep();
+                if (folder != null) Keep();
             }
         }
 
@@ -57,84 +67,72 @@ namespace SailingGame.World
             return t;
         }
 
+        void Begin()
+        {
+            string to = Path.Combine(into, $"rec_{DateTime.Now:yyyyMMdd_HHmmss}");
+            Directory.CreateDirectory(to);
+            lines = new StreamWriter(Path.Combine(to, "frames.txt")) { AutoFlush = true };
+            files.Clear();
+            folder = to;
+            Debug.Log("[Blink] the last minute is kept: " + to);
+        }
+
+        /// <summary>Nothing is written or deleted from now on.</summary>
+        /// <returns>the folder with the minute before this</returns>
+        internal static string Stop()
+        {
+            if (!Recording) return null;
+            string done = instance.folder;
+            instance.folder = null;
+            instance.lines.Dispose();
+            instance.lines = null;
+            File.WriteAllText(Path.Combine(done, Kept), $"{DateTime.Now:HH:mm:ss.fff} frame {Time.frameCount}\n");
+            Debug.Log("[Blink] stopped, the minute stays: " + done);
+            return done;
+        }
+
+        internal static void Resume() { if (On && !Recording) instance.Begin(); }
+
         void Keep()
         {
+            string name = FormattableString.Invariant($"{DateTime.Now:HHmmss_fff}_{Time.frameCount}");
+            bool late = Volatile.Read(ref behind) >= MostBehind;   // the cores or the disk are behind: this one is left out
+            lines.WriteLine($"{name}{(late ? " no picture" : "")}; window shown {Time.frameCount - IslandMap.WindowShownAt} frames ago; {FarIslands.Telling}");
+            while (files.Count > 0 && Time.unscaledTime - files.Peek().at > Last)
+            {
+                string old = files.Dequeue().file;
+                Task.Run(() => File.Delete(old));
+            }
+            if (late) return;
             if (whole == null || whole.width != Screen.width || whole.height != Screen.height)
             {
                 if (whole != null) { whole.Release(); Destroy(whole); }
                 whole = New(Screen.width, Screen.height);
             }
-            int now = Time.frameCount, slot = now % Kept;
+            var slot = ring[Time.frameCount % Slots];
             ScreenCapture.CaptureScreenshotIntoRenderTexture(whole);
-            Graphics.Blit(whole, ring[slot]);
-            frames[slot] = now;
-            Graphics.Blit(ring[slot], little);
-            AsyncGPUReadback.Request(little, 0, r => { if (!r.hasError && this != null) Compare(now, r.GetData<byte>().ToArray()); });
-
-            if (IslandMap.WindowShownAt != seenWindow)
+            Graphics.Blit(whole, slot);
+            string file = Path.Combine(folder, name + ".jpg");
+            files.Enqueue((Time.unscaledTime, file));
+            Interlocked.Increment(ref behind);
+            AsyncGPUReadback.Request(slot, 0, r =>
             {
-                seenWindow = IslandMap.WindowShownAt;
-                string name = $"window{windows++:00}";
-                wanted.Add((seenWindow, name));
-                foreach (int on in Later) later.Add((seenWindow + on, $"{name}_f{seenWindow}_l{on:000}"));
-            }
-            for (int k = later.Count - 1; k >= 0; k--)
-                if (now >= later[k].at) { Write(slot, later[k].name); later.RemoveAt(k); }
-            for (int k = wanted.Count - 1; k >= 0; k--)
-                if (now >= wanted[k].at + After) { Save(wanted[k].at, wanted[k].name); wanted.RemoveAt(k); }
-        }
-
-        // when the old models have melted and the wood is up
-        static readonly int[] Later = { 30, 60, 120, 200 };
-        readonly List<(int at, string name)> later = new List<(int, string)>();
-
-        void Save(int at, string name)
-        {
-            for (int f = at - Before; f <= at + After; f++)
-            {
-                int slot = ((f % Kept) + Kept) % Kept;
-                if (frames[slot] != f) continue;
-                Write(slot, FormattableString.Invariant($"{name}_f{at}_{f - at + Before:00}"));
-            }
-        }
-
-        void Write(int slot, string name)
-        {
-            string file = Path.Combine(into, name + ".jpg");
-            AsyncGPUReadback.Request(ring[slot], 0, r =>
-            {
-                if (r.hasError) return;
+                if (r.hasError) { Interlocked.Decrement(ref behind); return; }
                 var raw = r.GetData<byte>().ToArray();
-                Task.Run(() => File.WriteAllBytes(file, ImageConversion.EncodeArrayToJPG(raw, GraphicsFormat.R8G8B8A8_SRGB, W, H, 0, 92)));
+                Task.Run(() =>
+                {
+                    try { File.WriteAllBytes(file, ImageConversion.EncodeArrayToJPG(raw, GraphicsFormat.R8G8B8A8_SRGB, W, H, 0, 85)); }
+                    finally { Interlocked.Decrement(ref behind); }
+                });
             });
         }
 
-        /// <summary>Points another in one or two frames than both before and after them.</summary>
-        void Compare(int frame, byte[] rgba)
-        {
-            small.Add((frame, rgba));
-            if (small.Count < 4) return;
-            var a = small[0].rgba; var b = small[1].rgba; var c = small[2].rgba; var d = small[3].rgba;
-            small.RemoveAt(0);
-            int one = 0, two = 0;
-            for (int i = 0; i < a.Length; i += 4)
-            {
-                if (Off(a, b, i) < 30) continue;
-                if (Off(a, c, i) < 9 && Off(a, d, i) < 12) one++;
-                else if (Off(c, b, i) < 12 && Off(a, d, i) < 9) two++;
-            }
-            int most = Mathf.Max(one, two), at = small[0].frame;
-            if (most < 60 || at < quietTill || found >= MostFound) return;   // 0: the sea's own sparkle was taken for it
-            quietTill = at + 90;
-            wanted.Add((at, $"blink{found++:00}"));
-            Debug.Log(FormattableString.Invariant($"[Blink] frame {at}: {one} points of {SmallW * SmallH} another for one frame, {two} for two; {at - IslandMap.WindowShownAt} frames after the window; {DateTime.Now:HH:mm:ss.f}"));
-        }
-
-        static int Off(byte[] a, byte[] b, int i) => Math.Abs(a[i] - b[i]) + Math.Abs(a[i + 1] - b[i + 1]) + Math.Abs(a[i + 2] - b[i + 2]);
-
         void OnDestroy()
         {
+            lines?.Dispose();
+            if (whole != null) { whole.Release(); Destroy(whole); }
             foreach (var t in ring) if (t != null) { t.Release(); Destroy(t); }
+            if (instance == this) instance = null;
         }
     }
 }

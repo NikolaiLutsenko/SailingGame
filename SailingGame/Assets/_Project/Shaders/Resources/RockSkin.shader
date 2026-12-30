@@ -15,6 +15,7 @@ Shader "SailingGame/RockSkin"
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "../LandMelt.hlsl"
         TEXTURE2D(_Scan); SAMPLER(sampler_Scan);
         TEXTURE2D(_Grain); SAMPLER(sampler_Grain);
         float4 _IslandMapOrigin;        // xyz: the terrain's world position (its object-space origin)
@@ -48,6 +49,7 @@ Shader "SailingGame/RockSkin"
             #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_fragment _ _LAND_MELTS
 
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
@@ -110,6 +112,7 @@ Shader "SailingGame/RockSkin"
 
             half4 frag(Varyings i) : SV_Target
             {
+                LandMelts(i.positionWS);
                 float3 onMap = i.positionWS - _IslandMapOrigin.xyz, q = i.onMap;
                 half3 n = FaceNormal(i.fromEye);
                 float3 w = pow(abs(n) * float3(1.0, 0.8, 1.0), 7.0);
@@ -186,9 +189,11 @@ Shader "SailingGame/RockSkin"
             #pragma target 4.5
             #pragma vertex vertPre
             #pragma fragment fragPre
+            #pragma multi_compile_fragment _ _LAND_MELTS
 
-            float4 vertPre(float4 positionOS : POSITION) : SV_POSITION { return TransformWorldToHClip(TransformObjectToWorld(positionOS.xyz)); }
-            half4 fragPre() : SV_Target { return 0; }
+            struct Seen { float4 positionCS : SV_POSITION; float3 at : TEXCOORD0; };
+            Seen vertPre(float4 positionOS : POSITION) { Seen o; o.at = TransformObjectToWorld(positionOS.xyz); o.positionCS = TransformWorldToHClip(o.at); return o; }
+            half4 fragPre(Seen i) : SV_Target { LandMelts(i.at); return 0; }
             ENDHLSL
         }
 
@@ -203,9 +208,11 @@ Shader "SailingGame/RockSkin"
             #pragma target 4.5
             #pragma vertex vertDepth
             #pragma fragment fragDepth
+            #pragma multi_compile_fragment _ _LAND_MELTS
 
-            float4 vertDepth(float4 positionOS : POSITION) : SV_POSITION { return TransformObjectToHClip(positionOS.xyz); }
-            half fragDepth(float4 positionCS : SV_POSITION) : SV_Target { return positionCS.z; }
+            struct Seen { float4 positionCS : SV_POSITION; float3 at : TEXCOORD0; };
+            Seen vertDepth(float4 positionOS : POSITION) { Seen o; o.at = TransformObjectToWorld(positionOS.xyz); o.positionCS = TransformWorldToHClip(o.at); return o; }
+            half fragDepth(Seen i) : SV_Target { LandMelts(i.at); return i.positionCS.z; }
             ENDHLSL
         }
 

@@ -25,7 +25,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
         int _ImpFirst;          // World/FarBranches: the first of its places
         float4 _ImpFar;         // xyz: what they are counted from, w how far a slope may turn to the eye (a cosine) and still have them; all 0 for the plants of the terrain
         float _ImpGrow;
-        float4 _FarHole, _FarHoleWas;   // FarIslands.hlsl
+        float4 _FarHole;   // LandMelt.hlsl
         float4 _WoodsFar;   // IslandGround.hlsl: zw the ship
         float4 _WoodsSwap;   // IslandFlora: x the trees' end, m from the ship, y 1 / the way they go over, z the trees' strip past the terrain's edge, m
         float _ImpDebug;                            // 1: colour unlit, 2: normal (world), 3: N·L (FloraImpostors: -impostorDebug)                          // x: grid (frames a side), y: frame size, px, z: cut-out, w: deepest mip
@@ -269,14 +269,6 @@ Shader "Hidden/SailingGame/FloraImpostor"
             float4 cs = TransformWorldToHClip(P);
             float4 csNear = TransformWorldToHClip(C + V * R * 0.6);
             o.positionCS = float4(cs.xy, csNear.z / csNear.w * cs.w, cs.w);
-#if UNITY_REVERSED_Z
-            // the old model melts there over the land that has just come, drawn 2 % nearer (FarIsland.shader): as much nearer, or it hid the wood (#358)
-            [branch] if (_FarHoleWas.w > 0.0)
-            {
-                float2 rimNow = abs(a.xz - _FarHole.xy), rimWas = abs(a.xz - _FarHoleWas.xy);
-                if (max(rimNow.x, rimNow.y) < _FarHole.z && max(rimWas.x, rimWas.y) > _FarHoleWas.z - 60.0) o.positionCS.z *= 1.02;
-            }
-#endif
             o.positionWS = P;
             o.crown = float4(c, (P.y - a.y) / top, V.y * R * 0.6 / top);
             o.cover = ForestCover(a.xz);

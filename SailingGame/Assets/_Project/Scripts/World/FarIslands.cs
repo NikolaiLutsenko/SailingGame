@@ -388,7 +388,12 @@ namespace SailingGame.World
                 if (m.leaves || !m.go.activeSelf) { m.until = 0f; continue; }
                 m.leaves = any = true;
                 m.until = Time.unscaledTime + MeltFor;
-                if (land) m.hidden = m.until;   // melts off it (_FarHoleWas; HoldMelt)
+                if (land)
+                {
+                    m.hidden = m.until;   // melts off it (_FarHoleWas; HoldMelt)
+                    m.swap = float.MaxValue;   // half come in itself: whole from now on, or a part of it was gone at once
+                    m.go.GetComponent<MeshRenderer>().SetPropertyBlock(null);
+                }
                 else m.swap = Time.unscaledTime;
             }
             if (!any || land) return;
@@ -471,6 +476,7 @@ namespace SailingGame.World
             foreach (var m in models) m.go.transform.position += by;
             fringe.Move(by);
             holeWas += new Vector4(by.x, by.z, 0f, 0f);
+            meltAt += by;
             nowAt += flat;
             wasAt += flat;
             if (baking != null) { lost = baking; bakedAt = nowAt; }   // of the old places; asked for anew when she has gone on
@@ -624,9 +630,28 @@ namespace SailingGame.World
         internal static bool Pending { get; private set; }
         /// <summary>The models on the land the terrain has just come to dissolve over it in so many s, by the clock: by the game's time they were gone
         /// in 0.75 s at ×4, and the shape jumped (the user, 2026-12-30).</summary>
-        internal static float MeltFor = 3f;
+        internal static float MeltFor = 20f;
         float melting = float.MaxValue;   // since when, s
         Vector4 holeWas;
+        /// <summary>The next window, while the land out of it goes over to the models (Next.Go), and since when.</summary>
+        FarLand.Hole? goesTo;
+        float goesFrom;
+        bool meltsNow;
+        Vector3 meltAt;   // the camera as it began, scene
+        const float PatchWall = 4000f;   // about where it is seen, m (LandMelt.hlsl)
+        static readonly int GoesId = Shader.PropertyToID("_LandGoes"), MeltAtId = Shader.PropertyToID("_LandMeltAt");
+        /// <summary>What is changing over now, for BlinkCapture (TEMP, #358).</summary>
+        internal static string Telling
+        {
+            get
+            {
+                if (current == null) return "no far islands";
+                int shown = 0, leave = 0, swap = 0;
+                foreach (var m in current.models) { if (m.go.activeSelf) shown++; if (m.leaves) leave++; if (m.swap != float.MaxValue) swap++; }
+                return FormattableString.Invariant($"was {Shader.GetGlobalVector(HoleWasId).w:F3} goes {Shader.GetGlobalVector(GoesId).w:F3} models {shown} of {current.models.Count}, leaving {leave}, swapping {swap}");
+            }
+        }
+        void MeltFromHere() { var cam = Camera.main; if (cam != null) meltAt = cam.transform.position; }
 
         /// <summary>The land under the models is not drawn yet: they stand till it is.</summary>
         internal static void HoldMelt()
@@ -663,7 +688,15 @@ namespace SailingGame.World
         {
             Shader.SetGlobalVector(HoleId, new Vector4(At.x, At.y, SweepOver ? 0f : SweepNoShoals ? 1e6f : hole.half));
             float left = melting > Time.unscaledTime ? 0f : 1f - (Time.unscaledTime - melting) / Mathf.Max(MeltFor, 0.01f);
-            Shader.SetGlobalVector(HoleWasId, left > 0f && !SweepOver ? new Vector4(holeWas.x, holeWas.y, holeWas.z, left) : Vector4.zero);
+            var was = left > 0f && !SweepOver ? new Vector4(holeWas.x, holeWas.y, holeWas.z, left) : Vector4.zero;
+            var goes = Vector4.zero;
+            if (goesTo is FarLand.Hole next && !SweepOver)
+                goes = new Vector4(next.x - middle.x, next.z - middle.y, next.half, Mathf.Clamp((Time.unscaledTime - goesFrom) / Mathf.Max(MeltFor, 0.01f), 1e-4f, 1f));
+            Shader.SetGlobalVector(HoleWasId, was);
+            Shader.SetGlobalVector(GoesId, goes);
+            Shader.SetGlobalVector(MeltAtId, new Vector4(meltAt.x, meltAt.y, meltAt.z, PatchWall));
+            bool on = was.w > 0f || goes.w > 0f;
+            if (on != meltsNow) { meltsNow = on; if (on) Shader.EnableKeyword("_LAND_MELTS"); else Shader.DisableKeyword("_LAND_MELTS"); }
         }
 
         /// <summary>The far islands round the next window, made while the present ones are shown.</summary>
@@ -704,12 +737,28 @@ namespace SailingGame.World
                 if (look.IsFaulted) throw look.Exception;
             }
 
+            /// <summary>The land this window leaves behind goes over to the models, as slowly as the new one comes; not if she is late.</summary>
+            internal IEnumerator Go(Func<bool> late)
+            {
+                while (far.melting != float.MaxValue && Time.unscaledTime - far.melting < MeltFor) { if (late()) yield break; yield return IslandMap.Wait; }
+                if (late()) yield break;
+                foreach (var m in far.models) if (!m.leaves && !m.isle.Inside(hole)) m.hidden = float.MaxValue;   // Update shows them
+                foreach (var m in made)
+                    if (!m.isle.Inside(hole) && !far.models.Exists(o => !o.leaves && o.isle.index == m.isle.index)) m.go.SetActive(true);
+                far.MeltFromHere();
+                far.goesTo = hole;
+                far.goesFrom = Time.unscaledTime;
+                while (Time.unscaledTime - far.goesFrom < MeltFor && !late()) yield return IslandMap.Wait;
+            }
+
             internal void Show()
             {
                 var s = (Survey)task.Result;
                 var old = far.At;
                 far.holeWas = new Vector4(old.x, old.y, far.hole.half, 0f);
                 far.melting = Time.unscaledTime;
+                far.goesTo = null;
+                far.MeltFromHere();
                 far.hole = hole;
                 if (far.baking != null) far.lost = far.baking;
                 foreach (var m in far.models)
@@ -741,6 +790,7 @@ namespace SailingGame.World
 
             internal void Drop()
             {
+                far.goesTo = null;
                 foreach (var m in made) Remove(m);
                 made.Clear();
                 if (land != null) Destroy(land);
@@ -849,6 +899,8 @@ namespace SailingGame.World
             SceneZero.Moved -= Carry;
             Shader.SetGlobalVector(InfoId, Vector4.zero);
             Shader.SetGlobalVector(HoleWasId, Vector4.zero);
+            Shader.SetGlobalVector(GoesId, Vector4.zero);
+            Shader.DisableKeyword("_LAND_MELTS");
             Shown = Pending = false;
             if (current == this) current = null;
             Shader.SetGlobalVector(VapourId, Vector4.zero);

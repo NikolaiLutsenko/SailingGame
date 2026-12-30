@@ -53,8 +53,12 @@ Shader "Hidden/SailingGame/FarIsland"
             float past = PastRim(o.at.xz, _FarHole);
             // the window over the world has just moved (_FarHoleWas): whole on both the old land and the new till it has melted
             float before = _FarHoleWas.w > 0.0 ? PastRim(o.at.xz, _FarHoleWas) : past;
-            bool melts = past < 0.0 && before > 0.0;
             past = max(past, before);
+            [branch] if (_LandGoes.w > 0.0)   // and before it moves, on the land that goes
+            {
+                float next = max(past, PastRim(o.at.xz, _LandGoes));
+                past = past < 0.0 ? next : lerp(past, next, _LandGoes.w);
+            }
             if (_FarFlip < 0.5) o.at.y -= 9.0 * (1.0 - max(v.cover.r, max(v.cover.g, v.cover.b))) * saturate(1.0 - past / 100.0) + 0.3 * clamp(-past, 0.0, 100.0);
             float2 off = o.at.xz - _WorldSpaceCameraPos.xz;
             float drop = dot(off, off) / (2.0 * 6360000.0);   // the Earth's curve
@@ -70,9 +74,6 @@ Shader "Hidden/SailingGame/FarIsland"
             o.wet = (half2)v.wet.xz;
             o.pos = TransformWorldToHClip(_FarFlip > 0.5 ? float3(o.at.x, -o.at.y, o.at.z) : o.at);
             o.pos.z = FarDepth(o.pos.z, o.pos.w);
-#if UNITY_REVERSED_Z
-            if (melts) o.pos.z *= 1.02;   // over the terrain that has come there: it melts off it
-#endif
             return o;
         }
 
@@ -102,7 +103,12 @@ Shader "Hidden/SailingGame/FarIsland"
             float2 off = abs(at.xz - _FarHole.xy);
             [branch] if (_FarHoleWas.w > 0.0 && _FarFlip < 0.5 && max(off.x, off.y) < _FarHole.z && PastRim(at.xz, _FarHoleWas) > -60.0)
             {
-                clip(min(at.y + under, _FarHoleWas.w - Patches(at)));
+                clip(min(at.y + under, _FarHoleWas.w - LandPatches(at)));
+                return;
+            }
+            [branch] if (_LandGoes.w > 0.0 && _FarFlip < 0.5 && max(off.x, off.y) < _FarHole.z && PastRim(at.xz, _LandGoes) > -60.0)
+            {
+                clip(min(at.y + under, _LandGoes.w - LandPatches(at)));
                 return;
             }
             // upside down with the terrain's part too

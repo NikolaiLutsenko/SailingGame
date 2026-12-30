@@ -106,7 +106,7 @@ namespace SailingGame.UI
             new Binding("stream.cores", "Довантаження: ядер у фоні", "slider", 1f, 16f, () => World.IslandMap.Cores, v => World.IslandMap.Cores = Mathf.RoundToInt(v)),
             new Binding("stream.tiles", "Нових плиток землі за кадр", "slider", 1f, 100f, () => World.LandTiles.RiseAFrame, v => World.LandTiles.RiseAFrame = Mathf.RoundToInt(v)),
             new Binding("stream.zero", "Нуль сцени зсувається, коли корабель далі ніж, м", "slider", 13000f, 40000f, () => World.SceneZero.From, v => World.SceneZero.From = v),
-            new Binding("stream.melt", "Модель острова тане в терен, с", "slider", 0f, 10f, () => World.FarIslands.MeltFor, v => World.FarIslands.MeltFor = v),
+            new Binding("stream.melt", "Точний острів з'являється й зникає за, с", "slider", 0f, 20f, () => World.FarIslands.MeltFor, v => World.FarIslands.MeltFor = v),
             new Binding("stream.grow", "Ліс на новій землі виростає за, с", "slider", 0f, 60f, () => World.IslandFlora.GrowFor, v => World.IslandFlora.GrowFor = v),
             new Binding("ground.distance", "Відстань біля курсора", "toggle", 0f, 1f, () => World.GroundBake.ShowDistance ? 1f : 0f, v => World.GroundBake.ShowDistance = v > 0.5f),
             new Binding("sea.far", "Хвилі далеко від берега ×", "slider", 1f, 2f, () => SailingGame.Ocean.SeaTune.FarLong, v => SailingGame.Ocean.SeaTune.FarLong = v),
@@ -403,7 +403,9 @@ namespace SailingGame.UI
 
         static float ShotHeight(float lh) => attached != null ? lh * 4f + 4f : 0f;
 
-        static float FooterHeight(float width, float lh) => lh * 3f + ShotHeight(lh) + InputHeight(width, lh) + 14f;
+        static float FooterHeight(float width, float lh) => lh * 3f + ShotHeight(lh) + InputHeight(width, lh) + 14f + RecordHeight(lh);
+
+        static float RecordHeight(float lh) => World.BlinkCapture.On ? lh * 1.3f + 6f : 0f;
 
         static float HistoryHeight(float width, float lh)
         {
@@ -492,8 +494,19 @@ namespace SailingGame.UI
             // Tab is the game's (the focus on a ship): IMGUI would move the keys into the line with it (user 2026-12-14)
             if (!Typing && e.isKey && (e.keyCode == KeyCode.Tab || e.character == '\t')) e.Use();
             DrawInput(input);
-            if (GUI.Button(new Rect(footerX, input.yMax + 6f, lh * 6f, lh * 1.3f), "Закрити гру", button)) Application.Quit();
-            if (GUI.Button(new Rect(input.xMax - lh * 6f, input.yMax + 6f, lh * 6f, lh * 1.3f), "Знімок", button)) snapshots.Take(Attach);
+            float buttons = input.yMax + 6f;
+            if (World.BlinkCapture.On)
+            {
+                bool runs = World.BlinkCapture.Recording;
+                if (GUI.Button(new Rect(footerX, buttons, input.width, lh * 1.3f), runs ? "● Щось сталось — зберегти останню хвилину" : "Хвилину збережено · писати далі", button))
+                {
+                    if (!runs) World.BlinkCapture.Resume();
+                    else Send($"[Запис] Щось сталось, останню хвилину збережено: {Path.GetFileName(World.BlinkCapture.Stop())}");
+                }
+                buttons += RecordHeight(lh);
+            }
+            if (GUI.Button(new Rect(footerX, buttons, lh * 6f, lh * 1.3f), "Закрити гру", button)) Application.Quit();
+            if (GUI.Button(new Rect(input.xMax - lh * 6f, buttons, lh * 6f, lh * 1.3f), "Знімок", button)) snapshots.Take(Attach);
             GUI.color = keep;
         }
 

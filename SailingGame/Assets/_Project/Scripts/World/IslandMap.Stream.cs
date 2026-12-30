@@ -238,7 +238,8 @@ namespace SailingGame.World
             if (bringing == null)
             {
                 if (!Streaming || edge < 0f || tiles.Rising || FarIslands.Pending || Time.unscaledTime < retryAt) return;
-                Vector2 to = (at + pace * (makes * Ahead)) / TileSide(Map), then = at + pace * makes;
+                float shows = makes + (FarIslands.Shown ? FarIslands.MeltFor : 0f);   // the land behind goes over to the models first (Next.Go)
+                Vector2 to = (at + pace * (makes * Ahead + shows - makes)) / TileSide(Map), then = at + pace * shows;
                 aheadX = Mathf.Clamp(Mathf.RoundToInt(to.x), -MostTiles, MostTiles);
                 aheadZ = Mathf.Clamp(Mathf.RoundToInt(to.y), -MostTiles, MostTiles);
                 if (Mathf.Max(Mathf.Abs(aheadX), Mathf.Abs(aheadZ)) < LeastTiles || Far(then - Next) > Far(then)) return;
@@ -248,7 +249,7 @@ namespace SailingGame.World
             else
             {
                 Vector2 then = at + pace * Mathf.Max(0f, makes - (Time.unscaledTime - since));
-                if (!Streaming || Far(then - Next) > Far(then) + TurnedBack) { StopBringing(); return; }   // turned back or aside
+                if (!Streaming || !going && Far(then - Next) > Far(then) + TurnedBack) { StopBringing(); return; }   // turned back or aside
             }
             cores.MaxDegreeOfParallelism = edge < HurryUnder ? -1 : Mathf.Max(1, Cores);
             // the frame goes first while there is time (#375)
@@ -271,6 +272,7 @@ namespace SailingGame.World
             }
         }
 
+        bool going;   // the land behind goes over to the models: the window is not given up any more
         const float RocksWait = 10f;   // s: the old models do not stand longer for them
 
         /// <summary>The window just shown: its tiles come up, then the textures of the one before go.</summary>
@@ -291,6 +293,7 @@ namespace SailingGame.World
             get
             {
                 Vector2 at = Here;
+                if (FarIslands.Shown) at += pace * FarIslands.MeltFor;   // where she is when the land behind has gone over
                 float far = Far(at);
                 return Far(at - Next) <= far + TileSide(Map) * 0.5f || Map.size * 0.5f - WorldTerrain.RimWidth(voyage.st) - far < NoLimitUnder;
             }
@@ -366,6 +369,11 @@ namespace SailingGame.World
             makes = Mathf.Clamp(Mathf.Lerp(makes, ready / 1000f, 0.5f), 5f, 60f);
             float toEdge = Map.size * 0.5f - WorldTerrain.RimWidth(v.st);
             while (!Due || !LandShade.AheadReady) yield return Wait;
+            if (far != null)
+            {
+                going = true;
+                for (var e = far.Go(() => Map.size * 0.5f - WorldTerrain.RimWidth(v.st) - Far(Here) < NoLimitUnder); e.MoveNext();) yield return Wait;
+            }
             if (far != null) for (var e = far.Look(); e.MoveNext();) yield return Wait;   // the horizon from where she is now
             while (!LandShade.AheadReady) yield return Wait;
             yield return Wait;   // the change has a frame of its own
@@ -377,6 +385,7 @@ namespace SailingGame.World
             float half = Map.size * 0.5f - WorldTerrain.RimWidth(v.st), side = TileSide(Map);
             Wear(w);
             v.place = place;
+            going = false;
             var stay = new HashSet<int>();
             foreach (var plan in plans) stay.Add(plan.portId);
             foreach (int id in new List<int>(harborModels.Keys))
@@ -411,6 +420,7 @@ namespace SailingGame.World
         void StopBringing()
         {
             bringing = null;
+            going = false;
             var w = coming;
             coming = null;
             LandShade.Ahead(null);

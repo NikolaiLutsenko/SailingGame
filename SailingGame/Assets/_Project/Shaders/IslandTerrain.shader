@@ -36,6 +36,7 @@ Shader "SailingGame/IslandTerrain"
 
         HLSLINCLUDE
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "LandMelt.hlsl"
         // Set from script on the runtime copy of the material (IslandMap.ApplyCustomTerrain), not saved with it
         #define TERRAIN_SLICES 4
         #define TERRAIN_MAX_LAYERS 16
@@ -240,6 +241,7 @@ Shader "SailingGame/IslandTerrain"
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment frag
+            #pragma multi_compile_fragment _ _LAND_MELTS
 
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
@@ -276,6 +278,7 @@ Shader "SailingGame/IslandTerrain"
             half4 frag(Varyings i) : SV_Target
             {
                 half4 a, b;
+                LandMelts(i.positionWS);
                 gPx = ddx(i.positionOS); gPy = ddy(i.positionOS);
                 [branch] if (_GroundInfo.x > 0.5) return GroundBaked(i);
                 gLandLift = TrueHeightOS(i.positionOS.xz, i.positionOS.y) - i.positionOS.y;
@@ -492,15 +495,20 @@ Shader "SailingGame/IslandTerrain"
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment fragDepth
+            #pragma multi_compile_fragment _ _LAND_MELTS
 
-            float4 vertDepth(TerrainAttr v, out float cut : SV_ClipDistance0) : SV_POSITION
+            struct Seen { float4 positionCS : SV_POSITION; float3 at : TEXCOORD0; float cut : SV_ClipDistance0; };
+            Seen vertDepth(TerrainAttr v)
             {
+                Seen o;
                 TerrainVertex(v);
-                cut = BenchCut(_TerrainCut, v.positionOS.xyz);
-                if (SeabedHidden(v.positionOS.xyz)) return SEABED_NAN;
-                return LandToHClip(v.positionOS.xyz);
+                o.cut = BenchCut(_TerrainCut, v.positionOS.xyz);
+                o.at = LandDrawn(v.positionOS.xyz);
+                o.positionCS = TransformWorldToHClip(o.at);
+                if (SeabedHidden(v.positionOS.xyz)) o.positionCS = SEABED_NAN;
+                return o;
             }
-            half fragDepth(float4 positionCS : SV_POSITION) : SV_Target { return positionCS.z; }
+            half fragDepth(Seen i) : SV_Target { LandMelts(i.at); return i.positionCS.z; }
             ENDHLSL
         }
 
@@ -524,15 +532,20 @@ Shader "SailingGame/IslandTerrain"
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment fragPre
+            #pragma multi_compile_fragment _ _LAND_MELTS
 
-            float4 vertPre(TerrainAttr v, out float cut : SV_ClipDistance0) : SV_POSITION
+            struct Seen { float4 positionCS : SV_POSITION; float3 at : TEXCOORD0; float cut : SV_ClipDistance0; };
+            Seen vertPre(TerrainAttr v)
             {
+                Seen o;
                 TerrainVertex(v);
-                cut = BenchCut(_TerrainCut, v.positionOS.xyz);
-                if (SeabedHidden(v.positionOS.xyz)) return SEABED_NAN;
-                return LandToHClip(v.positionOS.xyz);
+                o.cut = BenchCut(_TerrainCut, v.positionOS.xyz);
+                o.at = LandDrawn(v.positionOS.xyz);
+                o.positionCS = TransformWorldToHClip(o.at);
+                if (SeabedHidden(v.positionOS.xyz)) o.positionCS = SEABED_NAN;
+                return o;
             }
-            half4 fragPre() : SV_Target { return 0; }
+            half4 fragPre(Seen i) : SV_Target { LandMelts(i.at); return 0; }
             ENDHLSL
         }
 
