@@ -9,6 +9,14 @@ namespace SailingGame.Ocean
     static class SeaMirrorTuning
     {
         static readonly int DetailId = Shader.PropertyToID("_SeaMirrorDetail"), SmokeId = Shader.PropertyToID("_MirrorSmokeLook");
+        static readonly int NearIslandModelsId = Shader.PropertyToID("_NearIslandMirrorModels");
+        internal static bool NearIslandModels { get; private set; }
+
+        internal static void SetNearIslandModels(bool enabled)
+        {
+            NearIslandModels = enabled;
+            Shader.SetGlobalFloat(NearIslandModelsId, enabled ? 1f : 0f);
+        }
 
         /// <summary>The buffer off: the sea mirrors the sky alone (for a measure).</summary>
         public static bool On = true;
@@ -28,6 +36,12 @@ namespace SailingGame.Ocean
         public static void SetDetail(int i, float value) { detail[i] = Mathf.Round(value); Push(); }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        static void Start()
+        {
+            SetNearIslandModels(System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-nearIslandMirrorModels") >= 0);
+            Push();
+        }
+
         static void Push()
         {
             Shader.SetGlobalVector(DetailId, detail);

@@ -978,10 +978,16 @@ namespace SailingGame.World
         const int FlipDivisor = 2;   // of the screen's sides; its edges smoothed (MSAA), or on calm water they were steps (the user, 2026-12-23)
         static FarIslands current;
         bool mirrored;
-        MaterialPropertyBlock flip;
+        MaterialPropertyBlock flip, rockFlip;
         readonly Plane[] seen = new Plane[6];
 
-        sealed class FlipData { public FarIslands far; public readonly List<MeshRenderer> models = new List<MeshRenderer>(); }
+        sealed class FlipData
+        {
+            public FarIslands far;
+            public RockSkin.Shown rocks;
+            public Vector3 camera;
+            public readonly List<MeshRenderer> models = new List<MeshRenderer>();
+        }
 
         /// <summary>Draws the far islands with their feet up under the sea, for the sea's pixels to read (SeaMirrorPass, before the sea).</summary>
         internal static void Flip(RenderGraph graph, UniversalCameraData camera)
@@ -992,6 +998,8 @@ namespace SailingGame.World
             int w = Mathf.Max(1, size.width / FlipDivisor), h = Mathf.Max(1, size.height / FlipDivisor);
             using var builder = graph.AddRasterRenderPass<FlipData>("Far islands upside down", out var data);
             data.far = far;
+            data.rocks = Ocean.SeaMirrorTuning.NearIslandModels ? IslandMap.Instance?.ReflectionRocks : null;
+            data.camera = camera.camera.transform.position;
             data.models.Clear();
             GeometryUtility.CalculateFrustumPlanes(camera.camera, far.seen);
             foreach (var m in far.models)
@@ -1006,6 +1014,8 @@ namespace SailingGame.World
             }
             far.flip ??= new MaterialPropertyBlock();
             far.flip.SetFloat(FlipId, 1f);
+            far.rockFlip ??= new MaterialPropertyBlock();
+            far.rockFlip.SetFloat(FlipId, 1f);
             var colour = graph.CreateTexture(new TextureDesc(w, h)
                 { name = "Far islands upside down", format = GraphicsFormat.R16G16B16A16_SFloat, clearBuffer = true, clearColor = Color.clear, msaaSamples = MSAASamples.MSAA2x, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp });
             builder.SetRenderAttachment(colour, 0);
@@ -1017,6 +1027,7 @@ namespace SailingGame.World
             {
                 foreach (var r in d.models)
                     ctx.cmd.DrawMesh(r.GetComponent<MeshFilter>().sharedMesh, r.transform.localToWorldMatrix, r.sharedMaterial, 0, r.sharedMaterial.FindPass("Flipped"), d.far.flip);
+                d.rocks?.DrawMirror(ctx.cmd, d.camera, d.far.seen, d.far.rockFlip);
             });
         }
 

@@ -180,6 +180,70 @@ Shader "SailingGame/RockSkin"
             ENDHLSL
         }
 
+        Pass
+        {
+            Name "FlippedRock"
+            Tags { "LightMode" = "FarFlipped" }
+            Cull Front
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex MirrorVert
+            #pragma fragment MirrorFrag
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "../WeatherFog.hlsl"
+            #include "../FarIslands.hlsl"
+
+            struct ReflectedRock
+            {
+                float4 positionCS : SV_POSITION;
+                centroid float3 at : TEXCOORD0;
+                centroid float3 rock : TEXCOORD1;
+                centroid half open : TEXCOORD2;
+            };
+
+            ReflectedRock MirrorVert(float4 positionOS : POSITION, float2 open : TEXCOORD0)
+            {
+                ReflectedRock o;
+                float3 at = TransformObjectToWorld(positionOS.xyz);
+                float drag;
+                o.at = RockStands(at, open.y, drag);
+                o.rock = at - _RockZero.xyz - float3(0, drag, 0);
+                o.open = open.x;
+                o.positionCS = TransformWorldToHClip(o.at * float3(1, -1, 1));
+                return o;
+            }
+
+            half4 MirrorFrag(ReflectedRock i) : SV_Target
+            {
+                float3 fromEye = i.at - _WorldSpaceCameraPos * float3(1, -1, 1);
+                float3 n = FaceNormal(fromEye);
+                float3 q = i.rock;
+                float2 uv = q.zy, shift = _RockSides.xy;
+                if (abs(n.z) > abs(n.x)) { uv = q.xy; shift = _RockSides.zw; }
+                if (abs(n.y) * 0.8 > max(abs(n.x), abs(n.z)))
+                {
+                    uv = float2(dot(q.xz, float2(0.8, 0.6)), dot(q.xz, float2(-0.6, 0.8)));
+                    shift = _RockTop.xy;
+                }
+                float2 tile = float2(dot(uv, _RockTurn.xy), dot(uv, _RockTurn.zw)) + shift;
+                half4 scan = SAMPLE_TEXTURE2D(_Scan, sampler_Scan, tile);
+                float2 flat = i.at.xz - _WorldSpaceCameraPos.xz;
+                float range = 1.0 - smoothstep(1800.0, 2400.0, length(flat));
+                clip(min(i.at.y + 0.08, range - InterleavedGradientNoise(i.positionCS.xy, 0)));
+
+                half3 rock = scan.rgb * 4.0h * clamp(0.1h + 1.8h * scan.a, 0.5h, 1.35h);
+                rock = pow(max(rock, 0.02h), (half)_RockLook.y) * (half3)_RockTint.rgb * (half)_RockLook.z;
+                rock *= 1.0h - (half)_RockLook.x * (1.0h - i.open);
+                half shade = CloudShadow(i.at);
+                half3 light = FarSH(n) + _MainLightColor.rgb * CloudGapTint(shade) * (shade * (half)saturate(dot(n, _MainLightPosition.xyz)));
+                half3 color = LandVapour(rock * light, i.at);
+                return half4(color, 1.0h) * FarClear(length(i.at - _WorldSpaceCameraPos));
+            }
+            ENDHLSL
+        }
+
         // its own depth first, as the terrain's (Core/TerrainPrepass): the lit pass shades only the rock that is seen, and the land under the
         // rock is not shaded at all
         Pass

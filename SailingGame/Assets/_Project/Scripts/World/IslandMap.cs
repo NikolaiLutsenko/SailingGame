@@ -86,6 +86,7 @@ namespace SailingGame.World
         int meshErrorHeight;
 
         RockSkin.Shown rockSkin;   // #371
+        internal RockSkin.Shown ReflectionRocks => rockSkin;
         public bool RockReady => rockSkin != null && rockSkin.Ready;
 
         /// <summary>#371: the rocks of a map, or of the career's next window.</summary>

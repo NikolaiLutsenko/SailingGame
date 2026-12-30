@@ -387,7 +387,7 @@ namespace SailingGame.World
         /// (no save slot is read or written) at the world's biggest island, cut by the terrain's edge, or at the first port;
         /// the frame and the far islands' cost along the cut island, toward the sun, and toward the most islands far off.
         /// </summary>
-        static IEnumerator Shots(string[] lines, Vector3 ship, float land, Vector3 middle, string dir)
+        static IEnumerator Shots(string[] lines, Vector3 ship, float land, Vector3 middle, string dir, PerfSweep sweep = null)
         {
             Directory.CreateDirectory(dir);
             var inv = System.Globalization.CultureInfo.InvariantCulture;
@@ -429,12 +429,15 @@ namespace SailingGame.World
                 }
                 else at = N(f[1].Replace("+", ""));
                 if (there) { at[0] += ship.x; at[2] += ship.z; turn[1] += land; }
-                var sel = weather.Selection;
-                sel.time = Find(weather.database.times, f[4].Trim()) ?? sel.time;
-                sel.state = Find(weather.database.states, f[5].Trim()) ?? sel.state;
-                sel.cloudiness = Find(weather.database.cloudiness, f[6].Trim()) ?? sel.cloudiness;
-                weather.Apply(sel, weather.Seed);
-                weather.TuneClouds(weather.Snapshot.clouds);
+                if (!string.IsNullOrWhiteSpace(f[4]) || !string.IsNullOrWhiteSpace(f[5]) || !string.IsNullOrWhiteSpace(f[6]))
+                {
+                    var sel = weather.Selection;
+                    sel.time = Find(weather.database.times, f[4].Trim()) ?? sel.time;
+                    sel.state = Find(weather.database.states, f[5].Trim()) ?? sel.state;
+                    sel.cloudiness = Find(weather.database.cloudiness, f[6].Trim()) ?? sel.cloudiness;
+                    weather.Apply(sel, weather.Seed);
+                    weather.TuneClouds(weather.Snapshot.clouds);
+                }
                 // a ninth field: the sea's fog (None, Light, Heavy)
                 if (FogEffect.Instance != null)
                     FogEffect.Instance.level = f.Length > 8 && System.Enum.TryParse(f[8].Trim(), out FogLevel mist) ? mist : FogLevel.None;
@@ -480,6 +483,11 @@ namespace SailingGame.World
                 var piece = IslandMap.Instance.Map;
                 Vector3 lies = IslandMap.Instance.Offset;
                 Debug.Log(System.FormattableString.Invariant($"[Capture] {f[0].Trim()}: world {at[0] - lies.x + piece.noiseX:F2} {at[1]:F2} {at[2] - lies.z + piece.noiseZ:F2}, turned {turn[0]:F2} {turn[1]:F2}"));
+                if (sweep != null)
+                {
+                    sweep.Begin();
+                    while (sweep.Running) yield return null;
+                }
             }
         }
 
@@ -713,7 +721,9 @@ namespace SailingGame.World
             string list = Arg("-voyageShots", "");
             if (list != "")
             {
-                yield return Shots(File.ReadAllLines(list), ship.position, land, new Vector3(big.x - mx, big.radius, big.z - mz), Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "voyage", Arg("-captureTag", "shots"))));
+                bool mirrorBench = Arg("-sweepOnly", "") == "nearIslandMirrorModels" && Ocean.SeaMirrorTuning.NearIslandModels;
+                yield return Shots(File.ReadAllLines(list), ship.position, land, new Vector3(big.x - mx, big.radius, big.z - mz),
+                    Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "voyage", Arg("-captureTag", "shots"))), mirrorBench ? sweep : null);
                 yield break;
             }
             yield return sweep.ViewBench(views, shots);

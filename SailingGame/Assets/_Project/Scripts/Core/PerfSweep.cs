@@ -1514,6 +1514,9 @@ namespace SailingGame.Core
             Far("farIslesEdgeOff", v => SailingGame.World.FarIslands.SweepNoEdge = v);
             Far("farIslesMirrorOff", v => SailingGame.World.FarIslands.SweepNoMirror = v);
             Far("farIslesFlipUnread", v => SailingGame.World.FarIslands.SweepFlipUnread = v);   // drawn, but the sea does not read it
+            bool nearIslandModels = SeaMirrorTuning.NearIslandModels;
+            if (SailingGame.UI.CareerVoyage.Active && nearIslandModels)
+                Far("nearIslandMirrorModels", v => SeaMirrorTuning.SetNearIslandModels(!v));
             Far("farIslesShoalsOff", v => SailingGame.World.FarIslands.SweepNoShoals = v);
             Far("farIslesVapourOff", v => SailingGame.World.FarIslands.SweepNoVapour = v);
             if (SailingGame.UI.CareerVoyage.Active)   // #328: what the career's clock costs a frame, with the time going (ClockBench)

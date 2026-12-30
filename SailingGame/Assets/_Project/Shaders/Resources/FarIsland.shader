@@ -308,6 +308,7 @@ Shader "Hidden/SailingGame/FarIsland"
             #pragma fragment Frag
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+            float _NearIslandMirrorModels;
             // the light of the horizon's silhouettes, no plants or layers; near by the frame's own colour over it (Frag)
             V2F VertFlipped(A v)
             {
@@ -320,12 +321,14 @@ Shader "Hidden/SailingGame/FarIsland"
                 Cut(i.at, i.under, i.pos.xy);
                 i.cover = saturate(i.cover);
                 i.wet.x = saturate(i.wet.x);
-                float way = distance(i.at, _WorldSpaceCameraPos);
+                float3 toEye = _WorldSpaceCameraPos - i.at;
+                float way = length(toEye);
+                half model = _NearIslandMirrorModels > 0.5 ? (half)(1.0 - smoothstep(800.0, 1200.0, length(toEye.xz))) : 0.0h;
                 // the same place upright in the frame, with its woods and rocks: smooth, it stood out beside the near land's
                 // mirror (the user, 2026-12-23). To 4 km only, half of an island at the window's edge had another mirror (the user, 2026-12-30)
                 half known = 0.0h;
                 half3 seen = 0.0h;
-                [branch] if (way < 20000.0)
+                [branch] if (model < 1.0h && way < 20000.0)
                 {
                     float4 cs = TransformWorldToHClip(i.at);
                     float2 uv = ComputeScreenPos(cs).xy / max(cs.w, 1e-3);
@@ -339,12 +342,19 @@ Shader "Hidden/SailingGame/FarIsland"
                     }
                 }
                 half3 c = 0.0h;
-                [branch] if (known < 0.99h)
+                [branch] if (known < 0.99h || model > 0.0h)
                 {
                     half spots = (half)(0.7 + 0.35 * Lumps((i.at.xz + _SeaFrom.xy) / 14.0 + i.at.y / 9.0) + 0.25 * Lumps((i.at.xz + _SeaFrom.xy) / 60.0));
                     c = LandVapour(FarLit(i.cover.rgb, i.wet.x, CloudShadow(i.at)) * lerp(spots, 1.0h, i.cover.g), i.at);
                 }
-                return lerp(half4(c, 1.0h) * FarClear(way), half4(seen, 1.0h), known);   // the haze: the mirrored sky's own
+                half4 farColor = lerp(half4(c, 1.0h) * FarClear(way), half4(seen, 1.0h), known);
+                [branch] if (model > 0.0h)
+                {
+                    // Near land gets its colour and haze from its own world position, even behind a ship or outside the upright view.
+                    half3 modelColor = FarHaze(c, toEye / max(way, 1e-3), way);
+                    return lerp(farColor, half4(modelColor, 1.0h), model);
+                }
+                return farColor;
             }
             ENDHLSL
         }

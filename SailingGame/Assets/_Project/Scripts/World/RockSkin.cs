@@ -1549,6 +1549,35 @@ namespace SailingGame.World
                 var at = Matrix4x4.Translate(node.at + offset);
                 foreach (var mesh in node.meshes) Graphics.RenderMesh(rp, mesh, 0, at);
             }
+
+            internal void DrawMirror(UnityEngine.Rendering.RasterCommandBuffer cmd, Vector3 camera, Plane[] planes,
+                MaterialPropertyBlock properties)
+            {
+                if (Hidden || plain[0] == null) return;
+                foreach (var part in nodes.Values)
+                {
+                    var node = part;
+                    while (node.before != null) node = node.before;
+                    if (node.meshes.Count == 0) continue;
+                    Vector3 origin = node.at + offset;
+                    Vector3 center = node.box.center + origin;
+                    center.y = -center.y;
+                    var bounds = new Bounds(center, node.box.size);
+                    bounds.Expand(8f);
+                    Vector3 closest = bounds.ClosestPoint(new Vector3(camera.x, center.y, camera.z));
+                    if ((new Vector2(closest.x - camera.x, closest.z - camera.z)).sqrMagnitude >= 2400f * 2400f ||
+                        !GeometryUtility.TestPlanesAABB(planes, bounds)) continue;
+
+                    var material = plain[node.kind];
+                    int pass = material.FindPass("FlippedRock");
+                    if (pass < 0) continue;
+                    float rise = FarIslands.RockRise;
+                    float left = rise > 0f ? 1f - (Time.unscaledTime - node.up) / rise : 0f;
+                    properties.SetFloat(UpId, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(left)));
+                    var matrix = Matrix4x4.Translate(origin);
+                    foreach (var mesh in node.meshes) cmd.DrawMesh(mesh, matrix, material, 0, pass, properties);
+                }
+            }
         }
 
         /// <summary>For the measure: without the new rock.</summary>

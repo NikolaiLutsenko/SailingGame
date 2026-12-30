@@ -502,7 +502,8 @@ namespace SailingGame.UI
             {
                 var args = Environment.GetCommandLineArgs();
                 int i = Array.IndexOf(args, "-routeWeather");
-                if (i < 0 || i + 1 >= args.Length || Array.IndexOf(args, "-voyageRoute") < 0) return null;
+                if (i < 0 || i + 1 >= args.Length) return null;
+                if (Array.IndexOf(args, "-voyageRoute") < 0 && Array.IndexOf(args, "-voyageShots") < 0) return null;
                 return QuickStart.ReadBattle(args[i + 1], b => !string.IsNullOrEmpty(b.time));
             }
         }

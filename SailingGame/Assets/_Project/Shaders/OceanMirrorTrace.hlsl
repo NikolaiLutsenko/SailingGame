@@ -123,6 +123,7 @@ half3 OceanMirrorLand(float3 q, half3 skyUp, half3 skySide, half3 sun, float3 L,
 }
 
 #define MIRROR_NEAR float2(800.0, 1200.0)   // m from the camera: the land mirrored by the rays alone, by the models alone
+float _NearIslandMirrorModels;
 void OceanTraceScene(float3 posWS, float3 Rm, float dist, half mirSeen, half3 mirLight, half3 skyUp, half3 sun, float3 L,
                      out float isleT, out half3 isleCol, out half isleMix, out float shipT, out half3 shipCol, out half shipMix)
 {
@@ -133,11 +134,11 @@ void OceanTraceScene(float3 posWS, float3 Rm, float dist, half mirSeen, half3 mi
     // #169 (2026-12-14): the levels of GameSettings.IslandMirror, as the ships': shape — the march's hit coloured
     // by what is there (OceanMirrorLand, #294; four flat colours before); SSR — that hit point looked up on the
     // screen, and where the depth there is the same point, the island's own colour from the frame
-    [branch] if (mirSeen > 0.0h && _OceanIslandMirror > 0.5 && _MirrorMapInfo.x > 0.5 && _MirrorMaxInfo.x > 0.5 && Rm.y < 0.3 && dist < 6000.0)
+    bool flips = _FarInfo.w > 0.5;
+    [branch] if ((!flips || _NearIslandMirrorModels < 0.5) && mirSeen > 0.0h && _OceanIslandMirror > 0.5 && _MirrorMapInfo.x > 0.5 && _MirrorMaxInfo.x > 0.5 && Rm.y < 0.3 && dist < 6000.0)
     {
         // #379 (the user, 2026-12-30: a near island's mirror is simple at the frame's edge, no haze, rain or shadows; and it blinked as the window
         // moved): in the career the islands' models upside down (FarFlipped) have all the land but the nearest, whose trees the model lacks
-        bool flips = _FarInfo.w > 0.5;
         float hitT = flips && dist > MIRROR_NEAR.y ? -1.0 : MirrorTraceLand(posWS, Rm, flips ? 2.0 * MIRROR_NEAR.y : 15000.0);   // to the map's edge: at 2650 m the career's mountains lost their tops in the mirror (#358)
         float near = flips && hitT > 0.0 ? 1.0 - smoothstep(MIRROR_NEAR.x, MIRROR_NEAR.y, distance(posWS.xz + Rm.xz * hitT, _WorldSpaceCameraPos.xz)) : 1.0;
         [branch] if (hitT > 0.0 && near > 0.0)

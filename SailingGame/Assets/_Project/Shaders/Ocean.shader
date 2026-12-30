@@ -467,7 +467,8 @@ Shader "SailingGame/Ocean"
                 half4 mirrored = 0.0h;   // the islands' and ships' part of this pixel: rgb their light, a how much
                 // the islands past the terrain (M22.10): upside down under the water. They stand a degree over the horizon: far away
                 // a ripple would throw the look past them, there the sea is the mean of many
-                [branch] if (_FarInfo.w > 0.5 && V.y < _FarFlipInfo.x * length(V.xz))   // by the horizon only: most of the sea is out here
+                bool nearModels = _NearIslandMirrorModels > 0.5 && dist < MIRROR_NEAR.y;
+                [branch] if (_FarInfo.w > 0.5 && (nearModels || V.y < _FarFlipInfo.x * length(V.xz)))
                 {
                     half4 flipped = FarFlipped(posWS, reflect(-V, normalize(lerp(N, float3(0.0, 1.0, 0.0), lerp(_OceanShipMirrorCalm, 0.955, smoothstep(1200.0, 3500.0, dist))))));
                     flipped.rgb *= _ReflectionStrength;

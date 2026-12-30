@@ -88,6 +88,8 @@ namespace SailingGame.UI
                 () => WeatherClouds.Instance != null ? (WeatherClouds.Instance.show ? 1f : 0f) : (float?)null,
                 v => WeatherClouds.Instance.show = v > 0.5f),
             new Binding("ground.baked", "Земля: запечена", "toggle", 0f, 1f, () => World.GroundBake.On ? 1f : 0f, v => World.GroundBake.On = v > 0.5f),
+            new Binding("sea.nearIslandMirrorModels", "Ближні відбиття островів: перевернуті моделі", "toggle", 0f, 1f,
+                () => Ocean.SeaMirrorTuning.NearIslandModels ? 1f : 0f, v => Ocean.SeaMirrorTuning.SetNearIslandModels(v > 0.5f)),
             new Binding("ground.pace", "Запікання за кадр, квадратів", "slider", 2f, 48f, () => World.GroundBake.PerFrame, v => World.GroundBake.PerFrame = Mathf.RoundToInt(v)),
             new Binding("ground.live", "Показати каскади кольорами (червоне — стіні бракує квадрата)", "toggle", 0f, 1f, () => World.GroundBake.ShowLive ? 1f : 0f, v => World.GroundBake.ShowLive = v > 0.5f),
             new Binding("ground.seabed", "Дно під водою: спрощене", "toggle", 0f, 1f, () => World.GroundBake.SeabedEasy > 0 ? 1f : 0f, v => World.GroundBake.SeabedEasy = v > 0.5f ? 7 : 0),

@@ -201,7 +201,7 @@
 | `-islandStand "90 10 20"` | Порівнює повну землю, далеку модель і штатний вигляд острова. Першим числом передай азимут у градусах, далі — дистанції в кілометрах. |
 | `-voyageRoute "D:\Tests\route"` | Програє записане плавання кар'єри з теки (`career.json`, `track.csv`) і пише підсумок кадрів у `result.txt` (M22.15). |
 | `-routeRecord "D:\Tests\routes"` | Записує кожне плавання кар'єри в окрему теку для `-voyageRoute`. |
-| `-routeWeather "Tools\Perf\noon_clear.json"` | Погода й час доби для `-voyageRoute`. Приклад у файлі: ясно, полудень. |
+| `-routeWeather "Tools\Perf\noon_clear.json"` | Погода й час доби на старті для `-voyageRoute` або `-voyageShots`. Для однакової погоди на всіх знімках залиш три поля погоди в списку ракурсів порожніми. |
 | `-voyageAt big` | Починає біля найбільшого острова. `group` вибирає групу островів, число — острів за номером у сценарії. |
 | `-voyageShift 500` | Зсуває стартову координату `x`. |
 | `-voyageHour 17.2`, `-voyageDay 2` | Час доби й номер дня для тестової кар’єри. |
@@ -214,6 +214,7 @@
 | `-voyageHarborFleet` | У збірках із прототипом `HarborAssetPreview` додає кораблі в постановку зйомки порту. |
 | `-voyageWoods` | Знімає далекий ліс. |
 | `-voyageShots "D:\Tests\shots.txt"` | Знімає ракурси кар’єри за списком із текстового файла. |
+| `-nearIslandMirrorModels` | У кар’єрі вмикає прототип ближніх відбиттів на перевернутих моделях (#383). Для A/B на ракурсах із `-voyageShots` додай `-capturePerf -sweepOnly nearIslandMirrorModels`. |
 
 Кроки `-sweepOnly` для далеких островів (разом із `-captureIslands -voyageSeed <n> -capturePerf`):
 
