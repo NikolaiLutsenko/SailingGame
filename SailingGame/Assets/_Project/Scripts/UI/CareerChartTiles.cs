@@ -18,6 +18,7 @@ namespace SailingGame.UI
         const float HoverSeconds = 0.16f;
         const int UploadsPerFrame = 4;
         const float FinerAt = 1.35f, CoarserAt = 0.60f;
+        static readonly Rect PaperBounds = new Rect(0f, 0f, First, First);
 
         sealed class Tile
         {
@@ -35,6 +36,7 @@ namespace SailingGame.UI
         readonly HashSet<(int level, int x, int y)> failed = new HashSet<(int, int, int)>();
         readonly Dictionary<int, VisualElement> layers = new Dictionary<int, VisualElement>();
         readonly float since = Time.realtimeSinceStartup;
+        VisualElement paper;
         WorldMapPainter.Tiles painter;  // only used by the worker, one task at a time
         Task<(byte[] packed, bool cached, double read, double prepare, double paint)> work;
         CancellationTokenSource stop;
@@ -57,20 +59,27 @@ namespace SailingGame.UI
             this.overview = overview;
         }
 
-        public void Attach(VisualElement view)
+        public void Attach(VisualElement view, Texture2D overviewTexture)
         {
+            // Each tile keeps whole-pixel edges in this coordinate space. The entire paper moves and scales together.
+            paper = Ui.Box(null);
+            paper.usageHints = UsageHints.GroupTransform;
+            paper.style.transformOrigin = new TransformOrigin(0f, 0f);
+            paper.Place(PaperBounds);
+            Ui.Picture(paper, overviewTexture).Place(PaperBounds);
             layers.Clear();
-            for (int level = First; level <= Last; level *= 2) layers.Add(level, Ui.Box(view));
-            foreach (var entry in tiles) Attach(entry.Key.level, entry.Value);
+            for (int level = First; level <= Last; level *= 2) layers.Add(level, Ui.Box(paper));
+            foreach (var entry in tiles) Attach(entry.Key, entry.Value);
+            view.Add(paper);
         }
 
-        void Attach(int level, Tile tile)
+        void Attach((int level, int x, int y) key, Tile tile)
         {
             var image = Ui.Picture((VisualElement)null, tile.texture);
-            image.usageHints = UsageHints.DynamicTransform;
             image.uv = new Rect(Gutter / (float)Size, Gutter / (float)Size, Core / (float)Size, Core / (float)Size);
+            image.Place(TileRect(PaperBounds, key));
             image.Show(false);
-            layers[level].Add(image);
+            layers[key.level].Add(image);
             tile.image = image;
         }
 
@@ -120,6 +129,11 @@ namespace SailingGame.UI
 
         public void Draw(Rect sheet, Rect target, Rect screen, Vector2? pointer)
         {
+            paper.Move(sheet.x, sheet.y);
+            float scale = sheet.width / PaperBounds.width;
+            var transform = new Scale(new Vector3(scale, scale, 1f));
+            if (paper.style.scale.value != transform) paper.style.scale = transform;
+
             int max = world.size <= 200000f ? Last / 2 : Last;
             int selected = LevelFor(level, max, target.width);
             float now = Time.realtimeSinceStartup;
@@ -164,12 +178,11 @@ namespace SailingGame.UI
             {
                 var key = entry.Key;
                 var tile = entry.Value;
-                Rect rect = Place(sheet, key);
+                Rect rect = TileRect(sheet, key);
                 bool substitute = level > 0 && key.level == level * 2 && !tiles.ContainsKey((level, key.x / 2, key.y / 2));
                 bool visible = (key.level <= level || substitute) && rect.Overlaps(screen);
                 tile.image.Show(visible);
                 if (!visible) continue;
-                tile.image.PlaceMoving(rect);
                 float opacity = Mathf.Clamp01((now - tile.shownAt) / FadeSeconds);
                 if (tile.image.style.opacity.value != opacity) tile.image.style.opacity = opacity;
                 tile.used = Time.frameCount;
@@ -215,12 +228,7 @@ namespace SailingGame.UI
                         if (packed != null)
                         {
                             tile = Upload(key, packed, now - FadeSeconds, out _);
-                            var rect = Place(sheet, key);
-                            if (tier <= level && rect.Overlaps(screen))
-                            {
-                                tile.image.PlaceMoving(rect);
-                                tile.image.Show(true);
-                            }
+                            if (tier <= level && TileRect(sheet, key).Overlaps(screen)) tile.image.Show(true);
                             if (tier == level) restored++;
                             uploads++;
                             continue;
@@ -228,7 +236,7 @@ namespace SailingGame.UI
                     }
                     missing++;
                     if (failed.Contains(key)) continue;
-                    float distance = (Place(target, key).center - priority).sqrMagnitude;
+                    float distance = (TileRect(target, key).center - priority).sqrMagnitude;
                     if (distance < best) { best = distance; next = key; }
                 }
             return next;
@@ -249,12 +257,10 @@ namespace SailingGame.UI
 
         string FileOf((int level, int x, int y) key) => CareerChartFile.TilePath(overview, Size, key.level, key.x, key.y);
 
-        static Rect Place(Rect sheet, (int level, int x, int y) key)
+        static Rect TileRect(Rect sheet, (int level, int x, int y) key)
         {
             float side = sheet.width * Core / key.level;
-            float left = Mathf.Round(sheet.xMin + key.x * side), right = Mathf.Round(sheet.xMin + (key.x + 1) * side);
-            float top = Mathf.Round(sheet.yMax - (key.y + 1) * side), bottom = Mathf.Round(sheet.yMax - key.y * side);
-            return Rect.MinMaxRect(left, top, right, bottom);
+            return new Rect(sheet.xMin + key.x * side, sheet.yMax - (key.y + 1) * side, side, side);
         }
 
         void Start((int level, int x, int y) key, bool prefetch)
@@ -333,7 +339,7 @@ namespace SailingGame.UI
             tile.texture.LoadRawTextureData(packed);
             tile.texture.Apply(false, true);
             upload = start.Elapsed.TotalMilliseconds;
-            Attach(key.level, tile);
+            Attach(key, tile);
             tiles.Add(key, tile);
             return tile;
         }
