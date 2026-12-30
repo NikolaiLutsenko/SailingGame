@@ -150,7 +150,7 @@ namespace SailingGame.MapGen
             var near = new int[count];
             var inland = new float[count];
             DistanceField.Compute(land, res, off, near);
-            DistanceField.Compute(water, res, inland, new int[count]);
+            DistanceField.Compute(water, res, inland);
             float most = 0f;
             for (int q = 0; q < count; q++) most = Math.Max(most, land[q] ? inland[q] * cell / k : 0f);
 

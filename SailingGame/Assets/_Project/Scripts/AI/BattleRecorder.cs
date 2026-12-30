@@ -276,6 +276,7 @@ namespace SailingGame.AI
         void OnHitShore(ShipCollisions.ShoreImpact i)
         {
             if (file == null) return;
+            using var perf = SailingGame.Core.PerfTimer.Measure("RecordShore");
             Begin("shore");
             Str("ship", i.ship != null ? i.ship.name : "?");
             Str("bottom", i.bottom.ToString());

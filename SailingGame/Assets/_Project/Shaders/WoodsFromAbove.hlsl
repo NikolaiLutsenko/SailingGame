@@ -113,8 +113,8 @@ float4 _WoodsTone;   // global (IslandFlora): × x the sun, y the sky on them th
 half WoodsUnder(float3 at) { return (half)saturate((distance(at.xz, _WoodsFar.zw) - _WoodsSwap.w) / 500.0); }
 half WoodsGone(float3 at)
 {
-    half left = (half)saturate((_WoodsSwap.x - distance(at.xz, _WoodsFar.zw)) * _WoodsSwap.y);
-    return 1.0h - left * left;   // IslandFlora.FarKeep
+    half past = 1.0h - (half)saturate((_WoodsSwap.x - distance(at.xz, _WoodsFar.zw)) * _WoodsSwap.y);
+    return past * past;   // IslandFlora.Left
 }
 half2 WoodsTone(float3 at) { return lerp(half2(1, 1), (half2)_WoodsTone.xy, WoodsUnder(at)); }
 // A wood seen along the ground shows its crowns' shaded sides, not their tops: with a high sun _WoodsSide.x of its light is left, coming in
@@ -142,25 +142,46 @@ int2 WoodsCell(float3 at, float3 dx, float3 dy, float pixels)
     float2 level = max(floor(log2(max(max(abs(a), abs(b)) * pixels, 0.01)) + WoodsDice((int2)floor(q.xz / 64.0), 9u).x), 0.0);
     return (int2)floor(p * exp2(-level));
 }
-// rock: the cell's part that is the island's rock (the user's); turn: which way that rock leans
-half3 WoodsGrain(float3 at, float3 dx, float3 dy, out half rock, out half3 turn)
+// The dice of the cells, a texel each (IslandFlora.GrainDice): r light, g red beside green, b rock, a the groups of 4 x 4; -1...1 in 0...1.
+// Baked: counted here for four points of a pixel they cost too much (the user, 2026-12-30)
+TEXTURE2D(_WoodsDiceMap);
+#define WOODS_DICE_CELLS 512.0
+// Where to read them: inside a cell its own texel, at its border the mean of the two over one pixel of the screen, by the sampler itself. So the
+// cells go over the pixels smoothly, and the woods do not hiss as the ship goes. The cells are never smaller than a pixel (_WoodsEdge.x 2)
+float2 WoodsDiceAt(float3 at, float3 dx, float3 dy, float pixels)
+{
+    float3 n = cross(dx, dy), q = float3(at.x + _SceneWorld.x, at.y, at.z + _SceneWorld.z);
+    bool side = abs(n.x) > abs(n.z);
+    float2 p = side ? q.zy : q.xy, a = side ? dx.zy : dx.xy, b = side ? dy.zy : dy.xy, wide = max(abs(a), abs(b));
+    float2 cells = exp2(-max(floor(log2(max(wide * pixels, 0.01)) + WoodsDice((int2)floor(q.xz / 64.0), 9u).x), 0.0));
+    float2 t = p * cells - 0.5, whole = floor(t);
+    return (whole + 0.5 + saturate((t - whole - 0.5) / clamp(wide * cells, 0.01, 1.0) + 0.5)) / WOODS_DICE_CELLS;
+}
+// rock: the cell's part that is the island's rock (the user's); uv: where its dice were read
+half3 WoodsGrainAt(float3 at, float3 dx, float3 dy, out half rock, out float2 uv)
 {
     rock = 0.0h;
-    turn = 0.0h;
+    uv = 0.0;
     half far = WoodsUnder(at);
     [branch] if (far <= 0.0h) return 1.0h;
-    int2 cell = WoodsCell(at, dx, dy, _WoodsEdge.x);
-    int shift = WoodsDice(int2(0, cell.y), 11u).x < 0.5 ? 1 : 0, pair = (cell.x + shift) >> 1;
-    if (WoodsDice(int2(pair, cell.y), 12u).x < _WoodsEdge.w) cell.x = pair * 2 - shift;
-    half3 dice = (half3)(WoodsDice(cell, 1u) - WoodsDice(cell, 2u));   // −1…1, mostly near 0
+    uv = WoodsDiceAt(at, dx, dy, _WoodsEdge.x);
+    half4 dice = SAMPLE_TEXTURE2D_LOD(_WoodsDiceMap, sampler_LinearRepeat, uv, 0) * 2.0h - 1.0h;   // mostly near 0
     // the user, 2026-12-29: no light pixels: the lighter half two fifths as strong, the mean kept (+ 0.1)
-    half light = max(1.0h + (half)_WoodsGrain.x * 1.6h * (min(dice.x, 0.4h * dice.x) + 0.1h) + (half)(_WoodsHue.w * (WoodsDice(cell >> 2, 4u).x - WoodsDice(cell >> 2, 7u).x)), 0.0h), r = dice.y * (half)_WoodsGrain.z;
-    half gone = WoodsGone(at), whole = lerp((half)_WoodsSide.z, 1.0h, gone * gone);
+    half light = max(1.0h + (half)_WoodsGrain.x * 1.6h * (min(dice.x, 0.4h * dice.x) + 0.1h) + (half)_WoodsHue.w * dice.w, 0.0h), r = dice.y * (half)_WoodsGrain.z;
+    half whole = lerp((half)_WoodsSide.z, 1.0h, sqrt(WoodsGone(at)));
     light = lerp(1.0h, light, whole);
     rock = saturate(1.4h * (half)_WoodsGrain.w * dice.z) * far * whole;
-    turn = (half3)WoodsDice(cell, 8u) * 2.0h - 1.0h;
     half3 hue = lerp(half3(1, 1, 1), half3(max(1.0h + r, 0.8h), 1.0h - 0.3h * r, 1.0h), whole);
     return lerp(half3(1, 1, 1), (half3)_WoodsHue.rgb * hue * (light / dot(hue, half3(0.25h, 0.7h, 0.05h))), far);
 }
-half3 WoodsGrain(float3 at, float3 dx, float3 dy) { half rock; half3 turn; return WoodsGrain(at, dx, dy, rock, turn); }   // where the real rocks stand
+// turn: which way that rock leans, by the dice of another cell
+half3 WoodsGrain(float3 at, float3 dx, float3 dy, out half rock, out half3 turn)
+{
+    float2 uv;
+    half3 grain = WoodsGrainAt(at, dx, dy, rock, uv);
+    turn = 0.0h;
+    [branch] if (rock > 0.0h) turn = clamp((SAMPLE_TEXTURE2D_LOD(_WoodsDiceMap, sampler_LinearRepeat, uv + float2(0.375, 0.625), 0).rgb * 2.0h - 1.0h) * 1.4h, -1.0h, 1.0h);
+    return grain;
+}
+half3 WoodsGrain(float3 at, float3 dx, float3 dy) { half rock; float2 uv; return WoodsGrainAt(at, dx, dy, rock, uv); }   // where the real rocks stand
 #endif

@@ -25,9 +25,71 @@ namespace SailingGame.UI
         [System.Serializable]
         public class Entry
         {
-            public string title, note;
-            public ShipTeam player;
-            public ShipAI enemy1, enemy2, ally;
+            public string title, note, shipClass;
+            // what is shown and reckoned of her without her model (GraphicsTestSceneBuilder.WriteEntry)
+            public Nation nation;
+            public string stats;
+            public int guns, crew;
+            public float knots, turn, draft, safeDepth, mastTop, classSpeed;
+            public SailPolar polar;
+
+            [System.NonSerialized] ShipModel model;
+            [System.NonSerialized] ResourceRequest loading;
+            [System.NonSerialized] ShipTeam madePlayer;
+            [System.NonSerialized] ShipAI made1, made2, madeAlly;
+
+            /// <summary>Her own ship if she has been made, else null.</summary>
+            public ShipTeam MadePlayer => madePlayer;
+            // Made switched off at the first asking; her model is read at once if <see cref="Load"/> has not brought it
+            public ShipTeam player => madePlayer != null ? madePlayer : madePlayer = Make(false, shipClass, ShipTeam.PlayerTeam);
+            public ShipAI enemy1 => made1 != null ? made1 : made1 = NewBot("Enemy1", 1);
+            public ShipAI enemy2 => made2 != null ? made2 : made2 = NewBot("Enemy2", 1);
+            public ShipAI ally => madeAlly != null ? madeAlly : madeAlly = NewBot("Ally", ShipTeam.PlayerTeam);
+
+            /// <summary>Her model from the disk, without holding the frame.</summary>
+            public System.Collections.IEnumerator Load()
+            {
+                if (model != null) yield break;
+                var read = loading ??= Resources.LoadAsync<ShipModel>(ShipModel.Folder + shipClass);
+                while (!read.isDone) yield return null;
+                model = read.asset as ShipModel;
+                loading = null;
+            }
+
+            public ShipAI NewBot(string name, int team)
+            {
+                var ship = Make(true, name, team);
+                return ship != null ? ship.GetComponent<ShipAI>() : null;
+            }
+
+            /// <summary>Every made ship off.</summary>
+            public void Hide()
+            {
+                if (madePlayer != null) madePlayer.gameObject.SetActive(false);
+                foreach (var ai in new[] { made1, made2, madeAlly }) if (ai != null) ai.gameObject.SetActive(false);
+            }
+
+            ShipTeam Make(bool bot, string name, int team)
+            {
+                float t0 = Time.realtimeSinceStartup;
+                if (model == null) model = Resources.Load<ShipModel>(ShipModel.Folder + shipClass);
+                var prefab = model == null ? null : bot ? model.bot : model.player;
+                if (prefab == null) { Debug.LogError($"[Ships] {title}: no model in Resources/{ShipModel.Folder}{shipClass}"); return null; }
+                // under a switched-off holder, so that she does not wake before she is placed
+                var holder = new GameObject("Ship being made");
+                holder.SetActive(false);
+                var go = Instantiate(prefab, holder.transform);
+                go.SetActive(false);
+                go.transform.SetParent(null, false);
+                if (Application.isPlaying) Destroy(holder);
+                else { DestroyImmediate(holder); go.hideFlags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild; }
+                go.name = name;
+                go.transform.position = new Vector3(0f, -go.GetComponent<ShipHull>().waterlineY, 0f);
+                var ship = go.GetComponent<ShipTeam>();
+                ship.team = team;
+                Debug.Log($"[Ships] {title}: {name} made in {(Time.realtimeSinceStartup - t0) * 1000f:F0} ms");
+                return ship;
+            }
         }
 
         public Entry[] ships = new Entry[0];
@@ -36,9 +98,7 @@ namespace SailingGame.UI
         float PlayerGrounds()
         {
             if (ships.Length == 0) return 0f;
-            var me = ships[Mathf.Clamp(playerIndex, 0, ships.Length - 1)];
-            var hull = me != null && me.player != null ? me.player.GetComponent<ShipHull>() : null;
-            return hull != null ? ShipCollisions.SafeDepth(hull) : 0f;
+            return ships[Mathf.Clamp(playerIndex, 0, ships.Length - 1)].safeDepth;
         }
         public BattleManager battle;
         public ShipCamera shipCamera;
@@ -202,8 +262,10 @@ namespace SailingGame.UI
 
         void SetPlayerActive(int i, bool on)
         {
-            if (i < 0 || i >= ships.Length || ships[i].player == null) return;
-            ships[i].player.gameObject.SetActive(on);
+            if (i < 0 || i >= ships.Length) return;
+            var ship = on ? ships[i].player : ships[i].MadePlayer;
+            if (ship != null) ship.gameObject.SetActive(on);
+            if (on && ship != null && shipCamera != null) { shipCamera.target = ship.transform; shipCamera.SnapToConfigured(); }
         }
 
         /// <summary>
@@ -251,7 +313,7 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ the sides' data (#214)
 
-        int ShipByTitle(string t) => System.Array.FindIndex(ships, e => e != null && e.player != null && e.title == t);
+        int ShipByTitle(string t) => System.Array.FindIndex(ships, e => e != null && e.title == t);
 
         AIDifficulty Level(int i) => battle != null && battle.difficulties != null && battle.difficulties.Length > 0
             ? battle.difficulties[Mathf.Clamp(i, 0, battle.difficulties.Length - 1)] : null;
@@ -267,7 +329,7 @@ namespace SailingGame.UI
             {
                 if (System.Array.Exists(Flags, f => (int)f.nation == flags[t]) || ships.Length == 0) continue;
                 var first = ships[Mathf.Clamp(teams[t][0].ship, 0, ships.Length - 1)];
-                int own = first != null && first.player != null ? (int)first.player.nation : -1;
+                int own = first != null ? (int)first.nation : -1;
                 int k = Mathf.Max(0, System.Array.FindIndex(Flags, f => (int)f.nation == own));
                 if (t == 1 && (int)Flags[k].nation == flags[0]) k = (k + 1) % Flags.Length;
                 flags[t] = (int)Flags[k].nation;
@@ -369,21 +431,12 @@ namespace SailingGame.UI
         /// </summary>
         ShipAI Take(int type, int nth)
         {
-            if (!pool.TryGetValue(type, out var list))
-            {
-                pool[type] = list = new List<ShipAI>();
-                if (ships[type].enemy1 != null) list.Add(ships[type].enemy1);
-                if (ships[type].enemy2 != null) list.Add(ships[type].enemy2);
-            }
+            if (!pool.TryGetValue(type, out var list)) pool[type] = list = new List<ShipAI>();
             while (list.Count <= nth)
             {
-                var from = ships[type].ally != null ? ships[type].ally : null;
-                if (from == null) { Debug.LogWarning($"[Ships] {ships[type].title}: no spare copy in the scene to make another from"); return null; }
-                float t0 = Time.realtimeSinceStartup;
-                var go = Instantiate(from.gameObject, from.transform.parent);
-                go.SetActive(false);
-                list.Add(go.GetComponent<ShipAI>());
-                Debug.Log($"[Ships] {ships[type].title}: copy {list.Count} made in {(Time.realtimeSinceStartup - t0) * 1000f:F0} ms");
+                var made = ships[type].NewBot("Bot", 1);
+                if (made == null) return null;
+                list.Add(made);
             }
             return list[nth];
         }
@@ -443,6 +496,17 @@ namespace SailingGame.UI
             for (int i = 1; i < teams[0].Count; i++) Add(teams[0][i], i == 1 ? "Ally" : "Ally" + i);
             for (int i = 0; i < teams[1].Count; i++) Add(teams[1][i], "Enemy" + (i + 1));
             return entries.ToArray();
+        }
+
+        /// <summary>The models of these types (by title or class) from the disk, all at once, under the loading screen.</summary>
+        internal System.Collections.IEnumerator LoadShips(IEnumerable<string> which)
+        {
+            float t0 = Time.realtimeSinceStartup;
+            var wanted = new HashSet<string>(which);
+            var going = new List<Coroutine>();
+            foreach (var e in ships) if (wanted.Contains(e.title) || wanted.Contains(e.shipClass)) going.Add(StartCoroutine(e.Load()));
+            foreach (var g in going) yield return g;
+            Debug.Log($"[Ships] {going.Count} of {ships.Length} models loaded in {Time.realtimeSinceStartup - t0:F1} s");
         }
 
         /// <summary>Bind a launch description to untouched templates in the newly loaded scene.</summary>
@@ -522,12 +586,8 @@ namespace SailingGame.UI
             var weather = WeatherSystem.Instance;
             if (weather != null && weather.database != null)
             {
-                var db = weather.database;
-                db.chosenBiome = QuickStart.Named(db.biomes, request.biome);
-                battle.battleTime = QuickStart.Named(db.times, request.time);
-                battle.battleState = QuickStart.Named(db.states, request.state);
-                battle.battleClouds = QuickStart.Named(db.cloudiness, request.clouds);
-                battle.battlePrecipitation = request.precipitation >= 0 ? (Precipitation?)request.precipitation : null;
+                weather.database.chosenBiome = QuickStart.Named(weather.database.biomes, request.biome);
+                TakeWeather(request, weather.database);
             }
             var islands = IslandMap.Instance;
             if (islands != null && !islands.NextOpenSea) islands.UseNext();
@@ -570,7 +630,7 @@ namespace SailingGame.UI
         {
             var islands = IslandMap.Instance;
             var weather = WeatherSystem.Instance;
-            int k = System.Array.FindIndex(ships, e => e?.player != null && e.player.TryGetComponent(out ShipHull h) && h.shipClass == career.ActiveShip.shipClass);
+            int k = System.Array.FindIndex(ships, e => e != null && e.shipClass == career.ActiveShip.shipClass);
             if (battle == null || islands == null || weather == null || weather.database == null || k < 0 || !islands.ShowPlace()) return false;
             var ship = ships[k].player;
             var hull = ship.GetComponent<ShipHull>();
@@ -596,15 +656,29 @@ namespace SailingGame.UI
             var db = weather.database;
             var biome = CareerVoyage.Caribbean(db);
             if (biome != null) db.chosenBiome = biome;
-            battle.voyageWeather = () => CareerVoyage.SetWeather(career);
+            var given = VoyageRoute.Weather;   // the stand's: a battle's weather, and it stands as in one
+            if (given != null)
+            {
+                TakeWeather(given, db);
+                battle.weatherSeed = given.weatherSeed;
+            }
+            else battle.voyageWeather = () => CareerVoyage.SetWeather(career);
             bool started;
             try { started = battle.Begin(BattleManager.BattleMode.Voyage); }
-            finally { battle.voyageWeather = null; }
+            finally { battle.voyageWeather = null; battle.weatherSeed = 0; }
             if (!started) return false;
             career.atIsland = true;
             CareerVoyage.Begin(career, ship, resumed);
             if (shipCamera != null) { shipCamera.target = ship.transform; shipCamera.SnapToConfigured(); }
             return true;
+        }
+
+        void TakeWeather(QuickStart.Battle from, WeatherDatabase db)
+        {
+            battle.battleTime = QuickStart.Named(db.times, from.time);
+            battle.battleState = QuickStart.Named(db.states, from.state);
+            battle.battleClouds = QuickStart.Named(db.cloudiness, from.clouds);
+            battle.battlePrecipitation = from.precipitation >= 0 ? (Precipitation?)from.precipitation : null;
         }
 
         // ------------------------------------------------------------------ the last choice, kept between runs (#167, #214)
@@ -791,11 +865,7 @@ namespace SailingGame.UI
 
         string Stats(Entry e)
         {
-            if (e.player == null) return "";
-            var d = e.player.GetComponent<ShipDamage>();
-            var c = e.player.GetComponent<ShipCannons>();
-            int guns = c != null ? c.cannons.Length : 0;
-            return $"{guns} гармат · екіпаж {(d != null ? d.crewMax : 0)} · борт {(d != null ? d.ArmourMax(ShipDamage.HullPart.Port) : 0):F0} HP · структура {(d != null ? d.StructureMax : 0):F0} HP";
+            return e.stats;
         }
 
         const string RandomTitle = "Випадковий";

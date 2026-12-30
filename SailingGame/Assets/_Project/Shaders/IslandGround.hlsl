@@ -41,7 +41,8 @@ half WoodsPictured(float2 xzWS)
 float _WoodsThin;          // global: the share of the trees left out by the player's settings (IslandFlora): the crowns' cover is of them all
 
 // Value noise −1…1 (no texture): bilinear over hashed lattice corners, smooth-stepped
-float Hash21(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x) * 2.0 - 1.0; }
+#include "CellHash.hlsl"
+float Hash21(float2 cell) { return CellHash(cell) * 2.0 - 1.0; }
 float ValueNoise(float2 p)
 {
     float2 c = floor(p), f = frac(p);
@@ -118,9 +119,9 @@ void SampleLayer(uint l, float2 xz, float2 dx, float2 dy, float far, float near,
     float share = alt.x >= 0.0 ? RockAltShare(gAltXZ) : 0.0;
     uint sa = RockAltSlice(l, alt, ia, share), sb = RockAltSlice(l, alt, ia + 1.0, share);
     float3 lt = max(_LayerTint[l].rgb, 1e-3);
-    half3 ka = sa != l ? (half3)(_AltTint[(sa - 16u) & 15u].rgb / lt) : half3(1, 1, 1);
-    half3 kb = sb != l ? (half3)(_AltTint[(sb - 16u) & 15u].rgb / lt) : half3(1, 1, 1);
-    half3 kf = alt.x >= 0.0 ? (half3)(_AltTint[((uint)alt.x - 16u) & 15u].rgb / lt) : half3(1, 1, 1);
+    half3 ka = sa != l ? (half3)(_AltTint[sa & 15u].rgb / lt) : half3(1, 1, 1);
+    half3 kb = sb != l ? (half3)(_AltTint[sb & 15u].rgb / lt) : half3(1, 1, 1);
+    half3 kf = alt.x >= 0.0 ? (half3)(_AltTint[(uint)alt.x & 15u].rgb / lt) : half3(1, 1, 1);
     half4 aa = 0, ab = 0; half2 na = 0, nb = 0;
     float t = BENCH_OFF(4u) ? 0.0 : smoothstep(0.25, 0.75, f);
     [branch] if (t < 0.999) SampleVariant(sa, uv, gx, gy, ha * 37.0, ra, aa, na);
@@ -417,6 +418,10 @@ Woods GroundWoods(float2 xz, float2 worldXZ, half cover, half facing, out half g
     return woods;
 }
 
+// The user, 2026-12-30: no fine ground under the trees, it is hardly seen there: four times coarser where the wood is thick, but not close by.
+// The same for what is asked (GroundNeed) and what is read (GroundBaked). cover: IslandFlora's, thinned as the trees are
+float GroundUnderWood(half cover, float way) { return 2.0 * smoothstep(0.4, 0.75, cover) * smoothstep(60.0, 180.0, way); }
+
 // The feedback: the key of one of the pages this pixel reads, by a throw of dice; over a few frames all of them come up
 uint GroundNeed(float3 positionOS, float2 pixel, float turn)
 {
@@ -425,7 +430,7 @@ uint GroundNeed(float3 positionOS, float2 pixel, float turn)
     float3 pWS = LandToWorld(p);
     if (SeabedHiddenAt(pWS, 1.0)) return 0u;
     half easy = (half)SeabedEasy(pWS.y);
-    gGroundCoarser = easy * 0.7;
+    gGroundCoarser = easy * 0.7 + GroundUnderWood(SAMPLE_TEXTURE2D_LOD(_AOTex, sampler_AOTex, p.xz * _ControlUV.xy, 0).b * (1.0h - (half)_WoodsThin), distance(pWS, _WorldSpaceCameraPos));
     side *= 1.0h - easy;
     half pictured = WoodsPictured(pWS.xz);
     [branch] if (pictured > 0.97h)   // under the woods' picture no page is read
@@ -855,6 +860,37 @@ void GroundCanopy(float2 xz, half4 aoS, half canopy, inout SurfaceData sd, out f
     bumps = CrownBumps(cp) * canopy;
 }
 
+#ifdef _LAND_MELTS
+#define FAR_ROCK_SAMPLER sampler_AlbedoArr
+#include "FarRock.hlsl"
+float4 _FarStones[15];   // the rocks of the far islands by kinds, FarStone's five each (FarIslands)
+// #379 (the user, 2026-12-30: between the sea and the cliffs first black, then yellow sand; then: let the far texture that stands for the rocks
+// stay till they come). The land as the far model has it there, rock and light (FarIsland.shader, Lit). like: how much; none: 0
+half3 LandLikeModel(float3 at, float3 dx, float3 dy, half land, half raised, out half like)
+{
+    like = (half)LandFormShare(at.xz);
+    [branch] if (like < 0.004h || _LandFormAt.w <= 0.0) { like = 0.0h; return 0.0h; }
+    float3 n, rock;
+    int kind;
+    float4 look = LandFormGround(at.xz, n, rock, kind);
+    like *= (half)look.a * max(max(land, raised), (half)smoothstep(0.1, 0.4, rock.x));
+    [branch] if (like < 0.004h) { like = 0.0h; return 0.0h; }
+    FarStone s;
+    kind = clamp(kind, 0, 2) * 5;
+    s.tint = _FarStones[kind]; s.turn = _FarStones[kind + 1]; s.sides = _FarStones[kind + 2]; s.top = _FarStones[kind + 3]; s.look = _FarStones[kind + 4];
+    float3 lie = at + float3(_SceneWorld.x, 0.0, _SceneWorld.z), stone = n, V = normalize(_WorldSpaceCameraPos - at);
+    half specks = 1.0h, bare = (half)(rock.x * (1.0 - rock.y));
+    half3 ground = (half3)look.rgb;
+    [branch] if (bare > 0.01h) ground += RockHere(s, lie, dx, dy, stone, specks) * bare * (half)((0.85 + 0.3 * FarPatch(lie.xz / 210.0 + 7.3)) * _FarRockFace.z);
+    [branch] if (rock.x * rock.y > 0.01) specks = lerp(specks, lerp(1.0h, FarSpecks(lie, n, dx, dy), (half)_FarSpecks.y), (half)rock.y);
+    specks = lerp(1.0h, specks, (half)rock.x);
+    n = normalize(lerp(normalize(n / max(n.y, 0.2) * float3(1.15, 1.0, 1.15)), RockFace(stone, V), bare));
+    half cloud = CloudShadow(at);
+    half3 sun = _MainLightColor.rgb * CloudGapTint(cloud) * cloud;
+    return ground * 0.96h * (sun * specks * (half)saturate(dot(n, _MainLightPosition.xyz)) + SampleSH((half3)n)) * (half)rock.z;
+}
+#endif
+
 half4 GroundBaked(Varyings i)
 {
     float2 xz = i.positionOS.xz, dx = gPx.xz, dy = gPy.xz;
@@ -862,6 +898,8 @@ half4 GroundBaked(Varyings i)
     GroundFaces(i.positionOS, p, side, alongX, faceX, faceZ);
     gLandLift = p.y - i.positionOS.y;
     float3 pWS = LandToWorld(p);
+    // the sea's floor raised over the water in the far model's shape (LandFormed) is seen: it was black there (the user, 2026-12-30)
+    if (i.positionWS.y > -1.0) pWS.y = max(pWS.y, i.positionWS.y);
     bool hidden = SeabedHiddenAt(pWS, 1.0);
     half easy = (half)SeabedEasy(pWS.y);
     gGroundCoarser = easy * 0.7;
@@ -872,6 +910,7 @@ half4 GroundBaked(Varyings i)
     if (BENCH_OFF(2u)) { side = 0.0h; got = 1.0h; a = half4(0.3h, 0.3h, 0.2h, 0.1h); b = half4(1.0h, 0.5h, 0.0h, 0.5h); }
     half4 aoS = SAMPLE_TEXTURE2D_GRAD(_AOTex, sampler_AOTex, xz * _ControlUV.xy, dx * _ControlUV.xy, dy * _ControlUV.xy);
     aoS.b *= 1.0h - (half)_WoodsThin;
+    gGroundCoarser += GroundUnderWood(aoS.b, distance(pWS, _WorldSpaceCameraPos));
     Woods woods = (Woods)0;
     half green = 1.0h, facing = 1.0h;
     float3 V = normalize(GetCameraPositionWS() - i.positionWS), N = float3(0, 1, 0);
@@ -951,8 +990,16 @@ half4 GroundBaked(Varyings i)
         cloud = min(cloud, LandShade(d.positionWS));
         plain.rgb = sd.albedo * 0.96h * (_MainLightColor.rgb * CloudGapTint(cloud) * (cloud * (half)saturate(dot(d.normalWS, _MainLightPosition.xyz))) + d.bakedGI * sd.occlusion);
     }
-    [branch] if (easy < 0.997h && !hidden && bare) color = TerrainFragmentPBR(d, sd);
+    half like = 0.0h;
+#ifdef _LAND_MELTS
+    // on the sea's floor raised over the water too
+    half3 model = LandLikeModel(i.positionWS, gPx, gPy, (half)smoothstep(0.2, 0.6, RockShare(xz)), (half)(saturate((0.6 - LandToWorld(p).y) / 0.6) * saturate(i.positionWS.y / 0.4)), like);
+#endif
+    [branch] if (easy < 0.997h && !hidden && bare && like < 0.997h) color = TerrainFragmentPBR(d, sd);
     color = lerp(color, plain, easy);
+#ifdef _LAND_MELTS
+    color.rgb = lerp(color.rgb, model, like);
+#endif
     [branch] if (woods.covered > 0.0h)
     {
         half cloud = min(CloudShadow(i.positionWS), LandShade(i.positionWS));

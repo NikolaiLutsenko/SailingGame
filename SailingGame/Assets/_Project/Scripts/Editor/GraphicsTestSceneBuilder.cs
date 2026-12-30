@@ -35,8 +35,6 @@ namespace SailingGame.EditorTools
         const string MuzzleFlashMaterialPath = "Assets/_Project/Materials/MuzzleFlash.mat";
         const string SplinterMaterialPath = "Assets/_Project/Materials/Splinters.mat";
         const string ShotHoleMaterialPath = "Assets/_Project/Materials/ShotHole.mat";
-        // Target dummy: the same frigate at anchor, this far off the player's starboard side, broadside on
-        const float DummyDistance = 150f;
         // Baked by Tools/Blender/bake_gun_smoke.py
         const string GunSmokeMapAPath = "Assets/_Project/Art/VFX/GunSmoke_6way_A.png";
         const string GunSmokeMapBPath = "Assets/_Project/Art/VFX/GunSmoke_6way_B.png";
@@ -193,8 +191,7 @@ namespace SailingGame.EditorTools
             // --- Ship ---
             var ship = InstantiateShip(Profile);
             Vector3 bowDir = ShipBow(ship);
-            CreateTargetDummy(ship, bowDir);
-            var battle = CreateBattle(ship, bowDir);
+            var battle = CreateBattle();
 
             // --- Wind: the single source of wind; it drives the ocean spectrum from now on.
             // Created inactive so its fields are set before OnEnable pushes them to the ocean.
@@ -331,122 +328,79 @@ namespace SailingGame.EditorTools
             var shipCamera = camGo.AddComponent<ShipCamera>();
             shipCamera.target = GameObject.Find(Profile.name)?.transform;
             shipCamera.SnapToConfigured();
-            BuildShipChoice(ship, battle, bowDir, shipCamera);
+            BuildShipChoice(battle, shipCamera);
+            // only its place and heading were wanted: the ships come at run time (ShipSelectWindow.Entry)
+            shipCamera.target = null;
+            Object.DestroyImmediate(ship);
 
             if (!EditorSceneManager.SaveScene(scene, ScenePath))
                 throw new System.IO.IOException($"Could not save {ScenePath}");
             // the only scene of the game: File → Build uses it too
             RegisterGameScenes();
-            Selection.activeGameObject = ship;
             Debug.Log($"Game scene created: {ScenePath}. {weatherSky.Summary}");
         }
 
-        // ------------------------------------------------------------------ target dummy
+        // ------------------------------------------------------------------ the battle and its ships
 
-        /// <summary>
-        /// A copy of the finished player ship under AI command (ShipAI gives the same helm orders the player's input
-        /// does): no player input, no aiming, sails furled. It keeps its own buoyancy, rig, guns and hit zones. The wake,
-        /// the trail and the ocean hull mask stay with the player's ship (they are one-ship shader globals for now).
-        /// </summary>
-        static GameObject CreateAIShip(GameObject player, string name, Vector3 position, int team)
+        /// <summary>The battles (BattleManager); the difficulty assets in Data/AI (made once with default values; edit them there).</summary>
+        static SailingGame.AI.BattleManager CreateBattle()
         {
-            var hull = player.GetComponent<ShipHull>();
-            var profile = System.Array.Find(AllShips, candidate => candidate.name == hull.shipClass);
-            var ship = InstantiateShip(profile, ai: true);
-            ship.name = name;
-            ship.transform.SetPositionAndRotation(position, player.transform.rotation);
-            var affiliation = ship.GetComponent<ShipTeam>();
-            affiliation.team = team;
-            PrefabUtility.RecordPrefabInstancePropertyModifications(ship);
-            PrefabUtility.RecordPrefabInstancePropertyModifications(ship.transform);
-            PrefabUtility.RecordPrefabInstancePropertyModifications(affiliation);
-            return ship;
-        }
-
-        /// <summary>The target dummy: an AI ship that does nothing, at anchor off the starboard side.</summary>
-        static GameObject CreateTargetDummy(GameObject player, Vector3 bowDir)
-        {
-            Vector3 starboard = Vector3.Cross(Vector3.up, bowDir).normalized;
-            var dummy = CreateAIShip(player, "TargetFrigate", player.transform.position + starboard * DummyDistance, 1);
-            var ai = dummy.GetComponent<SailingGame.AI.ShipAI>();
-            ai.passive = true;
-            PrefabUtility.RecordPrefabInstancePropertyModifications(ai);
-            dummy.AddComponent<ShipAnchor>();
-            return dummy;
-        }
-
-        /// <summary>
-        /// Test battles (BattleManager): two enemy ships and an ally, inactive until a battle places them;
-        /// the difficulty assets in Data/AI (made once with default values; edit them there).
-        /// </summary>
-        static SailingGame.AI.BattleManager CreateBattle(GameObject player, Vector3 bowDir)
-        {
-            Vector3 park = player.transform.position - bowDir * 2000f;   // out of the way until a battle places them
-            var enemy1 = CreateAIShip(player, "Enemy1", park, 1);
-            var enemy2 = CreateAIShip(player, "Enemy2", park + Vector3.right * 200f, 1);
-            var ally = CreateAIShip(player, "Ally", park + Vector3.right * 400f, ShipTeam.PlayerTeam);
-            SetSceneShipActive(enemy1, false);
-            SetSceneShipActive(enemy2, false);
-            SetSceneShipActive(ally, false);
-
-            var go = new GameObject("Battle");
-            var battle = go.AddComponent<SailingGame.AI.BattleManager>();
-            battle.player = player.GetComponent<ShipTeam>();
-            battle.dummy = GameObject.Find("TargetFrigate");
-            battle.enemies = new[] { enemy1.GetComponent<SailingGame.AI.ShipAI>(), enemy2.GetComponent<SailingGame.AI.ShipAI>() };
-            battle.ally = ally.GetComponent<SailingGame.AI.ShipAI>();
+            var battle = new GameObject("Battle").AddComponent<SailingGame.AI.BattleManager>();
+            battle.enemies = new SailingGame.AI.ShipAI[0];
             battle.difficulties = LoadOrCreateDifficulties();
             return battle;
         }
 
-        /// <summary>
-        /// Battle scene: the other ships of the game, each with its own enemy and ally copies, all switched off, and the
-        /// window that picks the player's ship and the enemy's at the start.
-        /// </summary>
-        static void BuildShipChoice(GameObject firstShip, SailingGame.AI.BattleManager battle, Vector3 bowDir,
-                                    ShipCamera cam)
+        /// <summary>The window that picks the ships, with every type's numbers; her model waits in Resources.</summary>
+        static void BuildShipChoice(SailingGame.AI.BattleManager battle, ShipCamera cam)
         {
-            var first = Profile;
-            var entries = new List<SailingGame.UI.ShipSelectWindow.Entry>
-            {
-                new SailingGame.UI.ShipSelectWindow.Entry
-                {
-                    title = first.title, note = first.note, player = firstShip.GetComponent<ShipTeam>(),
-                    enemy1 = battle.enemies[0], enemy2 = battle.enemies[1], ally = battle.ally,
-                },
-            };
-            int k = 1;
-            foreach (var p in AllShips)
-            {
-                if (p == first) continue;
-                var ship = InstantiateShip(p);
-                Vector3 park = firstShip.transform.position - bowDir * 2000f + Vector3.right * (600f * k++);
-                var e1 = CreateAIShip(ship, "Enemy1", park, 1);
-                var e2 = CreateAIShip(ship, "Enemy2", park + Vector3.right * 200f, 1);
-                var al = CreateAIShip(ship, "Ally", park + Vector3.right * 400f, ShipTeam.PlayerTeam);
-                SetSceneShipActive(e1, false);
-                SetSceneShipActive(e2, false);
-                SetSceneShipActive(al, false);
-                SetSceneShipActive(ship, false);
-                entries.Add(new SailingGame.UI.ShipSelectWindow.Entry
-                {
-                    title = p.title, note = p.note, player = ship.GetComponent<ShipTeam>(),
-                    enemy1 = e1.GetComponent<SailingGame.AI.ShipAI>(), enemy2 = e2.GetComponent<SailingGame.AI.ShipAI>(),
-                    ally = al.GetComponent<SailingGame.AI.ShipAI>(),
-                });
-            }
             battle.waitForShipChoice = true;
             var window = battle.gameObject.AddComponent<SailingGame.UI.ShipSelectWindow>();
-            window.ships = entries.ToArray();
+            window.ships = System.Array.ConvertAll(AllShips, WriteEntry);
             window.battle = battle;
             window.shipCamera = cam;
-            window.enemyIndex = entries.Count > 1 ? 1 : 0;
+            window.enemyIndex = window.ships.Length > 1 ? 1 : 0;
         }
 
-        static void SetSceneShipActive(GameObject ship, bool active)
+        const string ShipModelFolder = "Assets/_Project/Generated/Resources/" + SailingGame.UI.ShipModel.Folder;
+        static string ShipModelPath(string shipClass) => ShipModelFolder + shipClass + ".asset";
+
+        static bool ShipModelReady(string shipClass)
         {
-            ship.SetActive(active);
-            PrefabUtility.RecordPrefabInstancePropertyModifications(ship);
+            var model = AssetDatabase.LoadAssetAtPath<SailingGame.UI.ShipModel>(ShipModelPath(shipClass));
+            return model != null && model.player != null && model.bot != null;
+        }
+
+        /// <summary>A type's model file and what the game shows of her without it.</summary>
+        static SailingGame.UI.ShipSelectWindow.Entry WriteEntry(ShipProfile p)
+        {
+            GeneratedAssets.EnsureFolder(ShipModelFolder.TrimEnd('/'));
+            var model = ScriptableObject.CreateInstance<SailingGame.UI.ShipModel>();
+            model.name = p.name;
+            model.player = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath(p));
+            model.bot = AssetDatabase.LoadAssetAtPath<GameObject>(PrefabPath(p, ai: true));
+            GeneratedAssets.Save(model, ShipModelPath(p.name));
+
+            var ship = InstantiateShip(p);
+            try
+            {
+                var hull = ship.GetComponent<ShipHull>();
+                var d = ship.GetComponent<ShipDamage>();
+                var c = ship.GetComponent<ShipCannons>();
+                var helm = ship.GetComponent<ShipHelmControl>();
+                var e = new SailingGame.UI.ShipSelectWindow.Entry
+                {
+                    title = p.title, note = p.note, shipClass = p.name, nation = ship.GetComponent<ShipTeam>().nation,
+                    guns = c.cannons.Length, crew = d.crewMax, polar = helm.polar,
+                    draft = hull.Draft, safeDepth = ShipCollisions.SafeDepth(hull), mastTop = SailingGame.Combat.GunLaying.MastTop(hull),
+                    classSpeed = helm.AsleepPolarSpeed(90f, 10f) /
+                        (helm.polar.TargetSpeed(90f, 10f) * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Speed)),
+                };
+                helm.CardNumbers(SailingGame.UI.ShipCard.CardWind, out e.knots, out e.turn);
+                e.stats = $"{e.guns} гармат · екіпаж {d.crewMax} · борт {d.ArmourMax(ShipDamage.HullPart.Port):F0} HP · структура {d.StructureMax:F0} HP";
+                return e;
+            }
+            finally { Object.DestroyImmediate(ship); }
         }
 
         static SailingGame.AI.AIDifficulty[] LoadOrCreateDifficulties()

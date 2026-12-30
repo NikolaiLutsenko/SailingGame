@@ -86,6 +86,7 @@ Shader "SailingGame/IslandTerrain"
         float4 _TerrainHeightmapRecipSize;
         float4 _TerrainHeightmapScale;
         #endif
+        static float3 gGrid;   // this vertex in the heightmap (x, y) and its patch's step (z), from TerrainVertex
         UNITY_INSTANCING_BUFFER_START(Terrain)
             UNITY_DEFINE_INSTANCED_PROP(float4, _TerrainPatchInstanceData)   // xBase, yBase, skipScale
         UNITY_INSTANCING_BUFFER_END(Terrain)
@@ -94,14 +95,34 @@ Shader "SailingGame/IslandTerrain"
         {
             float4 positionOS : POSITION;
             float3 normalOS   : NORMAL;
+        #ifdef _LAND_CELLS
+            uint cell         : SV_InstanceID;
+        #endif
             UNITY_VERTEX_INPUT_INSTANCE_ID
         };
+
+        // #379 (World/LandCells): the career's land by patches of our own, their levels with a fraction, by the side and the corner too
+        #ifdef _LAND_CELLS
+        struct LandCell { float4 edge, corner, at; };
+        StructuredBuffer<LandCell> _Cells;
+        float _CellFrom;
+        Texture2D<float> _CellCoarse;              // the island's own grid, m over the lowest ground
+        SamplerState sampler_cell_linear_clamp;
+        float4 _CellInfo;                          // x 1 / its cell, m; y 1 / its side, cells; the small relief is whole nearer than z, gone past w, m
+        float CellHeight(int2 s, float relief)
+        {
+            float2 xz = s / _LandHeightsInfo.x;
+            float h = 0.0;
+            [branch] if (relief > 0.0) h = UnpackHeightmap(_LandHeights.Load(int3(s, 0))) * _LandHeightsInfo.z;
+            [branch] if (relief < 1.0) h = lerp(_CellCoarse.SampleLevel(sampler_cell_linear_clamp, (xz * _CellInfo.x + 0.5) * _CellInfo.y, 0), h, relief);
+            return h;
+        }
+        #endif
 
         // M19.26 (2026-12-10, PLAN_Perf): the sea floor the sea hides is not drawn. Global, from IslandMap.PushSeabedCut:
         // x = the length of water along the view (m) through which nothing of the floor shows (0 = off; the sea fades
         // the floor out to nothing by there, Ocean.shader), y = sea level, z = 1: the terrain leaves the hidden floor out
         float4 _SeabedCut;
-        static float3 gGrid;   // this vertex in the heightmap (x, y) and its patch's step (z), from TerrainVertex
 
         float3 LandNormalAt(float2 xzOS)
         {
@@ -116,23 +137,83 @@ Shader "SailingGame/IslandTerrain"
         float4 _RockUnder;                         // x 1 / cell, m; y 1 / cells a side; z how far down, m; 0: none
         SamplerState sampler_rock_linear_clamp;
         float RockShare(float2 xz) { return _RockCover.SampleLevel(sampler_rock_linear_clamp, (xz * _RockUnder.x + 0.5) * _RockUnder.y, 0).r; }
+        // How far the ground is let down under a rock, 0 ... 1: only where the rock covers it all round, by the net's step, m
+        float RockSunk(float2 xz, float apart)
+        {
+            float share = RockShare(xz);
+            [branch] if (share <= 0.6) return 0.0;
+            float r = 0.35 * apart;
+            [unroll] for (int k = 0; k < 8; k++)
+                share = min(share, RockShare(xz + r * float2(k == 0 || k == 3 || k == 5 ? -1.0 : (k == 1 || k == 6 ? 0.0 : 1.0), k < 3 ? -1.0 : (k < 5 ? 0.0 : 1.0))));
+            return saturate((share - 0.6) / 0.35);
+        }
+    #ifdef _LAND_CELLS
+        static float gSunk = 0.0;   // RockSunk of this vertex, going over between the levels as its height does (TerrainVertex)
+    #endif
         float3 LandDrawn(float3 p)
         {
             float3 at = LandToWorld(p);
-        #ifdef UNITY_INSTANCING_ENABLED
+            float formed = 0.0;   // #379: how much of the far model's shape it has yet
+        #ifdef _LAND_CELLS
+            // the Earth's curve, as the far islands' (FarIsland.shader)
+            float way = distance(at.xz, _WorldSpaceCameraPos.xz), far = max(way - 4000.0, 0.0);
+            at.y -= far * far / (2.0 * 6360000.0);
+        #endif
+        #ifdef _LAND_CELLS
+            // the patches keep close to the true ground under a rock (LandPatches.OverRock), so no lower than they may be off: a rock behind
+            // the crest is not drawn, and 10 m down the sky was seen through the hill (the user, 2026-12-30)
+            at = LandFormed(at, formed);
+            at.y -= (1.0 - formed) * gSunk * min(_RockUnder.z, max(2.0, way * 0.0012));
+        #elif defined(UNITY_INSTANCING_ENABLED)
             float apart = gGrid.z * _TerrainHeightmapScale.x;
-            [branch] if (_RockUnder.z <= 0.0 || apart > 30.0) return at;
-            float share = RockShare(p.xz);
-            [branch] if (share <= 0.6) return at;
-            float r = 0.35 * apart;
-            [unroll] for (int k = 0; k < 8; k++)
-                share = min(share, RockShare(p.xz + r * float2(k == 0 || k == 3 || k == 5 ? -1.0 : (k == 1 || k == 6 ? 0.0 : 1.0), k < 3 ? -1.0 : (k < 5 ? 0.0 : 1.0))));
-            at.y -= _RockUnder.z * saturate((share - 0.6) / 0.35);
+            at = LandFormed(at, formed);
+            [branch] if (_RockUnder.z > 0.0 && apart <= 30.0) at.y -= (1.0 - formed) * _RockUnder.z * RockSunk(p.xz, apart);
         #endif
             return at;
         }
         float4 LandToHClip(float3 p) { return TransformWorldToHClip(LandDrawn(p)); }
 
+    #ifdef _LAND_CELLS
+        void TerrainVertex(inout TerrainAttr v)
+        {
+            LandCell c = _Cells[v.cell + (uint)_CellFrom];
+            int2 g = int2(round(v.positionOS.xz));
+            bool2 lo = g == 0, hi = g == 64;
+            float level = c.at.z;
+            if (any(lo) || any(hi))
+            {
+                if ((lo.x || hi.x) && (lo.y || hi.y)) level = hi.y ? (hi.x ? c.corner.w : c.corner.z) : (hi.x ? c.corner.y : c.corner.x);
+                else level = lo.x ? c.edge.x : (hi.x ? c.edge.y : (lo.y ? c.edge.z : c.edge.w));
+            }
+            uint l = min((uint)level, 6u);
+            int s = 1 << l;
+            float turn = l < 6u ? saturate(level - l) : 0.0;
+            int2 a = (g / s) * s, first = int2(round(c.at.xy));
+            float2 xz = (first + a) / _LandHeightsInfo.x;
+            float way = distance(LandToWorld(float3(xz.x, 0.0, xz.y)).xz, _WorldSpaceCameraPos.xz);
+            float relief = 1.0 - smoothstep(_CellInfo.z, _CellInfo.w, way);
+            float h = CellHeight(first + a, relief);
+            int2 odd = (a / s) & 1;
+            [branch] if (turn > 0.0 && any(odd != 0))   // on its way to where the next level's side passes it
+                h = lerp(h, 0.5 * (CellHeight(first + a - odd * s, relief) + CellHeight(first + a + odd * s, relief)), turn);
+            // a jump of it from level to level crept round the rocks: they seemed to swim over the land (the user, 2026-12-30)
+            float2 cell = 1.0 / _LandHeightsInfo.x;
+            float gap = s * cell.x, whole = saturate((30.0 - exp2(level) * cell.x) / 10.0);
+            [branch] if (_RockUnder.z > 0.0 && whole > 0.0)
+            {
+                float sunk = RockSunk(xz, gap);
+                [branch] if (turn > 0.0)
+                    sunk = lerp(sunk, any(odd != 0) ? 0.5 * (RockSunk((first + a - odd * s) * cell, 2.0 * gap) + RockSunk((first + a + odd * s) * cell, 2.0 * gap))
+                                                    : RockSunk(xz, 2.0 * gap), turn);
+                gSunk = sunk * whole;
+            }
+            gGrid = float3(first + a, exp2(level));
+            v.positionOS = float4(xz.x, h, xz.y, 1.0);
+            v.normalOS = LandNormalAt(xz);
+        }
+        float3 LandNormalWS(float3 n) { return n; }
+    #else
+        float3 LandNormalWS(float3 n) { return TransformObjectToWorldNormal(n); }
         void TerrainVertex(inout TerrainAttr v)
         {
             UNITY_SETUP_INSTANCE_ID(v);
@@ -146,6 +227,7 @@ Shader "SailingGame/IslandTerrain"
             v.positionOS.xyz += float3(UNITY_MATRIX_M._m03, UNITY_MATRIX_M._m13, UNITY_MATRIX_M._m23) - _IslandMapOrigin.xyz;
             if (_LandNrmOn > 0.5) v.normalOS = LandNormalAt(v.positionOS.xz);
         }
+    #endif
 
         // M19.26: true where the sea hides this vertex of its floor and every vertex around it. The sea (Ocean.shader)
         // fades what is under it by exp(-path * absorption), path >= depth / max(view.y, 0.25): past _SeabedCut.x m of
@@ -193,6 +275,9 @@ Shader "SailingGame/IslandTerrain"
 
         bool SeabedHidden(float3 positionOS)
         {
+        #ifdef _LAND_CELLS
+            return false;   // by whole patches
+        #endif
             [branch] if (_SeabedCut.x <= 0.0 || _SeabedCut.z < 0.5) return false;
             float3 pWS;
             return SeabedTop(positionOS, pWS) < 0.0 && SeabedHiddenAt(pWS, 1.15);
@@ -238,6 +323,7 @@ Shader "SailingGame/IslandTerrain"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vert
+            #pragma multi_compile_local_vertex _ _LAND_CELLS
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment frag
@@ -268,7 +354,7 @@ Shader "SailingGame/IslandTerrain"
                 o.positionWS = LandDrawn(v.positionOS.xyz);
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.positionOS = v.positionOS.xyz;
-                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                o.normalWS = LandNormalWS(v.normalOS);
                 o.fogFactor = ComputeFogFactor(o.positionCS.z);
                 o.cut = float2(BenchCut(_TerrainCut, v.positionOS.xyz), BenchCut(_TerrainLitCut, v.positionOS.xyz));
                 if (SeabedHidden(v.positionOS.xyz)) o.positionCS = SEABED_NAN;
@@ -343,6 +429,7 @@ Shader "SailingGame/IslandTerrain"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vertNeed
+            #pragma multi_compile_local_vertex _ _LAND_CELLS
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment fragNeed
@@ -454,6 +541,7 @@ Shader "SailingGame/IslandTerrain"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vertShadow
+            #pragma multi_compile_local_vertex _ _LAND_CELLS
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment fragNothing
@@ -492,6 +580,7 @@ Shader "SailingGame/IslandTerrain"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vertDepth
+            #pragma multi_compile_local_vertex _ _LAND_CELLS
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment fragDepth
@@ -529,6 +618,7 @@ Shader "SailingGame/IslandTerrain"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vertPre
+            #pragma multi_compile_local_vertex _ _LAND_CELLS
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment fragPre
@@ -584,6 +674,7 @@ Shader "SailingGame/IslandTerrain"
             HLSLPROGRAM
             #pragma target 4.5
             #pragma vertex vertDN
+            #pragma multi_compile_local_vertex _ _LAND_CELLS
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling nomatrices nolightprobe nolightmap
             #pragma fragment fragDN
@@ -601,7 +692,7 @@ Shader "SailingGame/IslandTerrain"
                 DNVaryings o;
                 TerrainVertex(v);
                 o.positionCS = LandToHClip(v.positionOS.xyz);
-                o.normalWS = TransformObjectToWorldNormal(v.normalOS);
+                o.normalWS = LandNormalWS(v.normalOS);
                 o.cut = BenchCut(_TerrainCut, v.positionOS.xyz);
                 if (SeabedHidden(v.positionOS.xyz)) o.positionCS = SEABED_NAN;
                 return o;

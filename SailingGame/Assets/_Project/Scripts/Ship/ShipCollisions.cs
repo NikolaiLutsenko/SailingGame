@@ -773,6 +773,7 @@ namespace SailingGame.Ship
         /// <summary>The blow of something that does not move: the ground, or an iceberg (M21.3).</summary>
         void GroundBlow(Outline o, Biome bottom, bool rock, bool ice, Vector3 contact, Vector3 n, float speed, float energy, float share)
         {
+            using var perf = PerfTimer.Measure("GroundBlow");
             var imp = new ShoreImpact
             {
                 ship = o.ship, point = new Vector3(contact.x, o.waterY, contact.z), normal = n,

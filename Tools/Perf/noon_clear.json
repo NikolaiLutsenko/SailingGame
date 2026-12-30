@@ -1,0 +1,4 @@
+{
+ "label": "#379 the stand's weather: noon, clear",
+ "battle": { "time": "Day", "state": "Light", "clouds": "Clear", "precipitation": 2, "weatherSeed": 12345 }
+}

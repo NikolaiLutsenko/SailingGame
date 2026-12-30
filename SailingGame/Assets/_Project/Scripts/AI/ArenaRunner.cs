@@ -420,7 +420,7 @@ namespace SailingGame.AI
             yield return null;   // its Start has run
             battle = window.battle;
             window.enabled = false;   // closes it: the game is no longer held by it
-            foreach (var e in window.ships) if (e.player != null) e.player.gameObject.SetActive(false);
+            foreach (var e in window.ships) { _ = e.player; _ = e.enemy1; _ = e.enemy2; _ = e.ally; e.Hide(); }
             if (view) Time.timeScale = viewScale; else GoHeadless();
             if (rollSeed != 0 && !view) Core.BattleRng.Quantum = (double)step * Time.fixedDeltaTime;   // M20.12: the battle clock in whole frames
             // M20.12: Unity runs a physics step only when the game clock is MORE than a step ahead of the physics clock, so a
@@ -481,7 +481,7 @@ namespace SailingGame.AI
                     yield return null;   // its Start has run
                     battle = window.battle;
                     window.enabled = false;
-                    foreach (var e in window.ships) if (e.player != null) e.player.gameObject.SetActive(false);
+                    foreach (var e in window.ships) { _ = e.player; _ = e.enemy1; _ = e.enemy2; _ = e.ally; e.Hide(); }
                     if (!view)
                     {
                         foreach (var cam in FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None)) cam.enabled = false;

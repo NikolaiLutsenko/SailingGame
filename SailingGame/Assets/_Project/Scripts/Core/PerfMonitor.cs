@@ -76,6 +76,7 @@ namespace SailingGame.Core
     /// </summary>
     public class PerfMonitor : MonoBehaviour
     {
+
         [Tooltip("Seconds between lines in the log file")]
         public float logInterval = 5f;
         [Tooltip("Frames ignored after start (loading spikes)")]

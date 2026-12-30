@@ -31,7 +31,7 @@ namespace SailingGame.MapGen
                 depth[i] = -Height(X(i), Z(i));
                 land[i] = depth[i] <= 0f;
             }
-            DistanceField.Compute(land, Side, distance, new int[land.Length]);
+            DistanceField.Compute(land, Side, distance);
             var deep = new bool[land.Length];
             var exits = new Queue<int>();
             // among the career's shoals (M22.16) the way out may be shallower than the harbour digs: the deepest there is

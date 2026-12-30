@@ -36,6 +36,12 @@ namespace SailingGame.World
             renderer.enabled = false;
         }
 
+        /// <summary>The model's corners.</summary>
+        public Vector3[] At => at;
+        /// <summary>See FarIslands.Morph.</summary>
+        public void Morph(Vector2[] by) => mesh.SetUVs(1, by);
+        public MeshRenderer Renderer => renderer;
+
         /// <summary>Every frame its island is drawn.</summary>
         public void Show(bool on, Vector3 eye)
         {
@@ -59,7 +65,7 @@ namespace SailingGame.World
             if (work == null && (from - madeFor).magnitude > Anew * Mathf.Max(way - radius, 1500f))
             {
                 madeFor = from;
-                work = Task.Run(() => Pick(from));
+                work = Core.IdleCores.Quietly(() => Pick(from));
             }
             if (renderer.enabled != some) renderer.enabled = some;
         }

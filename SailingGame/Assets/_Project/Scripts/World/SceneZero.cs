@@ -21,7 +21,7 @@ namespace SailingGame.World
         const float Period = 25500f;
         /// <summary>Over a half of the period: set back, she is not at once past it the other way. Floats there still tell 2 mm
         /// apart, and most voyages never come to it (the user, 2026-12-27; it was 14 km).</summary>
-        internal static float From = 30000f;
+        const float From = 30000f;
 
         /// <summary>Every place in the scene has changed by this, m.</summary>
         internal static event Action<Vector3> Moved;

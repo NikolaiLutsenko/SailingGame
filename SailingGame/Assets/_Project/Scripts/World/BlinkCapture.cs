@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
@@ -28,6 +29,7 @@ namespace SailingGame.World
         StreamWriter lines;
         string into, folder;
         int behind;
+        readonly System.Collections.Concurrent.ConcurrentBag<NativeArray<byte>> spare = new System.Collections.Concurrent.ConcurrentBag<NativeArray<byte>>();   // the pictures' own memory, used again: 2 MB of garbage a frame made the game stand (#379)
 
         /// <summary>The game was started with it.</summary>
         internal static bool On => instance != null;
@@ -49,14 +51,13 @@ namespace SailingGame.World
             foreach (string old in Directory.GetDirectories(into, "rec_*"))   // the last runs', not stopped by the button
                 if (!File.Exists(Path.Combine(old, Kept)))
                     try { Directory.Delete(old, true); } catch (IOException e) { Debug.LogWarning("[Blink] not deleted: " + e.Message); }
-            FloraImpostors.Tell = true;
             for (int k = 0; k < Slots; k++) ring[k] = New(W, H);
             Begin();
             var end = new WaitForEndOfFrame();
             while (true)
             {
                 yield return end;
-                if (folder != null) Keep();
+                if (folder != null && !UI.SnapshotEditor.Busy) Keep();   // two takes of one frame: the chat's picture came out black
             }
         }
 
@@ -66,6 +67,10 @@ namespace SailingGame.World
             t.Create();
             return t;
         }
+
+        Task told = Task.CompletedTask;
+        /// <summary>One after another off the main thread: with the disk busy the game stood for 8 s (the user, 2026-12-30).</summary>
+        void Later(Action write) => told = told.ContinueWith(_ => { try { write(); } catch (IOException) { } }, TaskScheduler.Default);
 
         void Begin()
         {
@@ -84,9 +89,10 @@ namespace SailingGame.World
             if (!Recording) return null;
             string done = instance.folder;
             instance.folder = null;
-            instance.lines.Dispose();
+            var ends = instance.lines;
             instance.lines = null;
-            File.WriteAllText(Path.Combine(done, Kept), $"{DateTime.Now:HH:mm:ss.fff} frame {Time.frameCount}\n");
+            string mark = $"{DateTime.Now:HH:mm:ss.fff} frame {Time.frameCount}\n";
+            instance.Later(() => { ends.Dispose(); File.WriteAllText(Path.Combine(done, Kept), mark); });
             Debug.Log("[Blink] stopped, the minute stays: " + done);
             return done;
         }
@@ -97,7 +103,9 @@ namespace SailingGame.World
         {
             string name = FormattableString.Invariant($"{DateTime.Now:HHmmss_fff}_{Time.frameCount}");
             bool late = Volatile.Read(ref behind) >= MostBehind;   // the cores or the disk are behind: this one is left out
-            lines.WriteLine($"{name}{(late ? " no picture" : "")}; window shown {Time.frameCount - IslandMap.WindowShownAt} frames ago; {FarIslands.Telling}");
+            string line = $"{name}{(late ? " no picture" : "")}; window shown {Time.frameCount - IslandMap.WindowShownAt} frames ago; {FarIslands.Telling}";
+            var to = lines;
+            Later(() => to.WriteLine(line));
             while (files.Count > 0 && Time.unscaledTime - files.Peek().at > Last)
             {
                 string old = files.Dequeue().file;
@@ -111,24 +119,34 @@ namespace SailingGame.World
             }
             var slot = ring[Time.frameCount % Slots];
             ScreenCapture.CaptureScreenshotIntoRenderTexture(whole);
+            var active = RenderTexture.active;
             Graphics.Blit(whole, slot);
+            RenderTexture.active = active;
             string file = Path.Combine(folder, name + ".jpg");
             files.Enqueue((Time.unscaledTime, file));
             Interlocked.Increment(ref behind);
             AsyncGPUReadback.Request(slot, 0, r =>
             {
                 if (r.hasError) { Interlocked.Decrement(ref behind); return; }
-                var raw = r.GetData<byte>().ToArray();
+                var got = r.GetData<byte>();
+                if (!spare.TryTake(out var raw)) raw = new NativeArray<byte>(got.Length, Allocator.Persistent, NativeArrayOptions.UninitializedMemory);
+                raw.CopyFrom(got);
                 Task.Run(() =>
                 {
-                    try { File.WriteAllBytes(file, ImageConversion.EncodeArrayToJPG(raw, GraphicsFormat.R8G8B8A8_SRGB, W, H, 0, 85)); }
-                    finally { Interlocked.Decrement(ref behind); }
+                    try
+                    {
+                        using var jpg = ImageConversion.EncodeNativeArrayToJPG(raw, GraphicsFormat.R8G8B8A8_SRGB, W, H, 0, 85);
+                        using var f = new FileStream(file, FileMode.Create, FileAccess.Write);
+                        f.Write(jpg.AsReadOnlySpan());
+                    }
+                    finally { spare.Add(raw); Interlocked.Decrement(ref behind); }
                 });
             });
         }
 
         void OnDestroy()
         {
+            told.Wait(5000);
             lines?.Dispose();
             if (whole != null) { whole.Release(); Destroy(whole); }
             foreach (var t in ring) if (t != null) { t.Release(); Destroy(t); }

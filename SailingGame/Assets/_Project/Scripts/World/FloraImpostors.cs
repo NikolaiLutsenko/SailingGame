@@ -34,11 +34,13 @@ namespace SailingGame.World
         readonly Vector4[] bounds = new Vector4[MaxSlices];
         readonly float[] windFlex = new float[MaxSlices];
         GraphicsBuffer buffer, rects;   // rects: the part of each baked view that is not empty (FloraBounds.compute)
-        Vector4[] cpu = new Vector4[8192], sorted = new Vector4[8192];
-        ushort[] band = new ushort[4096];
+        internal Vector4[] cpu = new Vector4[8192];
+        Vector4[] sorted = new Vector4[8192];
+        internal ushort[] band = new ushort[4096];
         int[] bandCount = new int[Bands + 1];
         Vector3 eye;
-        int count, shown, castShown;   // being filled (a gather goes over several frames, #358); drawn: the last one whole
+        internal int count;
+        int shown, castShown;   // being filled (a gather goes over several frames, #358); drawn: the last one whole
         /// <summary>#295: the far plants are uploaded nearest first, by distance in bands of this many metres (a counting
         /// sort, no comparisons: the list is remade only on a re-gather). The GPU then rejects a plant hidden behind the
         /// ones nearer before its pixels are shaded, instead of shading it and painting over it.</summary>
@@ -267,38 +269,21 @@ namespace SailingGame.World
 
         public void Begin(Vector3 camera) { count = 0; castCount = 0; eye = camera; }
 
-        /// <summary>A far plant: its base (world), scale, yaw (degrees) and slice.</summary>
-        public void Add(float x, float y, float z, float scale, float yawDeg, int slice, float seen = 1f)
+        /// <summary>So many more plants and shadows fit (IslandFlora.Through fills them).</summary>
+        internal void Room(int more, int casting)
         {
-            if ((count + 1) * 2 > cpu.Length) { System.Array.Resize(ref cpu, cpu.Length * 2); System.Array.Resize(ref sorted, cpu.Length); }
-            if (count >= band.Length) System.Array.Resize(ref band, band.Length * 2);
-            float dx = x - eye.x, dy = y - eye.y, dz = z - eye.z;
-            band[count] = (ushort)Mathf.Min(Bands, (int)(Mathf.Sqrt(dx * dx + dy * dy + dz * dz) * (1f / BandM)));
-            cpu[count * 2] = new Vector4(x, y, z, scale);
-            cpu[count * 2 + 1] = new Vector4(yawDeg * Mathf.Deg2Rad, slice, seen, windFlex[slice]);
-            count++;
+            if ((count + more) * 2 > cpu.Length) System.Array.Resize(ref cpu, Mathf.NextPowerOfTwo((count + more) * 2));
+            if (sorted.Length < cpu.Length) sorted = new Vector4[cpu.Length];
+            if (count + more > band.Length) System.Array.Resize(ref band, Mathf.NextPowerOfTwo(count + more));
+            if ((castCount + casting) * 2 > cast.Length) System.Array.Resize(ref cast, Mathf.NextPowerOfTwo((castCount + casting) * 2));
         }
 
-        /// <summary>-blinkFrames (#358): says when more than a tenth of the plants of one list are not in the next, the window's change included.</summary>
-        internal static bool Tell;
-        System.Collections.Generic.HashSet<(int, int)> toldWas = new System.Collections.Generic.HashSet<(int, int)>(), told = new System.Collections.Generic.HashSet<(int, int)>();
-        void Told()
-        {
-            told.Clear();
-            for (int i = 0; i < count; i++) if (cpu[i * 2 + 1].z > 0.5f) told.Add((Mathf.RoundToInt(cpu[i * 2].x), Mathf.RoundToInt(cpu[i * 2].z)));
-            int gone = 0, came = 0;
-            foreach (var p in toldWas) if (!told.Contains(p)) gone++;
-            foreach (var p in told) if (!toldWas.Contains(p)) came++;
-            if (gone > 200 && gone > toldWas.Count / 10 || came > 200 && came > told.Count / 10)
-                Debug.Log($"[Blink] frame {Time.frameCount}: impostors {toldWas.Count} -> {told.Count}, {gone} gone, {came} came; {Time.frameCount - IslandMap.WindowShownAt} frames after the window");
-            (told, toldWas) = (toldWas, told);
-        }
+        internal static int BandOf(float dx, float dy, float dz) => Mathf.Min(Bands, (int)(Mathf.Sqrt(dx * dx + dy * dy + dz * dz) * (1f / BandM)));
 
         /// <summary>What has been added is drawn from now on.</summary>
         public void Upload()
         {
             UploadShadows();
-            if (Tell) Told();
             shown = count;
             if (!Ok || count == 0) return;
             if (buffer == null || buffer.count < count * 2)
@@ -311,17 +296,10 @@ namespace SailingGame.World
         }
 
         /// <summary>Before Upload, in a frame of its own: by distance bands, nearest first.</summary>
-        public void Sort()
+        public unsafe void Sort()
         {
-            System.Array.Clear(bandCount, 0, bandCount.Length);
-            for (int i = 0; i < count; i++) bandCount[band[i]]++;
-            for (int b = 0, at = 0; b <= Bands; b++) { int c = bandCount[b]; bandCount[b] = at; at += c; }
-            for (int i = 0; i < count; i++)
-            {
-                int to = bandCount[band[i]]++;
-                sorted[to * 2] = cpu[i * 2];
-                sorted[to * 2 + 1] = cpu[i * 2 + 1];
-            }
+            fixed (Vector4* from = cpu, to = sorted) fixed (ushort* of = band) fixed (int* ends = bandCount)
+                IslandFlora.Fast.Sort(from, to, of, ends, Bands, count);
         }
 
         /// <summary>PerfSweep: how full the quads are, on average over the plants' views (reads the GPU back).</summary>
@@ -361,17 +339,9 @@ namespace SailingGame.World
 
         // #333: the plants that cast a shadow, near ones drawn as meshes too: a list of their own
         GraphicsBuffer castBuffer;
-        Vector4[] cast = new Vector4[4096];
-        int castCount;
+        internal Vector4[] cast = new Vector4[4096];
+        internal int castCount;
         MaterialPropertyBlock castMpb;
-
-        public void AddShadow(float x, float y, float z, float scale, float yawDeg, int slice)
-        {
-            if ((castCount + 1) * 2 > cast.Length) System.Array.Resize(ref cast, cast.Length * 2);
-            cast[castCount * 2] = new Vector4(x, y, z, scale);
-            cast[castCount * 2 + 1] = new Vector4(yawDeg * Mathf.Deg2Rad, slice, 1f, windFlex[slice]);
-            castCount++;
-        }
 
         void UploadShadows()
         {

@@ -250,7 +250,7 @@ namespace SailingGame.MapGen
             bool any = false;
             for (int k = 0; k < n; k++) any |= land[k] = h[k] > 0f;
             var off = new float[n];   // from the nearest coast, cells
-            if (any) DistanceField.Compute(land, res, off, new int[n]);
+            if (any) DistanceField.Compute(land, res, off);
             ulong swell = MapHash.Hash(seed, MapStream.Seabed, 2), heads = MapHash.Hash(seed, MapStream.Seabed, 3);
             var raised = new bool[n];
             var reef = new bool[n];

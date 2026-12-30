@@ -23,16 +23,20 @@ namespace SailingGame.World
         // ---- the next window is made for where the ship will be once it is ready, and as much again half ahead
         const float Ahead = 1.5f, TurnedBack = 500f;   // TurnedBack: so much worse for her than the present one, m, it is let go
         const int LeastTiles = 2, MostTiles = 8;
+        /// <summary>The user (2026-12-30: detailed cells went before I had come to them, on a pause or a turn): so much of the detailed land is
+        /// kept on every side of her, m, unless the present window has still less.</summary>
+        const float Keep = 2000f;
         const int LetGoEvery = 5;   // frames, a texture of the window left
-        /// <summary>To the terrain's edge, m: nearer than this the maker takes every core.</summary>
-        const float HurryUnder = 3000f;
         /// <summary>The user (2026-12-26): nearer than this to the edge the frame's limit goes, even if the frames suffer, m.</summary>
         internal static float NoLimitUnder = 2400f;
         /// <summary>A frame's share for bringing the next window, ms; and once there is no time left for it.</summary>
-        internal static float FrameLimit = 4f;
+        const float FrameLimit = 4f;
+        // the user, 2026-12-30: no thresholds, the nearer the edge the harder it works. 25 ms from 2.4 km on gave the card over 200 MB in a frame,
+        // and the frame waited for it, 110–145 ms (the stand: 8 of 10 freezes)
         const float LateLimit = 25f;
-        /// <summary>For the check panel: off, she comes to the edge and goes to the map, as before.</summary>
-        internal static bool Streaming = true;
+        const float CalmFrom = 30f, AllBy = 3f;   // s to the edge as she goes: from here on it grows, here it takes all there is
+        /// <summary>How near the edge is in time, 0 … 1.</summary>
+        float Hurry(float edge) => Mathf.Clamp01((CalmFrom - edge / Mathf.Max(pace.magnitude, 1f)) / (CalmFrom - AllBy));
 
         sealed class Voyage
         {
@@ -56,6 +60,8 @@ namespace SailingGame.World
             public ushort[] fine;
             public byte[] covered;   // RockSkin.Covered
             public LandTiles.Sheet sheet;
+            public bool[] ground;   // by blocks (LandSkin.Differ): the baked ground there is old
+            public LandPatches patches;
             public LandSkin.Cloth cloth;
             public float[] zoneLong, zoneShort, navNear, navFar;
             public float waveTop;
@@ -78,10 +84,11 @@ namespace SailingGame.World
         Vector2 pace;   // the ship's, m a real second
         double paceX, paceZ;
         float risen, slowest;   // since when the shown window's tiles come up; the longest frame since
-        /// <summary>The cores for the window being brought; all of them when the edge is near.</summary>
-        internal static int Cores = MapThreads.Half;
-        static readonly ParallelOptions cores = new ParallelOptions();
+        /// <summary>The cores for the window being brought: as many as the frame spares; all but the game's own when the edge is near.</summary>
+        static readonly ParallelOptions cores = new ParallelOptions { TaskScheduler = Core.IdleCores.Near.TaskScheduler };
         float retryAt;
+        float showsIn;   // s from when the window being brought was begun: when it was to be shown
+        Task making;     // the worker's part of the last one: let go, it still goes on to its end
         internal static readonly object Wait = new object();   // nothing to do this frame: the worker is not ready
         readonly Dictionary<int, HarborDistrict> harborPlans = new Dictionary<int, HarborDistrict>();
 
@@ -108,7 +115,8 @@ namespace SailingGame.World
 
         /// <param name="was">the heights shown now; null: none</param>
         /// <param name="plants">what the plants' marks take from the main thread</param>
-        static Window Dress(Built b, WorldPlace place, Vector3 offset, ushort[] was, int shiftX, int shiftZ,
+        /// <param name="shown">what the textures shown now were filled with</param>
+        static Window Dress(Built b, WorldPlace place, Vector3 offset, ushort[] was, LandPatches patches, LandSkin.Cloth shown, int shiftX, int shiftZ,
                             (float calm, float shore, float zero) sea, IslandFlora.Look plants)
         {
             int hr = b.heights.GetLength(0), res = b.map.resolution;
@@ -136,13 +144,59 @@ namespace SailingGame.World
                 zones = zones, zonesSide = res,
                 chart = b.hudMinimap, chartSide = HudMinimapSize,
             };
+            if (shown != null)
+            {
+                var c = w.cloth;
+                int across = w.sheet.across;
+                (c.across, c.shiftX, c.shiftZ) = (across, shiftX, shiftZ);
+                c.land = Array.ConvertAll(w.sheet.same, q => !q);
+                static bool Near(byte p, byte q, int _) => p == q || p - q == 1 || q - p == 1;
+                static bool NearHalf(ushort p, ushort q, int channel)
+                {
+                    if (p == q) return true;
+                    float u = Mathf.HalfToFloat(p), v = Mathf.HalfToFloat(q);
+                    return Math.Abs(u - v) <= (channel == 2 ? 0.004f : Math.Max(0.02f, 0.002f * Math.Abs(u)));   // 2: the sea floor's brightness, 0 … 1; the rest m
+                }
+                c.controlNew = LandSkin.Fresh(c.control, shown.control, c.controlSide, 4, ControlSlices, across, shiftX, shiftZ, Near);
+                c.shadeNew = LandSkin.Fresh(c.shade, shown.shade, c.shadeSide, 4, 1, across, shiftX, shiftZ, Near);
+                c.spotsNew = LandSkin.Fresh(c.spots, shown.spots, c.spotsSide, 1, 1, across, shiftX, shiftZ, Near);
+                // the ground baked in the window shown now stays where the land and all it is baked from are the same
+                w.ground = new bool[across * LandSkin.Blocks * across * LandSkin.Blocks];
+                for (int k = 0; k < w.ground.Length; k++) w.ground[k] = !w.sheet.same[k / (across * LandSkin.Blocks) / LandSkin.Blocks * across + k % (across * LandSkin.Blocks) / LandSkin.Blocks];
+                LandSkin.Differ(c.control, shown.control, c.controlSide, ControlSlices, across, shiftX, shiftZ, c.controlNew, -1, w.ground);
+                LandSkin.Differ(c.shade, shown.shade, c.shadeSide, 1, across, shiftX, shiftZ, c.shadeNew, 1, w.ground);   // 1: the rock's kind, at sea the nearest island's
+                c.waterNew = LandSkin.Fresh(c.water, shown.water, c.waterSide, 4, 1, across, shiftX, shiftZ, NearHalf);
+            }
             if (b.rocks != null) w.covered = RockSkin.Covered(b.map);
+            w.patches = LandPatches.Make(fine, hr, WorldHigh - WorldLow, w.covered, res, w.sheet, was != null ? patches : null);
             w.flora = IslandFlora.Prepare(b.flora, offset, plants);
             _ = b.map.Moisture;
             return w;
         }
 
         // ------------------------------------------------------------------ showing one
+
+        /// <summary>The textures are filled: what is not wanted for the next window's comparing goes to it (#379).</summary>
+        static void GiveCloth(Window w)
+        {
+            var (b, c) = (w.b, w.cloth);
+            c.normals = Given(c.normals);
+            c.own = true;
+            c.shadeMips = null; c.tops = null; c.zones = null; c.chart = null;
+            b.control = b.nrm = b.ao = b.spots = null; b.water = b.mirrorMax = null;
+        }
+
+        /// <summary>The window is not shown any more, the rest too. No worker reads it: the next is begun when the last one has ended.</summary>
+        static void GiveRest(LandSkin.Cloth c)
+        {
+            if (c == null || !c.own) return;
+            c.control = Given(c.control);
+            c.shade = Given(c.shade);
+            c.spots = Given(c.spots);
+            c.water = Given(c.water);
+        }
+
+        static T[] Given<T>(T[] a) where T : unmanaged { Reuse.Give(ref a); return null; }
 
         /// <summary>The first window, under the loading screen: all of it at once.</summary>
         void ShowFirst(Built b)
@@ -153,7 +207,7 @@ namespace SailingGame.World
             if (voyage == null) { Debug.LogError("[Map] a piece of the world without its voyage"); return; }
             voyage.zeroX = voyage.place.nodeX * (double)WorldTerrain.Cell(voyage.st);
             voyage.zeroZ = voyage.place.nodeZ * (double)WorldTerrain.Cell(voyage.st);
-            var w = Dress(b, voyage.place, Vector3.zero, null, 0, 0, SeaNumbers, Flora != null ? Flora.LookNow() : default);
+            var w = Dress(b, voyage.place, Vector3.zero, null, null, null, 0, 0, SeaNumbers, Flora != null ? Flora.LookNow() : default);
             long dressed = t.ElapsedMilliseconds;
             w.skin = new LandSkin();
             for (var e = w.skin.Fill(w.cloth, true); e.MoveNext();) { }
@@ -163,18 +217,17 @@ namespace SailingGame.World
             Offset = w.offset;
             RockSkin.Keep(b.map, b.rocks);
             skin = w.skin;
-            var material = CustomMaterial(b);
-            tiles = new LandTiles(transform, material, TileSide(Map), WorldHigh - WorldLow);
+            CustomMaterial(b);
             ApplyPixelError();
+            LandCells.Hidden = false;
             w.land = GroundOf(w);
-            for (var e = tiles.Bring(w.sheet, w.land.Place); e.MoveNext();) { }
             skin = null;   // Wear puts it on
             Wear(w);
-            Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), the first window dressed in {dressed} ms, its textures in {filled - dressed} ms, its tiles in {t.ElapsedMilliseconds - filled} ms; stages: {b.stages}");
+            Debug.Log($"[Map] seed {lastSeed} made in {b.seconds:F2} s (worker), the first window dressed in {dressed} ms, its textures in {filled - dressed} ms; stages: {b.stages}");
         }
 
         LandGround GroundOf(Window w) =>
-            new LandGround(tiles, w.fine, w.cloth.samples, w.skin.heights,
+            new LandGround(w.patches, w.fine, w.cloth.samples, w.skin.heights,
                            new Vector3(w.offset.x + w.b.map.origin, WorldLow, w.offset.z + w.b.map.origin),
                            new Vector3(w.b.map.size, WorldHigh - WorldLow, w.b.map.size), customInstance);
 
@@ -197,12 +250,12 @@ namespace SailingGame.World
             Shader.SetGlobalFloat("_OceanShoalFoam", SeaTune.ShoalFoam);
             spotsDrawn = b.spotsDrawn;
             hudPlain = b.hudMinimap; hudMarked = w.marked;
-            tiles.Show(w.sheet, old != null && sailor != null ? sailor.position : (Vector3?)null);
             WearTextures();
             if (Flora != null) Flora.Wear(w.flora, w.offset);
             WearRocks(b, w.covered);
             PushRockCover();
             PlaceTerrain();
+            GiveRest(old?.Made);
             old?.Leave();
         }
 
@@ -221,7 +274,8 @@ namespace SailingGame.World
             if (Time.deltaTime > 0f && dt < 0.25f)   // a pause is no stop
             {
                 var v = new Vector2((float)(x - paceX), (float)(z - paceZ)) / dt;
-                if (v.sqrMagnitude < 200f * 200f) pace = Vector2.Lerp(pace, v, 1f - Mathf.Exp(-dt / 2f));   // (else she was put elsewhere)
+                float most = 200f * Mathf.Max(1f, Time.timeScale);   // at ×4 she makes 250, and the old pace was kept: the window came 3 s late (the stand)
+                if (v.sqrMagnitude < most * most) pace = Vector2.Lerp(pace, v, 1f - Mathf.Exp(-dt / 2f));   // (else she was put elsewhere)
             }
             (paceX, paceZ) = (x, z);
         }
@@ -237,32 +291,48 @@ namespace SailingGame.World
             Warm();
             if (bringing == null)
             {
-                if (!Streaming || edge < 0f || tiles.Rising || FarIslands.Pending || Time.unscaledTime < retryAt) return;
-                float shows = makes + (FarIslands.Shown ? FarIslands.MeltFor : 0f);   // the land behind goes over to the models first (Next.Go)
-                Vector2 to = (at + pace * (makes * Ahead + shows - makes)) / TileSide(Map), then = at + pace * shows;
+                if (Held || edge < 0f || FarIslands.Pending || Time.unscaledTime < retryAt || making != null && !making.IsCompleted) return;
+                float shows = makes + MeltTime(edge, makes);   // the land behind goes over to the models first (Next.Go)
+                Vector2 then = at + pace * shows, lead = pace * (makes * (Ahead - 1f));
+                float most = Map.size * 0.5f - WorldTerrain.RimWidth(voyage.st) - Keep;
+                Vector2 to = (then + new Vector2(Mathf.Clamp(lead.x, -most, most), Mathf.Clamp(lead.y, -most, most))) / TileSide(Map);
                 aheadX = Mathf.Clamp(Mathf.RoundToInt(to.x), -MostTiles, MostTiles);
                 aheadZ = Mathf.Clamp(Mathf.RoundToInt(to.y), -MostTiles, MostTiles);
                 if (Mathf.Max(Mathf.Abs(aheadX), Mathf.Abs(aheadZ)) < LeastTiles || Far(then - Next) > Far(then)) return;
                 since = Time.unscaledTime;
+                showsIn = shows;
                 bringing = Bring(aheadX, aheadZ);
             }
             else
             {
-                Vector2 then = at + pace * Mathf.Max(0f, makes - (Time.unscaledTime - since));
-                if (!Streaming || !going && Far(then - Next) > Far(then) + TurnedBack) { StopBringing(); return; }   // turned back or aside
+                // for the same moment as it was begun for: counted without the change it was let go in the next frame and begun again, dozens of
+                // windows were being made at once, 10 GB of them (#379, the user, 2026-12-30: 3 frames a second)
+                Vector2 then = at + pace * Mathf.Max(0f, showsIn - (Time.unscaledTime - since));
+                if (Held) since += Time.unscaledDeltaTime;
+                if (!Held && !going && (Far(then - Next) > Far(then) + TurnedBack || Robs(then)))   // turned back or aside
+                {
+                    Debug.Log(FormattableString.Invariant($"[Stream] the window {aheadX}, {aheadZ} tiles on let go after {Time.unscaledTime - since:F1} s"));
+                    StopBringing();
+                    retryAt = Time.unscaledTime + 2f;
+                    return;
+                }
             }
-            cores.MaxDegreeOfParallelism = edge < HurryUnder ? -1 : Mathf.Max(1, Cores);
-            // the frame goes first while there is time (#375)
-            cores.TaskScheduler = edge < HurryUnder ? TaskScheduler.Default : Core.IdleCores.Low;
-            if (edge < HurryUnder) MapThreads.Hurry();
+            float hurry = Hurry(edge);
+            cores.MaxDegreeOfParallelism = Mathf.Max(Core.IdleCores.Near.MaxDegreeOfParallelism, Mathf.RoundToInt(Core.IdleCores.Most * Mathf.Sqrt(hurry)));
             using var perf = Core.PerfTimer.Measure("World.Stream");
-            float limit = edge < NoLimitUnder ? Mathf.Max(LateLimit, FrameLimit) : FrameLimit;
+            float limit = Mathf.Max(FrameLimit, LateLimit * hurry * hurry * hurry * hurry);
             var t = Stopwatch.StartNew();
             try
             {
                 while (bringing.MoveNext())
                     if (bringing.Current == Wait || t.Elapsed.TotalMilliseconds >= limit) return;
                 bringing = null;
+                if (refused)
+                {
+                    Debug.Log($"[Stream] the window {aheadX}, {aheadZ} tiles on let go: she turned while the land went over");
+                    StopBringing();
+                    retryAt = Time.unscaledTime + 1f;
+                }
             }
             catch (Exception e)
             {
@@ -270,30 +340,72 @@ namespace SailingGame.World
                 StopBringing();
                 retryAt = Time.unscaledTime + 30f;
             }
+            finally { (workedAt, workedFor) = (Time.frameCount, (float)t.Elapsed.TotalMilliseconds); }
         }
+
+        // ---- told on the screen (UI.WorldLoadHud)
+        string stage = "";
+        static int workedAt = -1;
+        static float workedFor;
+        /// <summary>The main thread's part of the next window in this frame, ms.</summary>
+        internal static float WorkedNow => Time.frameCount - workedAt <= 1 ? workedFor : 0f;
+        internal struct LoadState { public string stage; public float took, edge, speed; public int have, all; public bool near, far; }
+        /// <summary>What is being made of the world; false: no voyage.</summary>
+        internal static bool Loads(out LoadState s)
+        {
+            s = default;
+            var m = Instance;
+            if (m == null || m.voyage == null || m.sailor == null || m.Map == null) return false;
+            s.stage = m.bringing != null ? m.stage : FarIslands.Pending ? "робляться далекі острови" : "усе завантажено";
+            s.took = m.bringing != null ? Time.unscaledTime - m.since : 0f;
+            s.edge = m.EdgeOf(m.Here);
+            s.speed = m.pace.magnitude;
+            var has = m.stored;
+            if (has != null) { s.all = has.Length; foreach (bool b in has) if (b) s.have++; }
+            s.near = m.warming != null && !m.warming.IsCompleted;
+            s.far = m.farther != null && !m.farther.IsCompleted;
+            return true;
+        }
+
+        /// <summary>The game stands: no window comes or goes, one begun is made ready and waits.</summary>
+        static bool Held => Time.timeScale == 0f;
+        /// <summary>From there the next window would have less than <see cref="Keep"/> of its land on some side, and less than the present one.</summary>
+        bool Robs(Vector2 from) { float left = EdgeOf(from - Next); return left < Keep && left < EdgeOf(from); }
+        bool refused;   // Bring gave its window up by itself
 
         bool going;   // the land behind goes over to the models: the window is not given up any more
         const float RocksWait = 10f;   // s: the old models do not stand longer for them
 
-        /// <summary>The window just shown: its tiles come up, then the textures of the one before go.</summary>
+        /// <summary>The window just shown: its rocks come up, then the textures of the one before go.</summary>
         void Settle()
         {
             if (risen == 0f) return;
             slowest = Mathf.Max(slowest, Time.unscaledDeltaTime);
             // the rocks too: the ground under them is down already, and the island stood without them (the user, 2026-12-30: the shape jumps)
-            if (tiles.Rising || rockSkin != null && !rockSkin.Ready && Time.unscaledTime - risen < RocksWait) { FarIslands.HoldMelt(); return; }
+            if (rockSkin != null && !rockSkin.Ready && Time.unscaledTime - risen < RocksWait) { FarIslands.HoldMelt(); return; }
             if (Time.frameCount % LetGoEvery != 0 || LandSkin.LetGo()) return;
-            Debug.Log(FormattableString.Invariant($"[Stream] the window's tiles are up and the old textures gone in {Time.unscaledTime - risen:F1} s, memory: heap {UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong() >> 20} of {UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong() >> 20} MB, Unity {UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() >> 20} of {UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() >> 20} MB, the longest frame {slowest * 1000f:F0} ms"));
+            LandSkin.TrimStrips();
+            Debug.Log(FormattableString.Invariant($"[Stream] the window's rocks are up and the old textures gone in {Time.unscaledTime - risen:F1} s, memory: heap {UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong() >> 20} of {UnityEngine.Profiling.Profiler.GetMonoHeapSizeLong() >> 20} MB, Unity {UnityEngine.Profiling.Profiler.GetTotalAllocatedMemoryLong() >> 20} of {UnityEngine.Profiling.Profiler.GetTotalReservedMemoryLong() >> 20} MB, the longest frame {slowest * 1000f:F0} ms"));
             risen = 0f;
         }
+
+        float EdgeOf(Vector2 at) => Map.size * 0.5f - WorldTerrain.RimWidth(voyage.st) - Far(at);
+        /// <summary>Nearer to the edge the next window is shown at once; and so far from it she should be when it is, m.</summary>
+        const float AtLast = 500f, AtBest = 1200f;
+        /// <summary>How long the land may go over to another shape or look, s: MeltFor, but no longer than she has to the edge, less
+        /// <paramref name="before"/> s. At ×4 (150 m/s) the window was ready in 10 s and waited 20 more, 3 km, and the voyage ended at the edge
+        /// (the user, 2026-12-30).</summary>
+        float MeltTime(float edge, float before) => !FarIslands.Shown ? 0f
+            : Mathf.Clamp((edge - AtBest) / Mathf.Max(pace.magnitude, 1f) - before, Mathf.Min(3f, FarIslands.MeltFor), FarIslands.MeltFor);
 
         /// <summary>In it she would be no farther from the middle than in this one, or there is no time to wait.</summary>
         bool Due
         {
             get
             {
+                if (Held) return false;
                 Vector2 at = Here;
-                if (FarIslands.Shown) at += pace * FarIslands.MeltFor;   // where she is when the land behind has gone over
+                at += pace * MeltTime(EdgeOf(at), 0f);   // where she is when the land behind has gone over
                 float far = Far(at);
                 return Far(at - Next) <= far + TileSide(Map) * 0.5f || Map.size * 0.5f - WorldTerrain.RimWidth(voyage.st) - far < NoLimitUnder;
             }
@@ -306,6 +418,8 @@ namespace SailingGame.World
         IEnumerator Bring(int tilesX, int tilesZ)
         {
             var clock = Stopwatch.StartNew();
+            stage = "рахується наступна ділянка";
+            refused = false;
             var v = voyage;
             int nodes = (Map.resolution - 1) / 16;
             int nx = v.place.nodeX + tilesX * nodes, nz = v.place.nodeZ + tilesZ * nodes;
@@ -314,38 +428,44 @@ namespace SailingGame.World
             var place = new WorldPlace(island >= 0 ? island : v.place.island, nx, nz);
             var offset = v.OffsetOf(place);
             var was = fine;
+            var patches = land.Patches;
+            var shown = skin.Made;
             var sea = SeaNumbers;
             var plants = Flora != null ? Flora.LookNow() : default;
             var known = new Dictionary<int, HarborDistrict>(harborPlans);
-            var making = Task.Run(() =>
+            var making = Core.IdleCores.Quietly(() =>
             {
-                MapThreads.InBackground(cores);
                 var b = BuildPlace(v.world, place, v.st, v.hr, v.ar, v.blur, v.fs, new BuildProgress(), v.key, v.dir,
                                    ports: NearbyPorts(v.world, place, v.st), known: known);
-                var made = Dress(b, place, offset, was, tilesX, tilesZ, sea, plants);
-                b.heights = null;   // big, and not wanted any more
-                b.alpha = null;
+                var made = Dress(b, place, offset, was, patches, shown, tilesX, tilesZ, sea, plants);
+                b.stages += $"Плитки й текстури {clock.ElapsedMilliseconds - b.seconds * 1000f:F0} ms";
+                Reuse.Give(ref b.heights);   // big, and not wanted any more
+                Reuse.Give(ref b.alpha);
                 return made;
-            });
+            }, cores);
             var far = FarIslands.Ahead(v.world, place, v.st, making, () => making.Result.b.map, i => IslandOf(v.world, i, v.st, v.key, v.dir), i => HasIsland(v.world, i, v.key, v.dir), cores);
+            this.making = making;
             while (!making.IsCompleted) yield return Wait;
             var w = coming = making.Result;   // a failure is thrown here
             w.far = far;
             long made2 = clock.ElapsedMilliseconds;
+            stage = "ділянка йде у відеокарту";
 
             if (hudMarked > 0f)
             {
                 float depth = hudMarked;
-                var chart = Task.Run(() => { MapThreads.InBackground(cores); return MapMinimap.Pixels(w.b.map, HudMinimapSize, depth); });
+                var chart = Core.IdleCores.Quietly(() => MapMinimap.Pixels(w.b.map, HudMinimapSize, depth), cores);
                 while (!chart.IsCompleted) yield return Wait;
                 w.cloth.chart = chart.Result;
                 w.marked = depth;
             }
             w.skin = new LandSkin();
-            for (var e = w.skin.Fill(w.cloth, false); e.MoveNext();) yield return null;
+            for (var e = w.skin.Fill(w.cloth, false, skin); e.MoveNext();) yield return null;
+            long filled = clock.ElapsedMilliseconds;
+            GiveCloth(w);
+            Debug.Log("[Stream] " + Reuse.Report());
             w.land = GroundOf(w);
             LandShade.Ahead(w.land);
-            for (var e = tiles.Bring(w.sheet, w.land.Place); e.MoveNext();) yield return null;
 
             // the harbours not stood yet, hidden; those both windows hold stay as they are
             float zx = (float)v.zeroX, zz = (float)v.zeroZ;
@@ -366,16 +486,22 @@ namespace SailingGame.World
             if (far != null) for (var e = far.Bring(); e.MoveNext();) yield return e.Current;
             while (surf != null && !surf.IsCompleted) yield return Wait;
             long ready = clock.ElapsedMilliseconds;
+            static int New(bool[] f) => f == null ? -1 : Array.FindAll(f, q => q).Length;
+            string brought = $"textures {filled - made2}, harbours and far land {ready - filled}; new tiles of 256: land {New(w.cloth.land)}, soil {New(w.cloth.controlNew)}, shade {New(w.cloth.shadeNew)}, spots {New(w.cloth.spotsNew)}, water {New(w.cloth.waterNew)}";
             makes = Mathf.Clamp(Mathf.Lerp(makes, ready / 1000f, 0.5f), 5f, 60f);
             float toEdge = Map.size * 0.5f - WorldTerrain.RimWidth(v.st);
+            stage = "ділянка готова, чекає";
             while (!Due || !LandShade.AheadReady) yield return Wait;
+            stage = "земля плавно міняється";
             if (far != null)
             {
                 going = true;
-                for (var e = far.Go(() => Map.size * 0.5f - WorldTerrain.RimWidth(v.st) - Far(Here) < NoLimitUnder); e.MoveNext();) yield return Wait;
+                for (var e = far.Go(() => EdgeOf(Here) < AtLast, () => MeltTime(EdgeOf(Here), 0f), left => Robs(Here + pace * left), () => Held); e.MoveNext();) yield return Wait;
+                if (far.turned) { refused = true; yield break; }
             }
             if (far != null) for (var e = far.Look(); e.MoveNext();) yield return Wait;   // the horizon from where she is now
             while (!LandShade.AheadReady) yield return Wait;
+            while (Held) yield return Wait;
             yield return Wait;   // the change has a frame of its own
 
             var swap = Stopwatch.StartNew();
@@ -399,13 +525,10 @@ namespace SailingGame.World
             w.built.Clear();
             ClearHarborSurf();
             if (surf != null) PutSurf(surf.Result, Vector3.zero);
-            var changed = new List<Rect>();
-            for (int k = 0; k < w.sheet.same.Length; k++)
-                if (!w.sheet.same[k]) changed.Add(new Rect(k % w.sheet.across * side, k / w.sheet.across * side, side, side));
-            GroundBake.Moved(Map.size, Corner, changed);
+            GroundBake.Moved(Map.size, Corner, w.ground);
             LandShade.Moved();
             if (Flora != null) Flora.Grow(new Vector2(before.x, before.z), half);
-            far?.Show();
+            far?.Show(MeltTime(EdgeOf(Here), makes));
             w.far = null;
             // this frame's rocks were handed over before the change (Update), by the old window's zero: with the new one they were all gone for a
             // frame (#358, the user: the land blinked)
@@ -413,7 +536,7 @@ namespace SailingGame.World
             PushRockCover();
             (risen, slowest) = (Time.unscaledTime, 0f);
             WindowShownAt = Time.frameCount;
-            Debug.Log(FormattableString.Invariant($"[Stream] {DateTime.Now:HH:mm:ss.f} window {tilesX:+0;-0;0}, {tilesZ:+0;-0;0} tiles on: made in {made2} ms, brought in {ready - made2} ms, waited {clock.ElapsedMilliseconds - ready} ms; {changed.Count} tiles changed ({w.sheet.atEdge} of both windows at an edge, {w.sheet.inside} inside, by {w.sheet.off / FineMax * (WorldHigh - WorldLow):F2} m); shown in {swap.Elapsed.TotalMilliseconds:F1} ms; to the edge {edgeWas:F0} → {toEdge - Far(Here):F0} m at {pace.magnitude:F0} m/s; scene {Offset.x:F0}, {Offset.z:F0}"));
+            Debug.Log(FormattableString.Invariant($"[Stream] {DateTime.Now:HH:mm:ss.f} window {tilesX:+0;-0;0}, {tilesZ:+0;-0;0} tiles on: made in {made2} ms, brought in {ready - made2} ms, waited {clock.ElapsedMilliseconds - ready} ms; {Array.FindAll(w.sheet.same, q => !q).Length} tiles changed; shown in {swap.Elapsed.TotalMilliseconds:F1} ms; to the edge {edgeWas:F0} → {toEdge - Far(Here):F0} m at {pace.magnitude:F0} m/s; scene {Offset.x:F0}, {Offset.z:F0}; brought: {brought}; stages: {w.b.stages}"));
         }
 
         /// <summary>What was being brought is let go; the worker's part ends by itself and is lost.</summary>
@@ -424,7 +547,6 @@ namespace SailingGame.World
             var w = coming;
             coming = null;
             LandShade.Ahead(null);
-            tiles?.Forget();
             if (w == null) return;
             w.skin?.Drop();
             foreach (var h in w.built.Values) if (h.quay != null) Destroy(h.quay.parent.gameObject);
@@ -436,8 +558,6 @@ namespace SailingGame.World
         {
             if (voyage == null) return;
             StopBringing();
-            tiles?.Drop();
-            tiles = null;
             skin?.Drop();
             skin = null;
             land = null;
@@ -464,7 +584,6 @@ namespace SailingGame.World
             voyage.zeroZ -= by.z;
             Offset += by;
             land.Carry(by);
-            tiles.Carry(by);
             foreach (var quay in harborModels.Values) if (quay != null) quay.parent.position += by;
             if (harborSurfTex != null)
             {

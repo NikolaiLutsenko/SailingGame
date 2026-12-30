@@ -1,4 +1,11 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Text;
 using SailingGame.AI;
+using SailingGame.CameraControl;
 using SailingGame.Career;
 using SailingGame.Combat;
 using SailingGame.Core;
@@ -59,6 +66,7 @@ namespace SailingGame.UI
             }
             v.career.atIsland = true;
             v.held = 0f;
+            v.routed = false;   // a route of its own
             var ws = WeatherSystem.Instance;
             if (v.career.time - v.weatherAt > 1.0 / 1440.0 && (ws == null || !ws.Fixed))   // time has gone on the map: its weather (#311)
             {
@@ -137,7 +145,11 @@ namespace SailingGame.UI
         double weatherAt;   // the career's time she was last here: the scene keeps its weather meanwhile
         float half, lost, held;
         int frames;
-        bool resumed;
+        bool resumed, routed;
+        internal static CareerVoyage Now => instance;
+        internal bool PastEdge => ToEdge <= 0f;
+        internal void ToWorld(Vector3 p, out double x, out double z) => (x, z) = (middleX + p.x, middleZ + p.z);
+        internal Vector3 ToScene(double x, double z) => new Vector3((float)(x - middleX), 0f, (float)(z - middleZ));
         VisualElement box, tip;
         Image icon;
         static Texture2D picture;
@@ -229,6 +241,8 @@ namespace SailingGame.UI
             }
             if (BattleManager.Loading) return;
             Keep(Time.deltaTime);
+            if (VoyageRoute.Playing) return;   // she is led, and does not leave
+            if (!routed) { routed = true; VoyageRoute.Begin(this, career, ship.transform); }
 
             if (!ship.Fighting) { if ((lost += Time.deltaTime) > LostFor) ToMap("Корабель втрачено біля острова. На мапі він знову цілий."); return; }
             if (ToEdge <= 0f) { ToMap(""); return; }
@@ -268,6 +282,7 @@ namespace SailingGame.UI
 
         internal static void ToMap(string say)
         {
+            if (instance.TryGetComponent(out VoyageRoute route)) route.End();
             instance.career.atIsland = false;
             bool saved = CareerSaves.Save();
             CareerScreen.ShowMap(say, saved);
@@ -461,6 +476,144 @@ namespace SailingGame.UI
             t.SetPixels32(px);
             t.Apply(true, true);
             return t;
+        }
+    }
+
+    /// <summary>
+    /// The stand of the streaming (#379): a voyage of the career sailed once by the player and gone over again by itself, the same for every
+    /// check and measure. -routeRecord &lt;folder&gt;: every voyage goes into a folder of its own there, the career as it was and the track (the
+    /// ship, the camera and the speed of time by the game's clock). -captureIslands -voyageSeed 0 -voyageRoute &lt;folder&gt;: that voyage again
+    /// (IslandViewCapture), the frames' times into result.txt beside it. -routeWeather &lt;file&gt;: in the weather of a battle's -slotFile (its time,
+    /// state, clouds, precipitation and weatherSeed), standing as in a battle; without it — the career's of that hour.
+    /// </summary>
+    [DefaultExecutionOrder(1000)]   // after the camera
+    public sealed class VoyageRoute : MonoBehaviour
+    {
+        const float Every = 0.05f;   // s of the clock on the wall
+        const string CareerFile = "career.json", TrackFile = "track.csv";
+        const int Fields = 18;
+        const float Speed = 4f;   // the whole way, whatever the player had (the user, 2026-12-30)
+        internal static bool Playing { get; private set; }
+
+        /// <summary>Of -routeWeather; null: none given.</summary>
+        internal static QuickStart.Battle Weather
+        {
+            get
+            {
+                var args = Environment.GetCommandLineArgs();
+                int i = Array.IndexOf(args, "-routeWeather");
+                if (i < 0 || i + 1 >= args.Length || Array.IndexOf(args, "-voyageRoute") < 0) return null;
+                return QuickStart.ReadBattle(args[i + 1], b => !string.IsNullOrEmpty(b.time));
+            }
+        }
+
+        CareerVoyage voyage;
+        Transform ship;
+        StreamWriter track;
+        double time;
+        float next;
+        readonly StringBuilder line = new StringBuilder();
+
+        internal static void Begin(CareerVoyage voyage, CareerState career, Transform ship)
+        {
+            var args = Environment.GetCommandLineArgs();
+            int i = Array.IndexOf(args, "-routeRecord");
+            if (i < 0 || i + 1 >= args.Length) return;
+            string folder = Path.Combine(args[i + 1], DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+            Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(folder, CareerFile), CareerSaves.Text(career));
+            var r = voyage.gameObject.AddComponent<VoyageRoute>();
+            (r.voyage, r.ship) = (voyage, ship);
+            r.track = new StreamWriter(Path.Combine(folder, TrackFile)) { AutoFlush = true };
+            Debug.Log("[Route] recorded into " + folder);
+        }
+
+        /// <summary>To the map: the route ends there.</summary>
+        internal void End()
+        {
+            if (track == null) return;
+            track.Dispose();
+            track = null;
+            Destroy(this);
+            Debug.Log(FormattableString.Invariant($"[Route] recorded, {time:F0} s of the game"));
+        }
+
+        void OnDestroy() => End();
+
+        void LateUpdate()
+        {
+            if (track == null || Time.timeScale <= 0f || BattleManager.Loading) return;
+            time += Time.deltaTime;
+            if (Time.unscaledTime < next) return;
+            next = Time.unscaledTime + Every;
+            var cam = Camera.main;
+            if (cam == null) return;
+            Vector3 p = ship.position, c = cam.transform.position - p;
+            Quaternion q = ship.rotation, l = cam.transform.rotation;
+            voyage.ToWorld(p, out double x, out double z);
+            line.Clear();
+            void Add(double v) { if (line.Length > 0) line.Append(','); line.Append(v.ToString("0.#####", CultureInfo.InvariantCulture)); }
+            Add(time); Add(x); Add(p.y); Add(z); Add(q.x); Add(q.y); Add(q.z); Add(q.w);
+            Add(c.x); Add(c.y); Add(c.z); Add(l.x); Add(l.y); Add(l.z); Add(l.w); Add(cam.fieldOfView); Add(Time.timeScale); Add(Time.unscaledTime);
+            track.WriteLine(line.ToString());
+        }
+
+        internal static CareerState CareerOf(string folder) => CareerSaves.FromText(File.ReadAllText(Path.Combine(folder, CareerFile)));
+
+        /// <summary>The recorded voyage again, by the game's clock: a long frame does not carry her farther than it did the player.</summary>
+        internal static IEnumerator Play(string folder, CareerVoyage voyage, Transform ship)
+        {
+            var rows = new List<double[]>();
+            foreach (string s in File.ReadAllLines(Path.Combine(folder, TrackFile)))
+            {
+                var f = s.Split(',');
+                if (f.Length == Fields) rows.Add(Array.ConvertAll(f, v => double.Parse(v, CultureInfo.InvariantCulture)));   // the last may be cut
+            }
+            var eye = FindFirstObjectByType<CameraControl.ShipCamera>();
+            if (rows.Count < 2 || eye == null) { Debug.LogError("[Route] nothing to play in " + folder); yield break; }
+            var hands = ship.GetComponentInChildren<PlayerShipInput>();
+            if (hands != null) hands.enabled = false;
+            if (ship.TryGetComponent(out Rigidbody body)) { body.interpolation = RigidbodyInterpolation.None; body.isKinematic = true; }
+            Playing = true;
+            Application.targetFrameRate = 30;   // the player's: a capture run has no limit, and the garbage and the cores go by it
+            int at = 0, collected = GC.CollectionCount(0), past = 0;
+            double t = rows[0][0], end = rows[rows.Count - 1][0];
+            CameraPose pose = default;
+            eye.Director = _ => pose;
+            var frames = new List<float>();
+            var slow = new StringBuilder();
+            float began = Time.unscaledTime;
+            long most = 0;
+            Debug.Log(FormattableString.Invariant($"[Route] played: {end - t:F0} s of the game, {folder}"));
+            while (t < end && ship != null)
+            {
+                while (at < rows.Count - 2 && rows[at + 1][0] <= t) at++;
+                double[] a = rows[at], b = rows[at + 1];
+                float k = Mathf.Clamp01((float)((t - a[0]) / Math.Max(b[0] - a[0], 1e-6)));
+                float F(int i) => Mathf.Lerp((float)a[i], (float)b[i], k);
+                Quaternion Q(int i) => Quaternion.Slerp(new Quaternion((float)a[i], (float)a[i + 1], (float)a[i + 2], (float)a[i + 3]),
+                                                        new Quaternion((float)b[i], (float)b[i + 1], (float)b[i + 2], (float)b[i + 3]), k);
+                var p = voyage.ToScene(a[1] + (b[1] - a[1]) * k, a[3] + (b[3] - a[3]) * k);
+                p.y = F(2);
+                ship.SetPositionAndRotation(p, Q(4));
+                pose = new CameraPose(p + new Vector3(F(8), F(9), F(10)), Q(11), F(15));
+                if (!Mathf.Approximately(Time.timeScale, Speed)) GameTime.SetSpeed(Speed);
+                yield return null;
+                t += Time.deltaTime;
+                float ms = Time.unscaledDeltaTime * 1000f;
+                frames.Add(ms);
+                if (ms > 100f) slow.AppendLine(FormattableString.Invariant($"{DateTime.Now:HH:mm:ss.f}  route {t:F0} s  {ms:F0} ms"));
+                if (voyage.PastEdge) past++;
+                most = Math.Max(most, UnityEngine.Profiling.Profiler.GetMonoUsedSizeLong());
+            }
+            Playing = false;
+            GameTime.SetSpeed(1f);
+            float all = Time.unscaledTime - began;
+            frames.Sort();
+            string told = FormattableString.Invariant(
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss}  {all:F0} s, {frames.Count} frames, {frames.Count / all:F1} fps; ms: median {frames[frames.Count / 2]:F1}, 99 % {frames[frames.Count * 99 / 100]:F1}, longest {frames[frames.Count - 1]:F0}; over 50 ms {frames.FindAll(v => v > 50f).Count}, over 100 ms {frames.FindAll(v => v > 100f).Count}; collections {GC.CollectionCount(0) - collected}, heap up to {most >> 20} MB; frames past the edge {past}; args {string.Join(" ", Environment.GetCommandLineArgs(), 1, Environment.GetCommandLineArgs().Length - 1)}");
+            File.AppendAllText(Path.Combine(folder, "result.txt"), told + Environment.NewLine + slow + Environment.NewLine);
+            Debug.Log("[Route] " + told);
         }
     }
 }

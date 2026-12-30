@@ -99,7 +99,7 @@ namespace SailingGame.Core
             {
                 if (locked.HasValue) return locked.Value;
                 bool on = Application.isBatchMode;
-                foreach (var a in Environment.GetCommandLineArgs()) { on |= a.StartsWith("-arena") || a.StartsWith("-capture"); if (a == "-voyageSail" || a == "-voyagePlay") return (locked = false).Value; }
+                foreach (var a in Environment.GetCommandLineArgs()) { on |= a.StartsWith("-arena") || a.StartsWith("-capture"); if (a == "-voyagePlay") return (locked = false).Value; }
                 locked = on;
                 return on;
             }

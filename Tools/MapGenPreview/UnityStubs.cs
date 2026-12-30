@@ -13,3 +13,12 @@ namespace UnityEngine
         public Vector2(float x, float y) { this.x = x; this.y = y; }
     }
 }
+
+// FarLand asks the woods for the ridges: they only thin the trees out, and the preview draws none.
+namespace SailingGame.World
+{
+    static class IslandFlora
+    {
+        internal static byte RidgeAt(System.Func<float, float, float> height, float x, float z) => 0;
+    }
+}

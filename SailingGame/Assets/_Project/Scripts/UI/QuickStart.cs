@@ -75,7 +75,7 @@ namespace SailingGame.UI
             public bool enabled;    // quick start: the next launch begins the last slot played
             public bool record;     // keep the last MaxSlots battles, not one
             public bool devDiagnostics;
-            public bool devShipDistance;
+            public bool devShipDistance, devWorldLoad;
             public long last;       // the slot played last
             public int career;      // the career's save slot being played; 0: none, or a battle since
             public Slot[] slots = new Slot[0];
@@ -190,6 +190,12 @@ namespace SailingGame.UI
 
         internal static (bool visible, bool shipDistance) Diagnostics => (Data.devDiagnostics, Data.devShipDistance);
 
+        internal static bool WorldLoadShown
+        {
+            get => Data.devWorldLoad;
+            set { Data.devWorldLoad = value; Write(); }
+        }
+
         internal static void SaveDiagnostics(bool visible, bool shipDistance)
         {
             Data.devDiagnostics = visible;
@@ -238,6 +244,14 @@ namespace SailingGame.UI
             }
         }
 
+        /// <summary>The battle of a -slotFile, bare or in its slot.</summary>
+        internal static Battle ReadBattle(string file, System.Predicate<Battle> good)
+        {
+            string json = File.ReadAllText(file);
+            var s = JsonUtility.FromJson<Slot>(json);
+            return s != null && s.battle != null && good(s.battle) ? s.battle : JsonUtility.FromJson<Battle>(json);
+        }
+
         static Battle DecideLaunch()
         {
             if (Arena) return null;
@@ -246,9 +260,7 @@ namespace SailingGame.UI
             {
                 try
                 {
-                    string json = File.ReadAllText(file);
-                    var s = JsonUtility.FromJson<Slot>(json);
-                    var b = s != null && s.battle != null && !string.IsNullOrEmpty(s.battle.player) ? s.battle : JsonUtility.FromJson<Battle>(json);
+                    var b = ReadBattle(file, v => !string.IsNullOrEmpty(v.player));
                     if (b != null && !string.IsNullOrEmpty(b.player)) { Debug.Log($"[QuickStart] -slotFile {file}: {LabelOf(b)}"); return b; }
                     Debug.LogWarning($"[QuickStart] -slotFile {file}: no battle in it");
                 }

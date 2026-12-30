@@ -1510,7 +1510,7 @@ namespace SailingGame.Core
                 Far("landMesh0" + tenths, v => { SailingGame.World.IslandMap.MeshErrorTry = v ? tenths * 0.1f : 0f; SailingGame.World.IslandMap.Instance?.ApplyPixelError(); });
             Far("farIslesOff", v => SailingGame.World.FarIslands.SweepHidden = SailingGame.World.FarIslands.SweepNoShade = v);
             Far("farIslesModelsOff", v => SailingGame.World.FarIslands.SweepNoModels = v);
-            Far("farIslesWoodsOld", v => (SailingGame.World.IslandFlora.WoodsFrom, SailingGame.World.IslandFlora.WoodsFull) = v ? (5500f, 4500f) : (8000f, 4000f));   // #358: the trees' end as it was
+            Far("farIslesWoodsOld", v => (SailingGame.World.IslandFlora.WoodsFrom, SailingGame.World.IslandFlora.WoodsFull) = v ? (5500f, 4500f) : (6000f, 3000f));   // #358: the trees' end as it was
             Far("farIslesEdgeOff", v => SailingGame.World.FarIslands.SweepNoEdge = v);
             Far("farIslesBranchesOff", v => SailingGame.World.FarBranches.SweepHidden = v);
             Far("farIslesMirrorOff", v => SailingGame.World.FarIslands.SweepNoMirror = v);

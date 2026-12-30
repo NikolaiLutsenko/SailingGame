@@ -155,7 +155,19 @@ namespace SailingGame.World
             int cap = QualitySettings.vSyncCount > 0 ? 0 : Application.targetFrameRate;
             bool idle = cap > 0 && cap < 60 && Time.unscaledDeltaTime < 1.1f / cap;
             busy = lacking.Count > 0 && shortOf > 0.02f ? 1f : Mathf.Max(0f, busy - Time.unscaledDeltaTime * 2f);
-            Bake(land, roots > 0 ? moved ? roots : PerFrameAtFirst : idle ? Pace * 60 / cap : Pace);
+            // the card behind its limit: fewer pages a frame. Without it a long frame took her farther, wanted more pages, and was longer still: 12
+            // frames a second for 40 s at ×4 (#379, 2026-12-30)
+            if (cap > 0) share = Time.unscaledDeltaTime > 1.15f / cap ? Mathf.Max(share * 0.7f, 0.3f) : Mathf.Min(share + 0.03f, 1f);
+            else share = 1f;
+            int before = Baked;
+            Bake(land, roots > 0 ? moved ? roots : PerFrameAtFirst : Mathf.Max(1, Mathf.RoundToInt((idle ? Pace * 60 / cap : Pace) * share)));
+            told += Baked - before;
+            if (Time.unscaledTime > tell)
+            {
+                if (told > 0) Debug.Log(FormattableString.Invariant($"[Ground] {DateTime.Now:HH:mm:ss} {told} pages in 5 s, {lacking.Count} lack ({shortOf:P0} of the frame), {Sight} in sight, {refused} refused, coarser {coarser:F2}, share {share:F2}"));
+                told = 0;
+                tell = Time.unscaledTime + 5f;
+            }
             if (roots == 0) moved = false;
             Lacking = lacking.Count;
             if (changed) WriteTable();
@@ -172,7 +184,8 @@ namespace SailingGame.World
 
         /// <summary>By how much of the frame has no page of its own yet: a turned view at once, what comes along the way calmly.</summary>
         int Pace => shortOf > 0.3f ? PerFrame : shortOf > 0.1f ? (PerFrame + 1) / 2 : (PerFrame + 3) / 4;
-        float shortOf;
+        float shortOf, share = 1f, tell;
+        int told;
 
         void Make()
         {
@@ -262,13 +275,16 @@ namespace SailingGame.World
         }
 
         /// <summary>The window over the world has moved: what it still shows stays baked.</summary>
-        /// <param name="changed">parts of the new window with other ground than before, m from its corner</param>
-        internal static void Moved(float size, (double x, double z) corner, List<Rect> changed)
+        /// <param name="changed">squares of the new window with other ground than before, by rows from its corner</param>
+        internal static void Moved(float size, (double x, double z) corner, bool[] changed)
         {
             var g = instance;
             if (g == null || g.stale || !g.wasOn) return;
             g.Anchor(corner);
-            int gone = 0;
+            const float Warp = 24f;   // m: the soil is read so far aside (Land, the ragged borders)
+            int gone = 0, across = Mathf.RoundToInt(Mathf.Sqrt(changed.Length)), others = 0;
+            float block = size / across;
+            foreach (bool c in changed) if (c) others++;
             for (int p = 0; p < g.Pages; p++)
             {
                 uint key = g.holds[p];
@@ -277,7 +293,10 @@ namespace SailingGame.World
                 Vector3 c = g.CornerOf(key);
                 var on = new Rect(c.x - rim, c.z - rim, cube + 2f * rim, cube + 2f * rim);
                 bool stays = on.xMax > 0f && on.yMax > 0f && on.xMin < size && on.yMin < size;
-                for (int k = 0; k < changed.Count && stays; k++) stays = !changed[k].Overlaps(on);
+                int x0 = Mathf.Max(0, (int)((on.xMin - Warp) / block)), x1 = Mathf.Min(across - 1, (int)((on.xMax + Warp) / block));
+                int z0 = Mathf.Max(0, (int)((on.yMin - Warp) / block)), z1 = Mathf.Min(across - 1, (int)((on.yMax + Warp) / block));
+                for (int z = z0; z <= z1 && stays; z++)
+                    for (int x = x0; x <= x1 && stays; x++) stays = !changed[z * across + x];
                 if (stays) continue;
                 g.where.Remove(key);
                 g.holds[p] = 0u;
@@ -289,7 +308,7 @@ namespace SailingGame.World
             g.WantRoots(size);
             g.moved = true;
             g.changed = true;
-            Debug.Log($"[Ground] the window moved: {gone} of {g.Pages} pages let go, {g.roots} coarse ones to bake");
+            Debug.Log($"[Ground] the window moved: {gone} of {g.Pages} pages let go, {g.roots} coarse ones to bake, {others * 100 / changed.Length} % of the ground is other");
         }
         bool moved;
 

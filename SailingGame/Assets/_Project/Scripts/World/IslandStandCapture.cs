@@ -111,9 +111,58 @@ namespace SailingGame.World
                         weather.TuneClouds(weather.Snapshot.clouds);
                         yield return new WaitForSecondsRealtime(4f);
                     }
+                    else if (f[0] == "measure") yield return Measure();
                     else if (f[0] == "global") Shader.SetGlobalVector(f[1], new Vector4(N(2), N(3), N(4), N(5)));
                     else Debug.LogWarning("[Stand] not known: " + line);
                 }
+            }
+
+            // #379: the bare land four ways from each distance, by the player's own mesh error; twice, by turns
+            IEnumerator Measure()
+            {
+                float keep = IslandMap.MeshErrorTry;
+                int sync = QualitySettings.vSyncCount;
+                QualitySettings.vSyncCount = 0;
+                IslandMap.MeshErrorTry = 0f;
+                map.ApplyPixelError();
+                yield return Far(map, null, true);
+                foreach (float km in ways)
+                {
+                    var sum = new Dictionary<string, (double gpu, double cpu, int n)>();
+                    int tris = 0, patches = 0;
+                    for (int round = 0; round < 2; round++)
+                        foreach (string kind in new[] { "none", "cells", "model" })
+                        {
+                            FarIslands.SweepNoModels = kind != "model";
+                            FarIslands.SweepOver = kind == "model";
+                            yield return null;
+                            Land(map, false);
+                            if (kind == "cells") map.Land.Drawn = true;
+                            var world = Place(km);
+                            cam.fieldOfView = Fov;
+                            cam.transform.SetPositionAndRotation(new Vector3((float)(world.x - map.Map.noiseX) + map.Offset.x, Eye, (float)(world.z - map.Map.noiseZ) + map.Offset.z), Quaternion.Euler(0f, bearing + 180f, 0f));
+                            yield return new WaitForSecondsRealtime(1.5f);   // the frames before are still in the queue
+                            var last = new FrameTiming[1];
+                            (double gpu, double cpu, int n) = (0, 0, 0);
+                            for (float until = Time.realtimeSinceStartup + 2.5f; Time.realtimeSinceStartup < until;)
+                            {
+                                FrameTimingManager.CaptureFrameTimings();
+                                if (FrameTimingManager.GetLatestTimings(1, last) > 0 && last[0].gpuFrameTime > 0.0)
+                                    { gpu += last[0].gpuFrameTime; cpu += last[0].cpuMainThreadFrameTime + last[0].cpuRenderThreadFrameTime; n++; }
+                                yield return null;
+                            }
+                            sum.TryGetValue(kind, out var was);
+                            sum[kind] = (was.gpu + gpu, was.cpu + cpu, was.n + n);
+                            if (kind == "cells" && LandCells.Instance != null) (tris, patches) = (LandCells.Instance.Triangles, LandCells.Instance.Drawn);
+                        }
+                    string line = "";
+                    foreach (var e in sum) line += FormattableString.Invariant($"; {e.Key} gpu {e.Value.gpu / Math.Max(1, e.Value.n):F2} cpu {e.Value.cpu / Math.Max(1, e.Value.n):F2} ms ({e.Value.n})");
+                    Debug.Log(FormattableString.Invariant($"[Stand] {km} km: cells {patches} patches, {tris / 1000}k triangles{line}"));
+                }
+                (FarIslands.SweepNoModels, FarIslands.SweepOver, IslandMap.MeshErrorTry, QualitySettings.vSyncCount) = (false, false, keep, sync);
+                map.ApplyPixelError();
+                Land(map, true);
+                File.WriteAllText(done, "measured");
             }
 
             IEnumerator Shot(float km, string kind)
@@ -152,7 +201,7 @@ namespace SailingGame.World
             var next = map.FarFrom(at);
             if (next == null) { Debug.LogWarning("[Stand] no far islands"); yield break; }
             for (var e = next.Bring(); e.MoveNext();) yield return null;
-            next.Show();
+            next.Show(FarIslands.MeltFor);
             FarIslands.NoMelt();
         }
 

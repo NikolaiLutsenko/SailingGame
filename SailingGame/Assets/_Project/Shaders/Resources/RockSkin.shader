@@ -32,6 +32,11 @@ Shader "SailingGame/RockSkin"
         float4 _RockZero;    // the map's zero in the scene
         float4 _RockGrainAt;   // and in the grain
 
+        float _RockUp;   // 1 … 0: it rises out of the land that has just come (RockSkin.Shown)
+        // Under it so deep that the land's coarse triangles far off do not cut below it: a slab of rock hung over the crest (the user, 2026-12-30)
+        float3 RockStands(float3 ws, float under, out float drag) { return RockFormed(ws, 3.0 + 0.006 * distance(ws.xz, _WorldSpaceCameraPos.xz), under, _RockUp, drag); }
+        float3 RockStands(float3 ws, float under) { float drag; return RockStands(ws, under, drag); }
+
         // the face's own direction: by the way from the camera: small numbers, no trembling
         float3 FaceNormal(float3 fromEye)
         {
@@ -49,7 +54,6 @@ Shader "SailingGame/RockSkin"
             #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
-            #pragma multi_compile_fragment _ _LAND_MELTS
 
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
@@ -65,7 +69,7 @@ Shader "SailingGame/RockSkin"
             struct Attributes
             {
                 float4 positionOS : POSITION;
-                float2 open       : TEXCOORD0;   // x: how open the place is
+                float2 open       : TEXCOORD0;   // x: how open the place is; y: 1 under the ground
             };
 
             struct Varyings
@@ -79,7 +83,8 @@ Shader "SailingGame/RockSkin"
                 half3 macro       : TEXCOORD5;
             };
 
-            float Hash21(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x) * 2.0 - 1.0; }
+            #include "../CellHash.hlsl"
+            float Hash21(float2 cell) { return CellHash(cell) * 2.0 - 1.0; }
             float ValueNoise(float2 p)
             {
                 float2 c = floor(p), f = frac(p);
@@ -100,19 +105,19 @@ Shader "SailingGame/RockSkin"
             {
                 Varyings o = (Varyings)0;
                 VertexPositionInputs pos = GetVertexPositionInputs(v.positionOS.xyz);
-                o.positionCS = pos.positionCS;
-                o.positionWS = pos.positionWS;
-                o.fromEye = pos.positionWS - _WorldSpaceCameraPos;
+                float drag;
+                o.positionWS = RockStands(pos.positionWS, v.open.y, drag);
+                o.positionCS = TransformWorldToHClip(o.positionWS);
+                o.fromEye = o.positionWS - _WorldSpaceCameraPos;
                 o.open = v.open.x;
-                o.fogFactor = ComputeFogFactor(pos.positionCS.z);
-                o.onMap = pos.positionWS - _RockZero.xyz;
+                o.fogFactor = ComputeFogFactor(o.positionCS.z);
+                o.onMap = pos.positionWS - _RockZero.xyz - float3(0.0, drag, 0.0);   // the foot is not smeared
                 o.macro = Macro(pos.positionWS.xz - _IslandMapOrigin.xz + _LandWorld.xz);
                 return o;
             }
 
             half4 frag(Varyings i) : SV_Target
             {
-                LandMelts(i.positionWS);
                 float3 onMap = i.positionWS - _IslandMapOrigin.xyz, q = i.onMap;
                 half3 n = FaceNormal(i.fromEye);
                 float3 w = pow(abs(n) * float3(1.0, 0.8, 1.0), 7.0);
@@ -189,11 +194,10 @@ Shader "SailingGame/RockSkin"
             #pragma target 4.5
             #pragma vertex vertPre
             #pragma fragment fragPre
-            #pragma multi_compile_fragment _ _LAND_MELTS
 
-            struct Seen { float4 positionCS : SV_POSITION; float3 at : TEXCOORD0; };
-            Seen vertPre(float4 positionOS : POSITION) { Seen o; o.at = TransformObjectToWorld(positionOS.xyz); o.positionCS = TransformWorldToHClip(o.at); return o; }
-            half4 fragPre(Seen i) : SV_Target { LandMelts(i.at); return 0; }
+            struct Seen { float4 positionCS : SV_POSITION; };
+            Seen vertPre(float4 positionOS : POSITION, float2 open : TEXCOORD0) { Seen o; o.positionCS = TransformWorldToHClip(RockStands(TransformObjectToWorld(positionOS.xyz), open.y)); return o; }
+            half4 fragPre(Seen i) : SV_Target { return 0; }
             ENDHLSL
         }
 
@@ -208,11 +212,10 @@ Shader "SailingGame/RockSkin"
             #pragma target 4.5
             #pragma vertex vertDepth
             #pragma fragment fragDepth
-            #pragma multi_compile_fragment _ _LAND_MELTS
 
-            struct Seen { float4 positionCS : SV_POSITION; float3 at : TEXCOORD0; };
-            Seen vertDepth(float4 positionOS : POSITION) { Seen o; o.at = TransformObjectToWorld(positionOS.xyz); o.positionCS = TransformWorldToHClip(o.at); return o; }
-            half fragDepth(Seen i) : SV_Target { LandMelts(i.at); return i.positionCS.z; }
+            struct Seen { float4 positionCS : SV_POSITION; };
+            Seen vertDepth(float4 positionOS : POSITION, float2 open : TEXCOORD0) { Seen o; o.positionCS = TransformWorldToHClip(RockStands(TransformObjectToWorld(positionOS.xyz), open.y)); return o; }
+            half fragDepth(Seen i) : SV_Target { return i.positionCS.z; }
             ENDHLSL
         }
 
@@ -234,10 +237,10 @@ Shader "SailingGame/RockSkin"
                 float3 fromEye    : TEXCOORD0;
             };
 
-            DNVaryings vertDN(float4 positionOS : POSITION)
+            DNVaryings vertDN(float4 positionOS : POSITION, float2 open : TEXCOORD0)
             {
                 DNVaryings o;
-                float3 positionWS = TransformObjectToWorld(positionOS.xyz);
+                float3 positionWS = RockStands(TransformObjectToWorld(positionOS.xyz), open.y);
                 o.positionCS = TransformWorldToHClip(positionWS);
                 o.fromEye = positionWS - _WorldSpaceCameraPos;
                 return o;

@@ -394,15 +394,6 @@ namespace SailingGame.World
             var cam = Camera.main;
             foreach (var b in FindObjectsByType<SailingGame.CameraControl.ShipCamera>(FindObjectsSortMode.None)) b.enabled = false;
             var weather = WeatherSystem.Instance;
-            // -voyageFull (#358): the land whole from any distance: every tree, the finest ground
-            if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyageFull") >= 0)
-            {
-                IslandFlora.WoodsFrom = 1e6f;
-                IslandFlora.WoodsFull = 9e5f;
-                FarIslands.SeeFar = 70000f;
-                IslandMap.MeshErrorTry = 0.1f;   // 1 px
-                IslandMap.Instance.ApplyPixelError();
-            }
             foreach (string line in lines)
             {
                 var f = line.Split(';');
@@ -494,79 +485,21 @@ namespace SailingGame.World
 
         static string RockOf(SailingGame.MapGen.IslandPassport p) => p.volcano ? "volcano" : new[] { "limestone", "basalt", "sandstone" }[SailingGame.MapGen.RockRelief.Geology((int)(p.seed ^ (p.seed >> 32)), p.theme, 0)];
 
-        static IEnumerator SailOn(SailingGame.Ship.ShipHelmControl helm, SailingGame.MapGen.WorldData world, float times)
-        {
-            var hands = helm.GetComponentInChildren<SailingGame.Ship.PlayerShipInput>();
-            if (hands != null) hands.enabled = false;
-            SailingGame.Core.CombatTune.Set(SailingGame.Core.Knob.Speed, times);
-            SailingGame.Core.CombatTune.Set(SailingGame.Core.Knob.Acceleration, times);
-            SailingGame.Core.CombatTune.Set(SailingGame.Core.Knob.Harm, 0f);
-            GameTime.SetSpeed(times);
-            var been = new HashSet<int>();
-            int to = -1;
-            float told = 0f, stuck = 0f;
-            while (helm != null)
-            {
-                var piece = IslandMap.Instance.Map;
-                var land = IslandMap.Instance.Land;
-                Vector3 lies = IslandMap.Instance.Offset, here = helm.Body.position, bow = helm.Bow;
-                if (helm.Speed > 2f) bow = helm.Body.linearVelocity;
-                bow.y = 0f;
-                bow.Normalize();
-                var at = new Vector2(here.x - lies.x + piece.noiseX, here.z - lies.z + piece.noiseZ);
-                float Off(int i) => (new Vector2((float)world.islands[i].x, (float)world.islands[i].z) - at).magnitude - (float)world.islands[i].radius;
-                if (to >= 0 && Off(to) < 1500f) { been.Add(to); to = -1; }
-                if (to < 0)
-                {
-                    float best = float.MaxValue;
-                    for (int i = 0; i < world.islands.Count; i++) if (!been.Contains(i) && Off(i) < best) { best = Off(i); to = i; }
-                    if (to < 0) { been.Clear(); yield return null; continue; }
-                }
-                var way = new Vector2((float)world.islands[to].x, (float)world.islands[to].z) - at;
-                // the heading nearest to that way with water before it
-                float want = Vector2.SignedAngle(new Vector2(bow.x, bow.z), way) * -1f, turn = 0f, least = float.MaxValue;
-                for (int k = -17; k <= 18; k++)
-                {
-                    float by = k * 10f, clear = 3000f;
-                    Vector3 along = Quaternion.Euler(0f, by, 0f) * bow;
-                    for (float d = 80f; d < 3000f; d += 80f)
-                        if (land.At(here + along * d) > -9f) { clear = d; break; }
-                    float cost = Mathf.Abs(Mathf.DeltaAngle(by, want)) + 0.3f * Mathf.Abs(by) + (3000f - clear) * 0.15f;
-                    if (cost < least) { least = cost; turn = by; }
-                }
-                helm.HelmOrder = Mathf.Clamp(turn / 25f, -1f, 1f);
-                helm.SailOrder = 1f;
-                stuck = helm.Speed < 2f * times ? stuck + Time.unscaledDeltaTime : 0f;
-                if (stuck > 15f)
-                {
-                    stuck = 0f;
-                    been.Add(to);
-                    to = -1;
-                    // off the ground, or out of the wind's eye: turned round and put into the water she came by
-                    helm.Body.position = here - bow * 900f;
-                    helm.Body.rotation = Quaternion.Euler(0f, 150f, 0f) * helm.Body.rotation;
-                    Debug.Log("[Sail] stuck: put elsewhere");
-                }
-                if (Time.unscaledTime > told)
-                {
-                    told = Time.unscaledTime + 15f;
-                    Debug.Log(System.FormattableString.Invariant($"[Sail] {helm.Speed:F0} m/s, time x{Time.timeScale:F0}, to island {to}, {(to >= 0 ? Off(to) : 0f):F0} m off its shore, turn {turn:F0}"));
-                }
-                yield return null;
-            }
-        }
-
         IEnumerator VoyageBench(int seed)
         {
             Application.runInBackground = true;   // the user works in another window meanwhile
             while (IslandMap.Instance == null || UI.BattleSession.Loading) yield return null;
             // -voyageSave <slot>: the player's own career, read only (it is not begun, so nothing is written back)
             bool own = int.TryParse(Arg("-voyageSave", ""), out int slot);
-            var career = own ? SailingGame.Career.CareerSaves.Read(slot).career
+            // -voyageRoute <folder>: the voyage recorded there (UI.VoyageRoute, #379)
+            string route = Arg("-voyageRoute", "");
+            own |= route != "";
+            var career = route != "" ? UI.VoyageRoute.CareerOf(route) : own ? SailingGame.Career.CareerSaves.Read(slot).career
                              : SailingGame.Career.CareerState.New("bench", SailingGame.MapGen.WorldGenerator.Generate(seed, new SailingGame.MapGen.WorldSettings()));
             if (career == null || (own && career.Place.island < 0)) { Debug.LogWarning("[Capture] no career at an island in slot " + slot); yield break; }
             var world = career.world;
-            if (float.TryParse(Arg("-voyageHour", "17.2"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float hour)) career.time = (int.TryParse(Arg("-voyageDay", "1"), out int day) ? day - 1 : 0) + hour / 24.0;
+            float hour = 0f;
+            if (route == "" && float.TryParse(Arg("-voyageHour", "17.2"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out hour)) career.time = (int.TryParse(Arg("-voyageDay", "1"), out int day) ? day - 1 : 0) + hour / 24.0;
             var st = IslandMap.Instance.settings;
             int island = own ? career.Place.island : SailingGame.MapGen.WorldTerrain.Nearest(world, (float)career.x, (float)career.z, 1e6f);
             string quayFile = Arg("-voyageQuay", "");
@@ -636,57 +569,10 @@ namespace SailingGame.World
             var sweep = FindFirstObjectByType<SailingGame.Core.PerfSweep>();
             if (failed || ship == null || sweep == null) { Debug.LogWarning("[Capture] no voyage"); yield break; }
             if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyagePlay") >= 0) yield break;
-            // -voyageSail <n> (#358): she sails by herself as a player's, from island to island, the time × n and the F11's speed × n
-            if (float.TryParse(Arg("-voyageSail", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float times))
+            if (route != "")
             {
                 Debug.Log("[Capture] runs without the focus");
-                yield return SailOn(ship.GetComponentInParent<SailingGame.Ship.ShipHelmControl>(), world, times);
-                yield break;
-            }
-            // -voyageCruise <m/s>: the ship is carried round a wide ring, one window after another (hitches and memory, #375)
-            if (float.TryParse(Arg("-voyageCruise", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float cruise))
-            {
-                Debug.Log("[Capture] runs without the focus");
-                var hull = ship.GetComponentInParent<Rigidbody>();
-                // -voyagePast (#358): straight past the -voyageAt island, 3.5 km from its middle, the camera on it; a picture and the gathers' time every 20 s
-                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyagePast") >= 0 && hull != null)
-                {
-                    foreach (var c in FindObjectsByType<SailingGame.CameraControl.ShipCamera>(FindObjectsSortMode.None)) c.enabled = false;
-                    string into = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "past"));
-                    // -voyageWoodsOld: the trees' end as it was, for the comparison
-                    if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyageWoodsOld") >= 0) (IslandFlora.WoodsFrom, IslandFlora.WoodsFull) = (5500f, 4500f);
-                    Directory.CreateDirectory(into);
-                    var isle = world.islands[island];
-                    var to = new Vector3((float)(isle.x - career.x), 0f, (float)(isle.z - career.z));
-                    Vector3 course = Quaternion.Euler(0f, Mathf.Asin(Mathf.Min(1f, 3500f / to.magnitude)) * Mathf.Rad2Deg, 0f) * to.normalized;
-                    var eye = Camera.main;
-                    IslandFlora.CountJumps = System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-voyageJumps") >= 0;   // dearer gathers: not with the times
-                    float next = Time.unscaledTime + 20f;
-                    for (int n = 0; ;)
-                    {
-                        Vector3 step = course * (cruise * Mathf.Min(0.1f, Time.unscaledDeltaTime));
-                        hull.position += step;
-                        to -= step;
-                        eye.transform.position = new Vector3(hull.position.x, 30f, hull.position.z) + course * 60f;
-                        eye.transform.rotation = Quaternion.LookRotation(to - course * 60f + Vector3.up * 120f);
-                        if (Time.unscaledTime > next)
-                        {
-                            next += 20f;
-                            var g = IslandFlora.Gathers;
-                            IslandFlora.Gathers = default;
-                            Debug.Log(System.FormattableString.Invariant($"[Past] {n} at {to.magnitude:F0} m from the middle: {g.count:F0} gathers, {g.sum / Mathf.Max(g.count, 1f):F2} ms each, the most in a frame {g.longest:F2}, {g.whole:F0} in one; {IslandFlora.Jumps / Mathf.Max(g.count, 1f):F0} trees jump a gather, of {IslandFlora.Compared / Mathf.Max(g.count, 1f):F0} compared, {IslandFlora.Thinned / Mathf.Max(g.count, 1f):F0} of them half seen"));
-                            IslandFlora.Jumps = IslandFlora.Compared = IslandFlora.Thinned = 0;
-                            ScreenCapture.CaptureScreenshot(Path.Combine(into, $"{n++:00}.png"));
-                        }
-                        yield return null;
-                    }
-                }
-                for (float way = 0f; hull != null; way += cruise * Time.unscaledDeltaTime)
-                {
-                    float round = way / 9000f;
-                    hull.position += new Vector3(Mathf.Sin(round), 0f, Mathf.Cos(round)) * (cruise * Mathf.Min(0.1f, Time.unscaledDeltaTime));
-                    yield return null;
-                }
+                yield return UI.VoyageRoute.Play(route, UI.CareerVoyage.Now, ship.GetComponentInParent<SailingGame.Ship.ShipHelmControl>().transform);
                 yield break;
             }
             if (float.TryParse(Arg("-voyageClock", ""), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float speed))

@@ -243,7 +243,7 @@ namespace SailingGame.World
         /// reads does not belong in them (#375: a line of the log had spoilt all of the world's islands).</summary>
         static readonly HashSet<string> ShowOnly = new HashSet<string>
         {
-            "IslandMap.Stream.cs", "IslandMap.Ahead.cs", "FarIslands.cs", "FarBranches.cs", "FarEdge.cs", "FarLand.cs", "LandTiles.cs", "LandSkin.cs", "LandShade.cs", "GroundBake.cs", "FloraImpostors.cs",
+            "IslandMap.Stream.cs", "IslandMap.Ahead.cs", "FarIslands.cs", "FarBranches.cs", "FarEdge.cs", "FarLand.cs", "LandTiles.cs", "LandCells.cs", "LandGround.cs", "LandSkin.cs", "LandShade.cs", "GroundBake.cs", "FloraImpostors.cs", "IslandFlora.Gather.cs",
         };
 
         /// <summary>FNV-1a over the map code's files (name and text, line ends ignored), as hex. Also the build's (MapCodeHashBuild).</summary>

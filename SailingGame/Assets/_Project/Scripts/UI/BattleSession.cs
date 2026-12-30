@@ -22,7 +22,7 @@ namespace SailingGame.UI
         internal static bool StartNew(int scene, QuickStart.Battle request, bool remember)
         {
             if (!Make(scene)) return false;
-            transition.StartCoroutine(transition.Replace(scene, MapMaxSeconds, w => w.StartPrepared(request, remember), w => w.ShowStartFailure()));
+            transition.StartCoroutine(transition.Replace(scene, MapMaxSeconds, Ships(request), w => w.StartPrepared(request, remember), w => w.ShowStartFailure()));
             return true;
         }
 
@@ -33,7 +33,7 @@ namespace SailingGame.UI
             if (!Make(scene)) return false;
             transition.text = "Виходимо в плавання…";
             transition.percent = true;
-            transition.StartCoroutine(transition.Replace(scene, float.PositiveInfinity, w => w.StartVoyage(career), _ => failed()));
+            transition.StartCoroutine(transition.Replace(scene, float.PositiveInfinity, new[] { career.ActiveShip.shipClass }, w => w.StartVoyage(career), _ => failed()));
             return true;
         }
 
@@ -42,7 +42,7 @@ namespace SailingGame.UI
         {
             if (!Make(scene)) return false;
             transition.text = "Завантаження…";
-            transition.StartCoroutine(transition.Replace(scene, 0f, null, null));
+            transition.StartCoroutine(transition.Replace(scene, 0f, null, null, null));
             ReplayPlayer.Stop();   // the time is held already
             return true;
         }
@@ -56,8 +56,18 @@ namespace SailingGame.UI
             return true;
         }
 
+        static string[] Ships(QuickStart.Battle request)
+        {
+            var all = new System.Collections.Generic.List<string> { request.player, request.enemy };
+            foreach (var side in new[] { request.mine, request.foes })
+                if (side != null) foreach (var row in side) if (row != null) all.Add(row.ship);
+            all.RemoveAll(string.IsNullOrEmpty);
+            return all.ToArray();
+        }
+
+        /// <param name="ships">the types whose models are wanted, by title or class</param>
         /// <param name="start">what begins in the new scene; null: the main menu</param>
-        IEnumerator Replace(int scene, float mapSeconds, Func<ShipSelectWindow, bool> start, Action<ShipSelectWindow> failed)
+        IEnumerator Replace(int scene, float mapSeconds, string[] ships, Func<ShipSelectWindow, bool> start, Action<ShipSelectWindow> failed)
         {
             GameTime.Hold(this);
             bool previousHold = IslandMap.HoldFirstMap;
@@ -79,12 +89,14 @@ namespace SailingGame.UI
                 if (start == null) { MainMenu.Create(); yield break; }
                 var window = FindFirstObjectByType<ShipSelectWindow>();
                 if (IslandMap.Instance != null) installMap?.Invoke(IslandMap.Instance);
+                var models = window != null ? window.StartCoroutine(window.LoadShips(ships)) : null;
                 float until = Time.realtimeSinceStartup + mapSeconds;
                 while (!ShipSelectWindow.MapReady && Time.realtimeSinceStartup < until)
                 {
-                    MapGen.MapThreads.Hurry();
+                    Core.IdleCores.Hurry();
                     yield return null;
                 }
+                if (models != null) yield return models;
                 if (window != null && start(window)) yield break;
                 Debug.LogError("[Battle] the requested session could not start");
                 if (window != null) failed(window);

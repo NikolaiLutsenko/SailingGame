@@ -288,6 +288,7 @@ namespace SailingGame.World
                         if (q.site.x > x0 - HarborReach && q.site.x < x0 + side + HarborReach && q.site.z > z0 - HarborReach && q.site.z < z0 + side + HarborReach) return true;
                     return false;
                 });
+                WorldTiles.Done(kept);
             }
             return built;
         }

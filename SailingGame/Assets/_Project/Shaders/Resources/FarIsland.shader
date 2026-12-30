@@ -23,43 +23,56 @@ Shader "Hidden/SailingGame/FarIsland"
         float _GroundTone, _GrassDull;
         TEXTURE2D_ARRAY(_IslandAlbedoArr); SAMPLER(sampler_IslandAlbedoArr);
         float4 _IslandLayerST[16], _IslandLayerTint[16], _IslandLayerAlt[16], _IslandAltTint[16];
-        float4 _FarLayers;   // the terrain's layers of the island's rock and sand
+        float4 _FarLayers;   // the terrain's layers of the island's rock and sand; z: the rock's kind
 
         // the near rocks' colours (RockSkin.shader; RockSkin.Paint, Lay)
-        TEXTURE2D(_RockFar); SAMPLER(sampler_RockFar);
         float4 _RockTint, _RockTurn, _RockSides, _RockTop, _RockLook;
-        float4 _FarRockLook;   // by the near rocks: x: how much their faces turn, y: how shut in they are; z: how much of the sun a speck loses, w: the specks' part
+        // _FarRockLook (FarRock.hlsl) by the near rocks: x: how much their faces turn, y: how shut in they are; z: how much of the sun a speck loses, w: the specks' part
 
         // The near rocks are steep blocks, the model's are gentle mounds: the low sun missed them, at dawn they were a third darker (#358).
         // x: × the up of the way a rock looks, y: how much it turns to the eye, z: × its light, w: how bright its brightest specks are
-        float4 _FarRockFace;
+        // (_FarRockFace, FarRock.hlsl)
         // The rock between the trees (WoodsGrain): where the slope is steep, 1 − its up from x to y, or by the bare rock (w: how far from it); z: on
         // the gentle ground. A low wooded island of red sandstone was speckled all over
         float4 _FarRockIn;
         float4 _FarShade;   // z: how dark the hollows are, a power
-        float3 RockFace(float3 n, float3 V) { return normalize(float3(n.x, n.y * _FarRockFace.x, n.z) + _FarRockFace.y * float3(V.x, 0.0, V.z)); }
+        FarStone Stone() { FarStone s; s.tint = _RockTint; s.turn = _RockTurn; s.sides = _RockSides; s.top = _RockTop; s.look = _RockLook; return s; }
 
-        struct A { float3 pos : POSITION; float3 n : NORMAL; half4 cover : COLOR; float3 wet : TEXCOORD0; };
+        struct A { float3 pos : POSITION; float3 n : NORMAL; half4 cover : COLOR; float3 wet : TEXCOORD0; float2 other : TEXCOORD1; };   // other: x: to the other model's ground here, m (FarIslands.Morph)
         // centroid: with MSAA a small triangle's values were taken outside of it — sand over 1, bright blinking squares (2026-12-23)
         struct V2F { float4 pos : SV_POSITION; centroid float3 at : TEXCOORD0; centroid float3 n : TEXCOORD1; centroid half4 cover : TEXCOORD2; centroid half2 wet : TEXCOORD3; centroid float under : TEXCOORD4; };
 
+        float _FarSwap;   // by the renderer (FarIslands.Swap): this model comes in place of another one of its island, 0 … 1, or goes, 0 … −1; 0: neither
+
         #define FAR_RISE float3(40000.0, 48000.0, 1200.0)   // m: whole nearer than x, all under past y, by z
+
+        // the woods' height in the model's own, m
+        float FarLift(half4 cover) { return 9.0 * (1.0 - max(cover.r, max(cover.g, cover.b))); }
 
         V2F Vert(A v)
         {
             V2F o;
             o.at = TransformObjectToWorld(v.pos);
+            // both models of an island go from the old shape to the new together, so only the colours change by patches: the higher one's
+            // outline hung torn in the sky (the user, 2026-12-30)
+            float turn = smoothstep(0.0, 1.0, abs(_FarSwap));
+            o.at.y += v.other.x * (_FarSwap > 0.0 ? 1.0 - turn : turn);
             // at the terrain's edge down to its ground (the woods' height off), and on under it: no gap to look into
-            float past = PastRim(o.at.xz, _FarHole);
-            // the window over the world has just moved (_FarHoleWas): whole on both the old land and the new till it has melted
-            float before = _FarHoleWas.w > 0.0 ? PastRim(o.at.xz, _FarHoleWas) : past;
-            past = max(past, before);
-            [branch] if (_LandGoes.w > 0.0)   // and before it moves, on the land that goes
+            float past = PastRim(o.at.xz, _FarHole), low = saturate(1.0 - past / 100.0), under = past;
+            // the window over the world has just moved (_FarHoleWas), or the land goes before it does: as the land beside it does (LandFormed)
+            [branch] if (_FarHoleWas.w > 0.0)
+            {
+                float before = max(past, PastRim(o.at.xz, _FarHoleWas));
+                low = lerp(low, saturate(1.0 - before / 100.0), LandForm(_FarHoleWas.w));
+                if (LandPaint(_FarHoleWas.w) > 0.0) under = max(under, before);
+            }
+            [branch] if (_LandGoes.w > 0.0)
             {
                 float next = max(past, PastRim(o.at.xz, _LandGoes));
-                past = past < 0.0 ? next : lerp(past, next, _LandGoes.w);
+                low = lerp(low, saturate(1.0 - next / 100.0), LandForm(_LandGoes.w));
+                if (LandPaint(_LandGoes.w) > 0.0) under = max(under, next);
             }
-            if (_FarFlip < 0.5) o.at.y -= 9.0 * (1.0 - max(v.cover.r, max(v.cover.g, v.cover.b))) * saturate(1.0 - past / 100.0) + 0.3 * clamp(-past, 0.0, 100.0);
+            if (_FarFlip < 0.5) o.at.y -= FarLift(v.cover) * low + 0.3 * clamp(-under, 0.0, 100.0);
             float2 off = o.at.xz - _WorldSpaceCameraPos.xz;
             float drop = dot(off, off) / (2.0 * 6360000.0);   // the Earth's curve
             // from afar the whole island rises out of the sea, by the way to its middle (FarLand.Reach)
@@ -77,7 +90,6 @@ Shader "Hidden/SailingGame/FarIsland"
             return o;
         }
 
-        float _FarSwap;   // by the renderer (FarIslands.Swap): this model comes in place of another one of its island, 0 … 1, or goes, 0 … −1; 0: neither
 
         // Where it dissolves first, 0 ... 1: by uneven patches a crown wide, not a grid of pixels (the user, 2026-12-30). Counted by the direction
         // from the eye, about the island's middle: the same for its old model and its new one (no hole between the two), and a turn of the
@@ -101,14 +113,14 @@ Shader "Hidden/SailingGame/FarIsland"
                 clip(_FarSwap > 0.0 ? _FarSwap - dice : dice + _FarSwap);
             }
             float2 off = abs(at.xz - _FarHole.xy);
-            [branch] if (_FarHoleWas.w > 0.0 && _FarFlip < 0.5 && max(off.x, off.y) < _FarHole.z && PastRim(at.xz, _FarHoleWas) > -60.0)
+            [branch] if (LandPaint(_FarHoleWas.w) > 0.0 && _FarFlip < 0.5 && max(off.x, off.y) < _FarHole.z && PastRim(at.xz, _FarHoleWas) > -60.0)
             {
-                clip(min(at.y + under, _FarHoleWas.w - LandPatches(at)));
+                clip(min(at.y + under, LandPaint(_FarHoleWas.w) - LandPatches(at)));
                 return;
             }
-            [branch] if (_LandGoes.w > 0.0 && _FarFlip < 0.5 && max(off.x, off.y) < _FarHole.z && PastRim(at.xz, _LandGoes) > -60.0)
+            [branch] if (LandPaint(_LandGoes.w) > 0.0 && _FarFlip < 0.5 && max(off.x, off.y) < _FarHole.z && PastRim(at.xz, _LandGoes) > -60.0)
             {
-                clip(min(at.y + under, _LandGoes.w - LandPatches(at)));
+                clip(min(at.y + under, LandPaint(_LandGoes.w) - LandPatches(at)));
                 return;
             }
             // upside down with the terrain's part too
@@ -133,56 +145,19 @@ Shader "Hidden/SailingGame/FarIsland"
             return SAMPLE_TEXTURE2D_ARRAY_GRAD(_IslandAlbedoArr, sampler_IslandAlbedoArr, xz * scale, l, dx * scale, dy * scale).rgb * (half3)_IslandLayerTint[l].rgb;
         }
 
-        // The near rocks' faces and shadows as specks, not in their places (#358, the user: from there the edges are not read, the
-        // dark spots are). By the island itself from 5, 10 and 15 km: a pixel or two, a quarter of the rock dark, some of it bright. Of the
-        // sun only, so they are blue as shades are, and none under clouds. They lie on the rock; coming nearer, finer ones come in for
-        // them. The mean is 1. at — on the face, m; px — m a pixel
-        float4 _FarSpecks;   // y: the specks' strength on the ash, × the rock's; z: the ash's brightness, w: how much warmer
-        half FarSpeck(float2 at)
-        {
-            half r = (half)FarHash((int2)floor(at)), part = (half)_FarRockLook.w;
-            return r < part ? 1.0h : r > 1.0h - 0.6h * part ? -(half)_FarRockFace.w : 0.0h;
-        }
-        // by the height and along the slope, as they are seen from the sea: from above, a pixel of a slope was a long strip
-        half FarSpecks(float3 q, float3 n, float3 dx, float3 dy)
-        {
-            bool side = abs(n.x) > abs(n.z);
-            float2 at = side ? q.zy : q.xy;
-            float px = max(length(side ? dx.zy : dx.xy), length(side ? dy.zy : dy.xy));
-            float level = max(log2(px) + 0.5, 1.0), whole = floor(level), next = level - whole;
-            half speck = lerp(FarSpeck(at / exp2(whole)), FarSpeck(at / exp2(whole + 1.0) + 31.7), (half)next);
-            return 1.0h - (half)_FarRockLook.z * (speck - (1.0h - 0.6h * (half)_FarRockFace.w) * (half)_FarRockLook.w);
-        }
-
-        // The rock of RockSkin.shader at a place of the world, by the side the ground turns most; n leans by the scans' relief, as
-        // the skins' own faces do. One read of what is baked (Tools/Textures/RockPatches/far.py): the lean, the light
-        half3 RockHere(float3 q, float3 dx, float3 dy, inout float3 n, out half specks)
-        {
-            float3 a = abs(n) * float3(1.0, 0.8, 1.0), T, B;
-            float2 begin;
-            if (a.y > max(a.x, a.z)) { T = float3(0.8, 0, 0.6); B = float3(-0.6, 0, 0.8); begin = _RockTop.xy; }
-            else if (a.x > a.z) { T = float3(0, 0, 1); B = float3(0, 1, 0); begin = _RockSides.xy; }
-            else { T = float3(1, 0, 0); B = float3(0, 1, 0); begin = _RockSides.zw; }
-            float2 at = float2(dot(q, T), dot(q, B)), ax = float2(dot(dx, T), dot(dx, B)), ay = float2(dot(dy, T), dot(dy, B));
-            half3 r = SAMPLE_TEXTURE2D_GRAD(_RockFar, sampler_RockFar, float2(dot(at, _RockTurn.xy), dot(at, _RockTurn.zw)) + begin,
-                float2(dot(ax, _RockTurn.xy), dot(ax, _RockTurn.zw)), float2(dot(ay, _RockTurn.xy), dot(ay, _RockTurn.zw))).rgb;
-            specks = FarSpecks(q, n, dx, dy);
-            float2 u = normalize(_RockTurn.xy), lean = (r.rg * 2.0 - 1.0) * _FarRockLook.x;   // along the patches' own ways
-            n = normalize(n - T * (lean.x * u.x - lean.y * u.y) - B * (lean.x * u.y + lean.y * u.x));
-            return pow(max(r.b * 2.0h, 0.02h), (half)_RockLook.y) * (half3)_RockTint.rgb * (half)(_RockLook.z * (1.0 - _RockLook.x * _FarRockLook.y));
-        }
-
         half3 GrassToo(float2 xz, float2 dx, float2 dy)
         {
             float scale = _IslandLayerST[1].x * 0.2317;
             float a = _IslandLayerAlt[1].x;
             bool has = a >= 0.0;
-            return SAMPLE_TEXTURE2D_ARRAY_GRAD(_IslandAlbedoArr, sampler_IslandAlbedoArr, xz * scale, has ? a : 1.0, dx * scale, dy * scale).rgb * (half3)(has ? _IslandAltTint[((uint)a - 16u) & 15u].rgb : _IslandLayerTint[1].rgb);
+            return SAMPLE_TEXTURE2D_ARRAY_GRAD(_IslandAlbedoArr, sampler_IslandAlbedoArr, xz * scale, has ? a : 1.0, dx * scale, dy * scale).rgb * (half3)(has ? _IslandAltTint[(uint)a & 15u].rgb : _IslandLayerTint[1].rgb);
         }
 
+            static bool gGroundOnly = false;   // the pass "Form": the ground's colour alone, no light and no rock: the land draws that itself (LandLikeModel)
+            static half2 gFormRock = 0.0h;     // how much of it is rock, of that ash
             half4 Lit(V2F i) : SV_Target
             {
-                Cut(i.at, i.under, i.pos.xy);
+                if (!gGroundOnly) Cut(i.at, i.under, i.pos.xy);
                 float3 to = _WorldSpaceCameraPos - i.at;
                 float way = length(to);
                 float px = max(length(fwidth(i.at.xz)), 0.01);
@@ -209,7 +184,7 @@ Shader "Hidden/SailingGame/FarIsland"
                 half specks = 1.0h;
                 [branch] if (sand > 0.01h) ground += Layer((uint)_FarLayers.y, lie, dx.xz, dy.xz, 1.0) * sand;
                 [branch] if (ash * rock > 0.01h) ground += Layer(10u, lie, dx.xz, dy.xz, 0.2317) * (rock * ash * (half)_FarSpecks.z) * half3(1.0h + (half)_FarSpecks.w, 1.0h, 1.0h - (half)_FarSpecks.w);
-                [branch] if (rock * (1.0h - ash) > 0.01h) ground += (1.0h - ash) * RockHere(float3(lie.x, i.at.y, lie.y), dx, dy, stone, specks) * rock * (half)((0.85 + 0.3 * n2) * _FarRockFace.z);
+                [branch] if (rock * (1.0h - ash) > 0.01h) ground += (1.0h - ash) * RockHere(Stone(), float3(lie.x, i.at.y, lie.y), dx, dy, stone, specks) * rock * (half)((0.85 + 0.3 * n2) * _FarRockFace.z) * (gGroundOnly ? 0.0h : 1.0h);
                 // the rock sticks out of the ash too
                 [branch] if (ash * rock > 0.01h) specks = lerp(specks, lerp(1.0h, FarSpecks(float3(lie.x, i.at.y, lie.y), i.n, dx, dy), (half)_FarSpecks.y), ash);
                 specks = lerp(1.0h, specks, rock);
@@ -231,6 +206,8 @@ Shader "Hidden/SailingGame/FarIsland"
                     half grassy = glade * lerp(0.9h, 0.15h, (half)saturate(i.wet.x * 2.0));
                     ground += lerp(grass, crown, 0.85h * (1.0h - meadow) * (1.0h - grassy) * (1.0h - 0.2h * dry)) * (half3)_GladeTint.rgb * green * (half)(0.85 + 0.3 * n2);
                 }
+
+                if (gGroundOnly) { gFormRock = half2(rock, ash); return half4(ground, 1.0h); }
 
                 float3 L = _MainLightPosition.xyz, V = to / way;
                 float slope = dot(n, L);
@@ -313,7 +290,7 @@ Shader "Hidden/SailingGame/FarIsland"
                 float3 dx = ddx(i.at), dy = ddy(i.at);
                 float facing = dot(normalize(i.n), normalize(_WorldSpaceCameraPos - i.at));
                 float from = abs(facing) / max(fwidth(facing), 1e-5);   // pixels from its own edge, about
-                float tuft = WoodsDice(WoodsCell(i.at, dx, dy, 2.0 * _WoodsEdge.x), 5u).x, hole = WoodsDice(WoodsCell(i.at, dx, dy, _WoodsEdge.x), 6u).x;
+                float tuft = WoodsDice(WoodsCell(i.at, dx, dy, 3.0 * _WoodsEdge.x), 5u).x, hole = WoodsDice(WoodsCell(i.at, dx, dy, 1.5 * _WoodsEdge.x), 6u).x;
                 clip(min(_WoodsEdge.z * Trees(i.cover) * WoodsGone(i.at) - hole, from - 0.75 * Wider(i.at.y, distance(i.at, _WorldSpaceCameraPos) * 2.0 / (abs(UNITY_MATRIX_P._m11) * _ScreenParams.y)) * tuft));
                 return Lit(i);
             }
@@ -345,10 +322,10 @@ Shader "Hidden/SailingGame/FarIsland"
                 i.wet.x = saturate(i.wet.x);
                 float way = distance(i.at, _WorldSpaceCameraPos);
                 // the same place upright in the frame, with its woods and rocks: smooth, it stood out beside the near land's
-                // mirror (the user, 2026-12-23). Farther than a few km the shape is enough
+                // mirror (the user, 2026-12-23). To 4 km only, half of an island at the window's edge had another mirror (the user, 2026-12-30)
                 half known = 0.0h;
                 half3 seen = 0.0h;
-                [branch] if (way < 8000.0)
+                [branch] if (way < 20000.0)
                 {
                     float4 cs = TransformWorldToHClip(i.at);
                     float2 uv = ComputeScreenPos(cs).xy / max(cs.w, 1e-3);
@@ -357,7 +334,7 @@ Shader "Hidden/SailingGame/FarIsland"
                         // a ship before it, or a nearer slope: not this land. The model is coarse, so with room to spare
                         float eye = LinearEyeDepth(SampleSceneDepth(uv), _ZBufferParams);
                         float2 toEdge = saturate(min(uv, 1.0 - uv) / 0.06);
-                        known = (half)(saturate(3.0 - abs(eye - cs.w) / (15.0 + 0.04 * cs.w)) * toEdge.x * toEdge.y * smoothstep(8000.0, 4000.0, way));
+                        known = (half)(saturate(3.0 - abs(eye - cs.w) / (15.0 + 0.04 * cs.w)) * toEdge.x * toEdge.y * smoothstep(20000.0, 14000.0, way));
                         seen = SampleSceneColor(uv);
                     }
                 }
@@ -368,6 +345,49 @@ Shader "Hidden/SailingGame/FarIsland"
                     c = LandVapour(FarLit(i.cover.rgb, i.wet.x, CloudShadow(i.at)) * lerp(spots, 1.0h, i.cover.g), i.at);
                 }
                 return lerp(half4(c, 1.0h) * FarClear(way), half4(seen, 1.0h), known);   // the haze: the mirrored sky's own
+            }
+            ENDHLSL
+        }
+        // from above, its heights for the land that comes in its shape (FarIslands.TakeForm, LandMelt.hlsl); not drawn by URP
+        Pass
+        {
+            Name "Form"
+            Tags { "LightMode" = "FarForm" }
+            Cull Off
+            HLSLPROGRAM
+            #pragma vertex VertForm
+            #pragma fragment FragForm
+            struct FormOut { float4 form : SV_Target0; half4 look : SV_Target1; half4 side : SV_Target2; };
+            V2F VertForm(A v)
+            {
+                float3 at = TransformObjectToWorld(v.pos);
+                V2F o = (V2F)0;
+                o.at = at;
+                o.n = v.n;
+                o.cover = v.cover;
+                o.wet = (half2)v.wet.xz;
+                float2 uv = (at.xz - _LandFormAt.xy) * _LandFormAt.z / _LandFormAt.w, p = uv * 2.0 - 1.0;
+                float up = saturate((at.y + 1000.0) / 5000.0);   // the higher one stays
+            #if UNITY_UV_STARTS_AT_TOP
+                p.y = -p.y;
+            #endif
+            #if !UNITY_REVERSED_Z
+                up = 1.0 - 2.0 * up;
+            #endif
+                o.pos = float4(p, up, 1.0);
+                return o;
+            }
+            FormOut FragForm(V2F i)
+            {
+                FormOut o;
+                gGroundOnly = true;
+                o.form = float4(i.at.y, FarLift(i.cover), 0.0, 1.0);
+                o.look = Lit(i);
+                o.look.a = (half)((_FarLayers.z + 1.0) / 3.0);
+                // LandFormGround reads them back: the hollows in 5 bits, the ash in 3
+                half shade = pow(max(i.cover.a, 0.01h), (half)_FarShade.z);
+                o.side = half4((half2)normalize(i.n).xz * 0.5h + 0.5h, (half)((round(saturate(shade) * 31.0) * 8.0 + round(gFormRock.y * 7.0)) / 255.0), gFormRock.x);
+                return o;
             }
             ENDHLSL
         }

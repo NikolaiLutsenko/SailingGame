@@ -13,7 +13,7 @@ namespace SailingGame.MapGen
         /// Generator version. Raise it whenever the algorithm changes so that a seed shared as "v1 #1234" still means
         /// the map it meant (old versions are not kept, but the mismatch is visible).
         /// </summary>
-        public const int GeneratorVersion = 20;   // v20 (2026-12-17, #223): cliffs in stretches by each island's own coast, their height varies along the shore, a beach foot under the mountain, no spires; v19 (2026-12-17, #222): sea stacks only off steep shores, in groups; v18 (2026-12-11, #76): no needles — the grid's single-cell spikes cut (ArchipelagoGenerator.Despike), basalt crests from the 3×3 mean; v16 (2026-12-11): whole catchments, rias, wave-built bars, coast by rock and swell, calderas, Coast / Strait maps
+        public const int GeneratorVersion = 21;   // v21 (2026-12-30, #379): no beds cut into the sandstone; v20 (2026-12-17, #223): cliffs in stretches by each island's own coast, their height varies along the shore, a beach foot under the mountain, no spires; v19 (2026-12-17, #222): sea stacks only off steep shores, in groups; v18 (2026-12-11, #76): no needles — the grid's single-cell spikes cut (ArchipelagoGenerator.Despike), basalt crests from the 3×3 mean; v16 (2026-12-11): whole catchments, rias, wave-built bars, coast by rock and swell, calderas, Coast / Strait maps
 
         public int seed;
         public int version = GeneratorVersion;
@@ -164,7 +164,7 @@ namespace SailingGame.MapGen
             var shallow = new bool[n];
             for (int k = 0; k < n; k++) shallow[k] = height[k] > -minDepth;
             var open = new float[n];
-            DistanceField.Compute(shallow, resolution, open, new int[n]);
+            DistanceField.Compute(shallow, resolution, open);
             var rng = new MapRandom(seed);
             int ships = offsets != null ? offsets.Length / 2 : 0;
             for (float need = openRadius; need >= openRadius * 0.4f; need *= 0.75f)

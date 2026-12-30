@@ -100,6 +100,7 @@ namespace SailingGame.EditorTools
             else if (previous.shipClasses[0] != roster[0]) reason = "default ship changed";
             else if (previous.scene != FileStamp(ScenePath)) reason = "saved scene changed";
             else if (!DependenciesExist(previous.assets)) reason = "scene assets missing";
+            else if (!previous.shipClasses.All(ShipModelReady)) reason = "ship models missing";
             else
             {
                 var stamps = previous.shipClasses.Zip(previous.ships, (name, stamp) => (name, stamp))
@@ -154,11 +155,8 @@ namespace SailingGame.EditorTools
             cache.shipClasses.Distinct(StringComparer.Ordinal).Count() == cache.shipClasses.Length;
 
         static bool MatchesRoster(ShipSelectWindow window, string[] roster) =>
-            window != null && window.battle != null && window.battle.dummy != null && window.shipCamera != null &&
-            window.ships.Length == roster.Length &&
-            window.ships.Select((entry, i) => entry != null && entry.player != null && entry.enemy1 != null &&
-                entry.enemy2 != null && entry.ally != null && entry.player.GetComponent<ShipHull>()?.shipClass == roster[i])
-                .All(matches => matches);
+            window != null && window.battle != null && window.shipCamera != null &&
+            window.ships.Select(entry => entry?.shipClass).SequenceEqual(roster) && roster.All(ShipModelReady);
 
         static void ValidateShipInputs(ShipProfile[] profiles)
         {
@@ -188,94 +186,19 @@ namespace SailingGame.EditorTools
             HashSet<string> changed, bool rosterChanged)
         {
             if (changed.Count == 0 && !rosterChanged) return;
-            var previous = oldRoster.Select((name, index) => (name, index))
-                .ToDictionary(ship => ship.name, ship => ship.index, StringComparer.Ordinal);
-            var entries = new ShipSelectWindow.Entry[profiles.Length];
-            var wind = scene.GetRootGameObjects().Select(go => go.GetComponent<WindSystem>()).First(system => system != null);
-            bool firstChanged = changed.Contains(profiles[0].name);
-            var firstHull = window.ships[0].player.GetComponent<ShipHull>();
-            Vector3 bow = firstHull.transform.forward * firstHull.bowSign;
-            for (int i = 0; i < profiles.Length; i++)
+            var previous = window.ships.ToDictionary(ship => ship.shipClass, StringComparer.Ordinal);
+            if (changed.Contains(profiles[0].name))
             {
-                var profile = profiles[i];
-                bool wasBuilt = previous.Remove(profile.name, out int oldIndex);
-                var existing = wasBuilt ? window.ships[oldIndex] : null;
-                if (changed.Contains(profiles[i].name))
-                {
-                    var stage = Stopwatch.StartNew();
-                    var ship = InstantiateShip(profile);
-                    Vector3 shipBow = ShipBow(ship);
-                    if (i == 0) bow = shipBow;
-                    var park = (i == 0 ? ship.transform.position : entries[0].player.transform.position) -
-                        bow * 2000f + Vector3.right * (600f * i);
-                    var enemy1 = CreateAIShip(ship, "Enemy1", park, 1);
-                    var enemy2 = CreateAIShip(ship, "Enemy2", park + Vector3.right * 200f, 1);
-                    var ally = CreateAIShip(ship, "Ally", park + Vector3.right * 400f, ShipTeam.PlayerTeam);
-                    ReplaceRoot(existing?.player.gameObject, ship);
-                    ReplaceRoot(existing?.enemy1.gameObject, enemy1);
-                    ReplaceRoot(existing?.enemy2.gameObject, enemy2);
-                    ReplaceRoot(existing?.ally.gameObject, ally);
-                    existing = new ShipSelectWindow.Entry
-                    {
-                        title = profile.title,
-                        note = profile.note,
-                        player = ship.GetComponent<ShipTeam>(),
-                        enemy1 = enemy1.GetComponent<AI.ShipAI>(),
-                        enemy2 = enemy2.GetComponent<AI.ShipAI>(),
-                        ally = ally.GetComponent<AI.ShipAI>(),
-                    };
-                    if (i == 0)
-                    {
-                        var dummy = CreateTargetDummy(ship, bow);
-                        ReplaceRoot(window.battle.dummy, dummy);
-                        window.battle.dummy = dummy;
-                        window.battle.player = existing.player;
-                        window.battle.enemies = new[] { existing.enemy1, existing.enemy2 };
-                        window.battle.ally = existing.ally;
-                        window.shipCamera.target = ship.transform;
-                        window.shipCamera.SnapToConfigured();
-                        wind.baseDirection = WaveDirection(bow);
-                    }
-                    Debug.Log($"[CreateBatch] {(wasBuilt ? "Rebuilt" : "Added")} {profile.name}: {stage.Elapsed.TotalSeconds:F2} s");
-                }
-                else if (firstChanged || oldIndex != i)
-                {
-                    // Their parking spots are defined relative to the default ship.
-                    var park = entries[0].player.transform.position - bow * 2000f + Vector3.right * (600f * i);
-                    existing.enemy1.transform.position = park;
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(existing.enemy1.transform);
-                    existing.enemy2.transform.position = park + Vector3.right * 200f;
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(existing.enemy2.transform);
-                    existing.ally.transform.position = park + Vector3.right * 400f;
-                    PrefabUtility.RecordPrefabInstancePropertyModifications(existing.ally.transform);
-                }
-                entries[i] = existing;
+                var first = InstantiateShip(profiles[0]);
+                scene.GetRootGameObjects().Select(go => go.GetComponent<WindSystem>()).First(system => system != null)
+                    .baseDirection = WaveDirection(ShipBow(first));
+                Object.DestroyImmediate(first);
             }
-            foreach (var removed in previous)
-            {
-                var entry = window.ships[removed.Value];
-                Object.DestroyImmediate(entry.player.gameObject);
-                Object.DestroyImmediate(entry.enemy1.gameObject);
-                Object.DestroyImmediate(entry.enemy2.gameObject);
-                Object.DestroyImmediate(entry.ally.gameObject);
-                Debug.Log($"[CreateBatch] Removed {removed.Key}");
-            }
-            window.ships = entries;
+            window.ships = profiles.Select(p => !changed.Contains(p.name) && previous.TryGetValue(p.name, out var kept) ? kept : WriteEntry(p)).ToArray();
+            foreach (string removed in oldRoster.Except(profiles.Select(p => p.name))) AssetDatabase.DeleteAsset(ShipModelPath(removed));
             window.playerIndex = 0;
-            window.enemyIndex = entries.Length > 1 ? 1 : 0;
+            window.enemyIndex = window.ships.Length > 1 ? 1 : 0;
             EditorSceneManager.MarkSceneDirty(scene);
-        }
-
-        static void ReplaceRoot(GameObject old, GameObject replacement)
-        {
-            if (old == null)
-            {
-                SetSceneShipActive(replacement, false);
-                return;
-            }
-            SetSceneShipActive(replacement, old.activeSelf);
-            replacement.transform.SetSiblingIndex(old.transform.GetSiblingIndex());
-            Object.DestroyImmediate(old);
         }
 
         internal static void UpdateSavedRopeLeads(Scene scene)

@@ -20,7 +20,7 @@ namespace SailingGame.World
         const float WarmWithin = 12000f;
         const float CourseFor = 300f, CourseMost = 20000f, CourseCost = 0.35f;   // her way ahead: s, m; a metre along it counts as so much of one aside
 
-        static readonly ParallelOptions nearCores = new ParallelOptions { MaxDegreeOfParallelism = MapThreads.Half, TaskScheduler = IdleCores.Low };
+        static ParallelOptions nearCores => IdleCores.Ahead;
         float warmAt;
         Task warming, farther;
         WorldData aheadOf;
@@ -47,16 +47,21 @@ namespace SailingGame.World
         /// <summary>On a voyage, once a frame.</summary>
         void Warm()
         {
-            if (!Streaming || voyage.key == null) return;
+            if (voyage.key == null) return;
             var v = voyage;
-            MakeAhead(v.world, v.st, v.key, v.dir, (float)(v.zeroX + sailor.position.x), (float)(v.zeroZ + sailor.position.z), bringing != null || tiles.Rising, WarmWithin, Vector2.ClampMagnitude(pace * CourseFor, CourseMost));
+            MakeAhead(v.world, v.st, v.key, v.dir, (float)(v.zeroX + sailor.position.x), (float)(v.zeroZ + sailor.position.z), bringing != null, WarmWithin, Vector2.ClampMagnitude(pace * CourseFor, CourseMost));
         }
+
+        /// <summary>Worker: the map of a square made by <see cref="StartPlace"/>.</summary>
+        internal static MapData MapOf(Task made) => (made as Task<Built>)?.Result?.map;
 
         void MakeAhead(WorldData world, MapGenSettings st, string key, string dir, float x, float z, bool busy, float near, Vector2 course = default)
         {
             if (key == null) return;
             bool hers = warming != null && !warming.IsCompleted, theirs = farther != null && !farther.IsCompleted;
-            IdleCores.Tick(busy || hers, theirs);
+            bool loading = AI.BattleManager.Loading;   // the player waits for the islands in sight (#379): the others stand
+            IdleCores.Tick(busy || hers || loading, theirs, !loading && busy, !loading && hers);
+            if (loading) return;
             if (Time.unscaledTime < warmAt) return;
             warmAt = Time.unscaledTime + 0.5f;
             if (aheadOf != world || aheadKey != key)
@@ -95,7 +100,7 @@ namespace SailingGame.World
             {
                 if (hers) return;
                 done[next] = true;
-                warming = Task.Run(() => { MapThreads.InBackground(nearCores); Make(next); });
+                warming = IdleCores.Quietly(() => { Make(next); return true; }, nearCores);
             }
             else if (!hers && !theirs && !busy)
             {
