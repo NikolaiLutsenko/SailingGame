@@ -76,7 +76,7 @@ namespace SailingGame.UI
 
         // the elements
         VisualElement view, marks;
-        Image sheet, token;
+        Image token;
         static Texture2D shipPicture, pinPicture;
         static float pinFor;     // the scale it was painted at
         HudShape ink;
@@ -257,10 +257,7 @@ namespace SailingGame.UI
             view.Place(0f, 0f, Screen.width, Screen.height);
             view.style.overflow = Overflow.Hidden;
             // the hints (only before an element is in the panel): moved by the graphics card, nothing laid out or built anew
-            sheet = Ui.Picture((VisualElement)null, picture);
-            sheet.usageHints = UsageHints.DynamicTransform;
-            view.Add(sheet);
-            tiles.Attach(view);
+            tiles.Attach(view, picture);
             // over the sheet, with a hole for it: things lie on the map's worn edges
             table = Ui.Picture((VisualElement)null, CareerCabin.Table);
             table.usageHints = UsageHints.DynamicTransform;
@@ -901,7 +898,6 @@ namespace SailingGame.UI
             float side = world.size * zoom;
             Vector2 origin = ToScreen(0f, 0f);
             var paper = new Rect(origin.x - side * 0.5f, origin.y - side * 0.5f, side, side);
-            sheet.PlaceMoving(paper);
             var target = paper;
             if (following || zoom != zoomTo)
             {
