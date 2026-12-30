@@ -1,0 +1,213 @@
+Hidden/BlitCopy	<Unnamed Pass 0>	pixel	
+Hidden/BlitCopy	<Unnamed Pass 0>	vertex	
+Hidden/Internal-GUITextureClip	<Unnamed Pass 0>	pixel	
+Hidden/Internal-GUITextureClip	<Unnamed Pass 0>	vertex	
+Hidden/Internal-UIRAtlasBlitCopy	<Unnamed Pass 0>	pixel	
+Hidden/Internal-UIRAtlasBlitCopy	<Unnamed Pass 0>	vertex	
+Hidden/Internal-UIRDefault	<Unnamed Pass 0>	pixel	
+Hidden/Internal-UIRDefault	<Unnamed Pass 0>	vertex	
+Hidden/InternalClear	<Unnamed Pass 7>	pixel	
+Hidden/InternalClear	<Unnamed Pass 7>	vertex	
+Hidden/SailingGame/Clouds	Composite	pixel	
+Hidden/SailingGame/Clouds	Composite	vertex	
+Hidden/SailingGame/Clouds	March	pixel	
+Hidden/SailingGame/Clouds	March	vertex	
+Hidden/SailingGame/Clouds	Panorama	pixel	
+Hidden/SailingGame/Clouds	Panorama	vertex	
+Hidden/SailingGame/Clouds	Resolve	pixel	
+Hidden/SailingGame/Clouds	Resolve	vertex	
+Hidden/SailingGame/FarIsland	<Unnamed Pass 0>	pixel	
+Hidden/SailingGame/FarIsland	<Unnamed Pass 0>	vertex	
+Hidden/SailingGame/FarIsland	<Unnamed Pass 5>	pixel	
+Hidden/SailingGame/FarIsland	<Unnamed Pass 5>	vertex	
+Hidden/SailingGame/FarIsland	Edge	pixel	
+Hidden/SailingGame/FarIsland	Edge	vertex	
+Hidden/SailingGame/FarIsland	Flipped	pixel	
+Hidden/SailingGame/FarIsland	Flipped	vertex	
+Hidden/SailingGame/FarIsland	Form	pixel	
+Hidden/SailingGame/FarIsland	Form	vertex	
+Hidden/SailingGame/FloraImpostor	ForwardLit	pixel	FOG_EXP _MAIN_LIGHT_SHADOWS_CASCADE _SHADOWS_SOFT
+Hidden/SailingGame/FloraImpostor	ForwardLit	vertex	FOG_EXP _MAIN_LIGHT_SHADOWS_CASCADE
+Hidden/SailingGame/FloraImpostor	TerrainPrepass	pixel	
+Hidden/SailingGame/FloraImpostor	TerrainPrepass	vertex	
+Hidden/SailingGame/FloraImpostorCapture	<Unnamed Pass 0>	pixel	
+Hidden/SailingGame/FloraImpostorCapture	<Unnamed Pass 0>	vertex	
+Hidden/SailingGame/Rain	Blur	pixel	
+Hidden/SailingGame/Rain	Blur	vertex	
+Hidden/SailingGame/Rain	Composite with the sun shafts	pixel	
+Hidden/SailingGame/Rain	Composite with the sun shafts	vertex	
+Hidden/SailingGame/Rain	Composite with the sun shafts, what stands before the sky	pixel	
+Hidden/SailingGame/Rain	Composite with the sun shafts, what stands before the sky	vertex	
+Hidden/SailingGame/Rain	Drops	pixel	
+Hidden/SailingGame/Rain	Drops	vertex	
+Hidden/SailingGame/Rain	March	pixel	
+Hidden/SailingGame/Rain	March	vertex	
+Hidden/SailingGame/Rain	Tint	pixel	
+Hidden/SailingGame/Rain	Tint	vertex	
+Hidden/SailingGame/Rain	Within	pixel	
+Hidden/SailingGame/Rain	Within	vertex	
+Hidden/SailingGame/SkyBake	<Unnamed Pass 0>	pixel	
+Hidden/SailingGame/SkyBake	<Unnamed Pass 0>	vertex	
+Hidden/SailingGame/SunShafts	Blur	pixel	
+Hidden/SailingGame/SunShafts	Blur	vertex	
+Hidden/SailingGame/SunShafts	Composite	pixel	
+Hidden/SailingGame/SunShafts	Composite	vertex	
+Hidden/SailingGame/SunShafts	March	pixel	
+Hidden/SailingGame/SunShafts	March	vertex	
+Hidden/SailingGame/SunShafts	Mean	pixel	
+Hidden/SailingGame/SunShafts	Mean	vertex	
+Hidden/TextCore/Distance Field SSD	<Unnamed Pass 0>	pixel	
+Hidden/TextCore/Distance Field SSD	<Unnamed Pass 0>	vertex	
+Hidden/Universal Render Pipeline/Bloom	Bloom Blur Horizontal	pixel	
+Hidden/Universal Render Pipeline/Bloom	Bloom Blur Horizontal	vertex	
+Hidden/Universal Render Pipeline/Bloom	Bloom Blur Vertical	pixel	
+Hidden/Universal Render Pipeline/Bloom	Bloom Blur Vertical	vertex	
+Hidden/Universal Render Pipeline/Bloom	Bloom Prefilter	pixel	_BLOOM_HQ
+Hidden/Universal Render Pipeline/Bloom	Bloom Prefilter	vertex	
+Hidden/Universal Render Pipeline/Bloom	Bloom Upsample	pixel	_BLOOM_HQ
+Hidden/Universal Render Pipeline/Bloom	Bloom Upsample	vertex	
+Hidden/Universal Render Pipeline/CopyDepth	CopyDepth	pixel	_OUTPUT_DEPTH
+Hidden/Universal Render Pipeline/CopyDepth	CopyDepth	vertex	_OUTPUT_DEPTH
+Hidden/Universal Render Pipeline/LutBuilderHdr	LutBuilderHdr	pixel	_TONEMAP_ACES
+Hidden/Universal Render Pipeline/LutBuilderHdr	LutBuilderHdr	vertex	_TONEMAP_ACES
+Hidden/Universal Render Pipeline/ScreenSpaceAmbientOcclusion	SSAO_Bilateral_FinalBlur	pixel	
+Hidden/Universal Render Pipeline/ScreenSpaceAmbientOcclusion	SSAO_Bilateral_FinalBlur	vertex	
+Hidden/Universal Render Pipeline/ScreenSpaceAmbientOcclusion	SSAO_Bilateral_HorizontalBlur	pixel	
+Hidden/Universal Render Pipeline/ScreenSpaceAmbientOcclusion	SSAO_Bilateral_HorizontalBlur	vertex	
+Hidden/Universal Render Pipeline/ScreenSpaceAmbientOcclusion	SSAO_Bilateral_VerticalBlur	pixel	
+Hidden/Universal Render Pipeline/ScreenSpaceAmbientOcclusion	SSAO_Bilateral_VerticalBlur	vertex	
+Hidden/Universal Render Pipeline/ScreenSpaceAmbientOcclusion	SSAO_Occlusion	pixel	_BLUE_NOISE _SAMPLE_COUNT_MEDIUM _SOURCE_DEPTH_NORMALS
+Hidden/Universal Render Pipeline/ScreenSpaceAmbientOcclusion	SSAO_Occlusion	vertex	
+Hidden/Universal Render Pipeline/Stop NaN	Stop NaN	pixel	
+Hidden/Universal Render Pipeline/Stop NaN	Stop NaN	vertex	
+Hidden/Universal Render Pipeline/SubpixelMorphologicalAntialiasing	<Unnamed Pass 0>	pixel	_SMAA_PRESET_HIGH
+Hidden/Universal Render Pipeline/SubpixelMorphologicalAntialiasing	<Unnamed Pass 0>	vertex	_SMAA_PRESET_HIGH
+Hidden/Universal Render Pipeline/SubpixelMorphologicalAntialiasing	<Unnamed Pass 1>	pixel	_SMAA_PRESET_HIGH
+Hidden/Universal Render Pipeline/SubpixelMorphologicalAntialiasing	<Unnamed Pass 1>	vertex	_SMAA_PRESET_HIGH
+Hidden/Universal Render Pipeline/SubpixelMorphologicalAntialiasing	<Unnamed Pass 2>	pixel	_SMAA_PRESET_HIGH
+Hidden/Universal Render Pipeline/SubpixelMorphologicalAntialiasing	<Unnamed Pass 2>	vertex	_SMAA_PRESET_HIGH
+Hidden/Universal Render Pipeline/UberPost	UberPost	pixel	_BLOOM_HQ _HDR_GRADING
+Hidden/Universal Render Pipeline/UberPost	UberPost	vertex	
+Hidden/Universal/CoreBlit	Bilinear	pixel	
+Hidden/Universal/CoreBlit	Bilinear	vertex	
+SailingGame/AimCone	Cone	pixel	
+SailingGame/AimCone	Cone	vertex	
+SailingGame/AimCone	Hit	pixel	
+SailingGame/AimCone	Hit	vertex	
+SailingGame/AimOverlay	Covered	pixel	
+SailingGame/AimOverlay	Covered	vertex	
+SailingGame/AimOverlay	Visible	pixel	
+SailingGame/AimOverlay	Visible	vertex	
+SailingGame/Crew	ForwardLit	pixel	FOG_EXP INSTANCING_ON _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _NORMALMAP _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION _SCREEN_SPACE_OCCLUSION _SHADOWS_SOFT
+SailingGame/Crew	ForwardLit	pixel	FOG_EXP _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _NORMALMAP _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION _SCREEN_SPACE_OCCLUSION _SHADOWS_SOFT
+SailingGame/Crew	ForwardLit	vertex	FOG_EXP INSTANCING_ON _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _NORMALMAP
+SailingGame/Crew	ForwardLit	vertex	FOG_EXP _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _NORMALMAP
+SailingGame/Foliage	ForwardLit	pixel	FOG_EXP INSTANCING_ON _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/Foliage	ForwardLit	vertex	FOG_EXP INSTANCING_ON _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/Foliage	TerrainPrepass	pixel	INSTANCING_ON
+SailingGame/Foliage	TerrainPrepass	vertex	INSTANCING_ON
+SailingGame/GroundPatch	ForwardLit	pixel	FOG_EXP INSTANCING_ON _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/GroundPatch	ForwardLit	vertex	FOG_EXP INSTANCING_ON _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/GunSmoke	GunSmoke	pixel	FOG_EXP
+SailingGame/GunSmoke	GunSmoke	vertex	FOG_EXP
+SailingGame/GunSmoke	GunSmokeReduceDepth	pixel	
+SailingGame/GunSmoke	GunSmokeReduceDepth	vertex	
+SailingGame/GunSmoke	GunSmokeUpsample	pixel	
+SailingGame/GunSmoke	GunSmokeUpsample	vertex	
+SailingGame/GunSmoke	GunSmokeWeightedDepth	pixel	FOG_EXP PROCEDURAL_INSTANCING_ON
+SailingGame/GunSmoke	GunSmokeWeightedDepth	vertex	FOG_EXP PROCEDURAL_INSTANCING_ON
+SailingGame/IslandCliff	ForwardLit	pixel	FOG_EXP INSTANCING_ON _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/IslandCliff	ForwardLit	vertex	FOG_EXP INSTANCING_ON _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/IslandCliff	ShadowCaster	pixel	INSTANCING_ON
+SailingGame/IslandCliff	ShadowCaster	vertex	INSTANCING_ON
+SailingGame/IslandTerrain	ForwardLit	pixel	FOG_EXP _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _LAND_MELTS _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION
+SailingGame/IslandTerrain	ForwardLit	pixel	FOG_EXP _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION
+SailingGame/IslandTerrain	ForwardLit	vertex	FOG_EXP _CLUSTER_LIGHT_LOOP _LAND_CELLS _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/IslandTerrain	GroundBake	pixel	
+SailingGame/IslandTerrain	GroundBake	vertex	
+SailingGame/IslandTerrain	GroundBakeSide	pixel	
+SailingGame/IslandTerrain	GroundBakeSide	vertex	
+SailingGame/IslandTerrain	GroundNeed	pixel	
+SailingGame/IslandTerrain	GroundNeed	vertex	_LAND_CELLS
+SailingGame/IslandTerrain	TerrainPrepass	pixel	
+SailingGame/IslandTerrain	TerrainPrepass	pixel	_LAND_MELTS
+SailingGame/IslandTerrain	TerrainPrepass	vertex	_LAND_CELLS
+SailingGame/MuzzleFlash	MuzzleFlash	pixel	
+SailingGame/MuzzleFlash	MuzzleFlash	vertex	
+SailingGame/Ocean	ForwardLit	pixel	FOG_EXP OCEAN_ANISO_2 _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/Ocean	ForwardLit	vertex	FOG_EXP _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/Ocean	SeaMirror	pixel	FOG_EXP OCEAN_ANISO_2
+SailingGame/Ocean	SeaMirror	vertex	FOG_EXP
+SailingGame/Ocean	SeaMirrorSteady	pixel	
+SailingGame/Ocean	SeaMirrorSteady	vertex	
+SailingGame/Pennant	DepthNormals	pixel	
+SailingGame/Pennant	DepthNormals	vertex	
+SailingGame/Pennant	PennantForward	pixel	FOG_EXP _MAIN_LIGHT_SHADOWS_CASCADE _SHADOWS_SOFT
+SailingGame/Pennant	PennantForward	vertex	FOG_EXP _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/Pennant	ShadowCaster	pixel	
+SailingGame/Pennant	ShadowCaster	vertex	
+SailingGame/RockSkin	ForwardLit	pixel	FOG_EXP _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/RockSkin	ForwardLit	vertex	FOG_EXP _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/RockSkin	TerrainPrepass	pixel	
+SailingGame/RockSkin	TerrainPrepass	vertex	
+SailingGame/SailCanvas	BakeCloth	pixel	
+SailingGame/SailCanvas	BakeCloth	vertex	
+SailingGame/SailCanvas	DepthNormals	pixel	
+SailingGame/SailCanvas	DepthNormals	vertex	
+SailingGame/SailCanvas	SailForward	pixel	FOG_EXP _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/SailCanvas	SailForward	vertex	FOG_EXP _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/SailCanvas	ShadowCaster	pixel	
+SailingGame/SailCanvas	ShadowCaster	vertex	
+SailingGame/ShipSurface	DepthNormals	pixel	
+SailingGame/ShipSurface	DepthNormals	pixel	INSTANCING_ON
+SailingGame/ShipSurface	DepthNormals	pixel	INSTANCING_ON _NORMALMAP
+SailingGame/ShipSurface	DepthNormals	pixel	_NORMALMAP
+SailingGame/ShipSurface	DepthNormals	vertex	
+SailingGame/ShipSurface	DepthNormals	vertex	INSTANCING_ON
+SailingGame/ShipSurface	DepthNormals	vertex	INSTANCING_ON _NORMALMAP
+SailingGame/ShipSurface	DepthNormals	vertex	_NORMALMAP
+SailingGame/ShipSurface	ForwardLit	pixel	FOG_EXP INSTANCING_ON _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _NORMALMAP _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION _SCREEN_SPACE_OCCLUSION
+SailingGame/ShipSurface	ForwardLit	pixel	FOG_EXP INSTANCING_ON _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION _SCREEN_SPACE_OCCLUSION
+SailingGame/ShipSurface	ForwardLit	pixel	FOG_EXP _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _NORMALMAP _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION _SCREEN_SPACE_OCCLUSION
+SailingGame/ShipSurface	ForwardLit	pixel	FOG_EXP _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION _SCREEN_SPACE_OCCLUSION
+SailingGame/ShipSurface	ForwardLit	vertex	FOG_EXP INSTANCING_ON _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/ShipSurface	ForwardLit	vertex	FOG_EXP INSTANCING_ON _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _NORMALMAP
+SailingGame/ShipSurface	ForwardLit	vertex	FOG_EXP _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/ShipSurface	ForwardLit	vertex	FOG_EXP _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _NORMALMAP
+SailingGame/ShipSurface	ShadowCaster	pixel	
+SailingGame/ShipSurface	ShadowCaster	pixel	INSTANCING_ON
+SailingGame/ShipSurface	ShadowCaster	vertex	
+SailingGame/ShipSurface	ShadowCaster	vertex	INSTANCING_ON
+SailingGame/ShotHole	ShotHole	pixel	FOG_EXP INSTANCING_ON _MAIN_LIGHT_SHADOWS_CASCADE _SHADOWS_SOFT
+SailingGame/ShotHole	ShotHole	vertex	FOG_EXP INSTANCING_ON _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/Sky	<Unnamed Pass 0>	pixel	
+SailingGame/Sky	<Unnamed Pass 0>	vertex	
+SailingGame/Spray	Spray	pixel	FOG_EXP
+SailingGame/Spray	Spray	pixel	FOG_EXP PROCEDURAL_INSTANCING_ON
+SailingGame/Spray	Spray	vertex	FOG_EXP PROCEDURAL_INSTANCING_ON _MAIN_LIGHT_SHADOWS_CASCADE
+SailingGame/Spray	Spray	vertex	FOG_EXP _MAIN_LIGHT_SHADOWS_CASCADE
+Shader Graphs/glTF-pbrMetallicRoughness	DepthNormals	pixel	
+Shader Graphs/glTF-pbrMetallicRoughness	DepthNormals	pixel	_EMISSIVE
+Shader Graphs/glTF-pbrMetallicRoughness	DepthNormals	vertex	
+Shader Graphs/glTF-pbrMetallicRoughness	DepthNormals	vertex	_EMISSIVE
+Shader Graphs/glTF-pbrMetallicRoughness	Universal Forward	pixel	FOG_EXP _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _EMISSIVE _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION _SCREEN_SPACE_OCCLUSION _SHADOWS_SOFT
+Shader Graphs/glTF-pbrMetallicRoughness	Universal Forward	pixel	FOG_EXP _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION _SCREEN_SPACE_OCCLUSION _SHADOWS_SOFT
+Shader Graphs/glTF-pbrMetallicRoughness	Universal Forward	vertex	FOG_EXP _CLUSTER_LIGHT_LOOP _EMISSIVE _MAIN_LIGHT_SHADOWS_CASCADE
+Shader Graphs/glTF-pbrMetallicRoughness	Universal Forward	vertex	FOG_EXP _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE
+Universal Render Pipeline/Lit	DepthNormals	pixel	INSTANCING_ON
+Universal Render Pipeline/Lit	DepthNormals	pixel	INSTANCING_ON _NORMALMAP
+Universal Render Pipeline/Lit	DepthNormals	pixel	_NORMALMAP
+Universal Render Pipeline/Lit	DepthNormals	vertex	INSTANCING_ON
+Universal Render Pipeline/Lit	DepthNormals	vertex	INSTANCING_ON _NORMALMAP
+Universal Render Pipeline/Lit	DepthNormals	vertex	_NORMALMAP
+Universal Render Pipeline/Lit	ForwardLit	pixel	FOG_EXP INSTANCING_ON _ADDITIONAL_LIGHT_SHADOWS _ALPHATEST_ON _CLUSTER_LIGHT_LOOP _ENVIRONMENTREFLECTIONS_OFF _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _NORMALMAP _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION _SCREEN_SPACE_OCCLUSION _SHADOWS_SOFT _SPECULARHIGHLIGHTS_OFF
+Universal Render Pipeline/Lit	ForwardLit	pixel	FOG_EXP INSTANCING_ON _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _NORMALMAP _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION _SCREEN_SPACE_OCCLUSION _SHADOWS_SOFT
+Universal Render Pipeline/Lit	ForwardLit	pixel	FOG_EXP INSTANCING_ON _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION _SCREEN_SPACE_OCCLUSION _SHADOWS_SOFT
+Universal Render Pipeline/Lit	ForwardLit	vertex	FOG_EXP INSTANCING_ON _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE
+Universal Render Pipeline/Lit	ForwardLit	vertex	FOG_EXP INSTANCING_ON _CLUSTER_LIGHT_LOOP _LIGHT_LAYERS _MAIN_LIGHT_SHADOWS_CASCADE _NORMALMAP
+Universal Render Pipeline/Lit	ShadowCaster	pixel	INSTANCING_ON
+Universal Render Pipeline/Lit	ShadowCaster	vertex	INSTANCING_ON
+Universal Render Pipeline/Particles/Lit	DepthNormals	pixel	PROCEDURAL_INSTANCING_ON
+Universal Render Pipeline/Particles/Lit	DepthNormals	vertex	PROCEDURAL_INSTANCING_ON
+Universal Render Pipeline/Particles/Lit	ForwardLit	pixel	FOG_EXP PROCEDURAL_INSTANCING_ON _ADDITIONAL_LIGHT_SHADOWS _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE _REFLECTION_PROBE_ATLAS _REFLECTION_PROBE_BLENDING _REFLECTION_PROBE_BOX_PROJECTION _SCREEN_SPACE_OCCLUSION _SHADOWS_SOFT
+Universal Render Pipeline/Particles/Lit	ForwardLit	vertex	FOG_EXP PROCEDURAL_INSTANCING_ON _CLUSTER_LIGHT_LOOP _MAIN_LIGHT_SHADOWS_CASCADE

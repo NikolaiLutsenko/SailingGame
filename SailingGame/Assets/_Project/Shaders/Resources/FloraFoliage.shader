@@ -83,9 +83,10 @@ Shader "SailingGame/Foliage"
     // the distance of its foot — x, 1/width comes in, z, 1/width goes out (IslandFlora); all 0: no fade
     float4 _FloraFade;
     float3 _FloraReach;   // #351 (IslandFlora.Reach): how many times farther a big plant changes at most, x to the lighter mesh, y to the picture; z m between the two
+    float3 _FloraEye;   // the camera, no farther from where the list of plants was gathered than that list is good for (IslandFlora, #382)
     half2 FloraFade(float3 foot, float size)
     {
-        float2 d = distance(foot, _WorldSpaceCameraPos) / clamp(size, 1.0, lerp(_FloraReach.yy, _FloraReach.xx, step(_FloraFade.xz, _FloraReach.zz)));   // a bigger tree changes further off (IslandFlora.Gather: the same)
+        float2 d = distance(foot, _FloraEye) / clamp(size, 1.0, lerp(_FloraReach.yy, _FloraReach.xx, step(_FloraFade.xz, _FloraReach.zz)));   // a bigger tree changes further off (IslandFlora.Gather: the same)
         // every plant changes at its own distance within the band and quickly: the pixel pattern shows on a few at a time,
         // not on the whole wood. A smooth hash: the mesh's and the impostor's foot differ by a rounding
         float h = frac(dot(foot.xz, float2(0.1370, 0.0713)) + _SeaFrom.z) * (1.0 - 0.15);

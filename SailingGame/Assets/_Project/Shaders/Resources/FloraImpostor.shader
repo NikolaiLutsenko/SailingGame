@@ -22,12 +22,6 @@ Shader "Hidden/SailingGame/FloraImpostor"
         float4 _ImpTint[40];   // FloraImpostors.Tint, MaxSlices
         float4 _ImpParams;
         float _ImpOneFrom;                          // #295 (FloraImpostors.OneFrameFrom): beyond, m, the one nearest view
-        int _ImpFirst;          // World/FarBranches: the first of its places
-        float4 _ImpFar;         // xyz: what they are counted from, w how far a slope may turn to the eye (a cosine) and still have them; all 0 for the plants of the terrain
-        float _ImpGrow;
-        float4 _FarHole;   // LandMelt.hlsl
-        float4 _WoodsFar;   // IslandGround.hlsl: zw the ship
-        float4 _WoodsSwap;   // IslandFlora: x the trees' end, m from the ship, y 1 / the way they go over, z the trees' strip past the terrain's edge, m
         float _ImpDebug;                            // 1: colour unlit, 2: normal (world), 3: N·L (FloraImpostors: -impostorDebug)                          // x: grid (frames a side), y: frame size, px, z: cut-out, w: deepest mip
         TEXTURE2D_ARRAY(_ImpAlbedo); SAMPLER(sampler_ImpAlbedo);
         TEXTURE2D_ARRAY(_ImpNormal);
@@ -71,9 +65,10 @@ Shader "Hidden/SailingGame/FloraImpostor"
     // the distance of its foot — x, 1/width comes in, z, 1/width goes out (IslandFlora); all 0: no fade
     float4 _FloraFade;
     float3 _FloraReach;   // #351 (IslandFlora.Reach): how many times farther a big plant changes at most, x to the lighter mesh, y to the picture; z m between the two
+    float3 _FloraEye;   // the camera, no farther from where the list of plants was gathered than that list is good for (IslandFlora, #382)
     half2 FloraFade(float3 foot, float size)
     {
-        float2 d = distance(foot, _WorldSpaceCameraPos) / clamp(size, 1.0, lerp(_FloraReach.yy, _FloraReach.xx, step(_FloraFade.xz, _FloraReach.zz)));   // a bigger tree changes further off (IslandFlora.Gather: the same)
+        float2 d = distance(foot, _FloraEye) / clamp(size, 1.0, lerp(_FloraReach.yy, _FloraReach.xx, step(_FloraFade.xz, _FloraReach.zz)));   // a bigger tree changes further off (IslandFlora.Gather: the same)
         // every plant changes at its own distance within the band and quickly: the pixel pattern shows on a few at a time,
         // not on the whole wood. A smooth hash: the mesh's and the impostor's foot differ by a rounding
         float h = frac(dot(foot.xz, float2(0.1370, 0.0713)) + _SeaFrom.z) * (1.0 - 0.15);
@@ -155,30 +150,7 @@ Shader "Hidden/SailingGame/FloraImpostor"
             Varyings o = (Varyings)0;
             const float2 corners[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
             float2 c = corners[vid % 6];
-            iid += (uint)_ImpFirst;
             float4 a = _ImpInst[iid * 2], b = _ImpInst[iid * 2 + 1];
-            [branch] if (_ImpFar.w > 0.0)
-            {
-                // a branch on a far island (#358): its foot under the woods' top, the Earth's curve as the model's
-                a.xyz += _ImpFar.xyz;
-                a.w *= _ImpGrow;
-                float2 off = a.xz - _WorldSpaceCameraPos.xz, rim = abs(a.xz - _FarHole.xy);
-                a.y -= 0.45 * a.w + dot(off, off) / 12720000.0;
-                // only on the edge a slope is seen by, where they stand out (the user: cheaper; the rest is the woods' picture with its grain)
-                float3 lean = float3(b.y, 0, b.w);   // FarBranches: the slope's normal; b.x the slice and the yaw
-                lean.y = sqrt(saturate(1.0 - dot(lean, lean)));
-                float turned = dot(lean, normalize(_WorldSpaceCameraPos - a.xyz));
-                float edge = smoothstep(-0.25, -0.1, turned) * (1.0 - smoothstep(_ImpFar.w, _ImpFar.w + 0.1, turned));
-                [branch] if (edge <= 0.0) { o.positionCS = float4(2, 2, 2, 1); return o; }
-                b.y = floor(b.x / 8.0); b.x -= b.y * 8.0; b.w = 0.0;
-                // the share of the patches with trees here, by the ship's distance and past the terrain's edge; the branch has what
-                // the trees leave of its patch (IslandFlora.SwapDice, SwapTrees: the same rule), b.z the patch's dice
-                float way = distance(a.xz, _WoodsFar.zw);
-                float trees = saturate((_WoodsSwap.x - way) * _WoodsSwap.y) * saturate((_WoodsSwap.z - max(rim.x, rim.y) + _FarHole.z) / 500.0);
-                b.z = min(1.0 - saturate((1.25 * trees - b.z) * 4.0), saturate((20000.0 - 5000.0 * b.z - way) / 500.0));
-                b.z = min(b.z, edge);
-                if (b.z <= 0.0) { o.positionCS = float4(2, 2, 2, 1); return o; }
-            }
             uint slice = (uint)b.y;
             float4 bd = _ImpBounds[slice];
             float cy = cos(b.x), sy = sin(b.x), s = a.w;

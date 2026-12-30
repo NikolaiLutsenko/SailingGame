@@ -1512,7 +1512,6 @@ namespace SailingGame.Core
             Far("farIslesModelsOff", v => SailingGame.World.FarIslands.SweepNoModels = v);
             Far("farIslesWoodsOld", v => (SailingGame.World.IslandFlora.WoodsFrom, SailingGame.World.IslandFlora.WoodsFull) = v ? (5500f, 4500f) : (6000f, 3000f));   // #358: the trees' end as it was
             Far("farIslesEdgeOff", v => SailingGame.World.FarIslands.SweepNoEdge = v);
-            Far("farIslesBranchesOff", v => SailingGame.World.FarBranches.SweepHidden = v);
             Far("farIslesMirrorOff", v => SailingGame.World.FarIslands.SweepNoMirror = v);
             Far("farIslesFlipUnread", v => SailingGame.World.FarIslands.SweepFlipUnread = v);   // drawn, but the sea does not read it
             Far("farIslesShoalsOff", v => SailingGame.World.FarIslands.SweepNoShoals = v);

@@ -243,7 +243,7 @@ namespace SailingGame.World
 
         readonly Vector4[] tints = NoTints();
         static Vector4[] NoTints() { var t = new Vector4[MaxSlices]; for (int i = 0; i < MaxSlices; i++) t[i] = Vector4.one; return t; }
-        /// <summary>The pictures for a drawing with places of its own (FarBranches).</summary>
+        /// <summary>The pictures, for a drawing.</summary>
         internal void Wear(MaterialPropertyBlock p)
         {
             p.SetTexture("_ImpAlbedo", albedo);
@@ -253,13 +253,6 @@ namespace SailingGame.World
             p.SetVectorArray("_ImpTint", tints);
             p.SetVector("_ImpParams", new Vector4(Grid, frame, Cutout, deepestMip));
             p.SetFloat("_ImpOneFrom", OneFrameFrom);
-        }
-
-        internal void DrawFar(MaterialPropertyBlock own, Bounds box, int shown)
-        {
-            own.SetVectorArray("_ImpTint", tints);
-            var rp = new RenderParams(draw) { worldBounds = box, shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, matProps = own };
-            Graphics.RenderPrimitives(rp, MeshTopology.Triangles, 6, shown);
         }
 
         /// <summary>#333: a slice's colour × this (linear).</summary>

@@ -25,6 +25,7 @@ namespace SailingGame.World
         Task warming, farther;
         WorldData aheadOf;
         string aheadKey;
+        bool[] wooded;   // those whose trees have been seen to
         volatile bool[] stored;   // the islands that have a file, or cannot; null: being looked at
 
         /// <summary>On the career's map, once a frame: no window is there, all the islands are far ones.</summary>
@@ -32,7 +33,7 @@ namespace SailingGame.World
         {
             if (voyage != null) return;   // Warm does it
             if (aheadOf != world || aheadKey == null) aheadKey = MapKey(settings, heightmapResolution, alphamapResolution, seabedBlur, Flora != null && !NoFlora ? Flora.Capture() : (IslandFlora.Settings?)null);
-            MakeAhead(world, settings, aheadKey, PlacesDir, x, z, PlaceBusy, 0f);
+            MakeAhead(world, settings, aheadKey, PlacesDir, x, z, PlaceBusy, 0f, null);
         }
 
         /// <summary>The far islands as with a window round this place of the world, or this one: for the stand (IslandStandCapture).</summary>
@@ -41,7 +42,7 @@ namespace SailingGame.World
             var v = voyage;
             var place = at is Vector3 p ? WorldTerrain.PlaceAtSea(v.world, p.x, p.z, v.st) : v.place;
             var shown = Map;
-            return FarIslands.Ahead(v.world, place, v.st, Task.CompletedTask, () => shown, i => IslandOf(v.world, i, v.st, v.key, v.dir), i => HasIsland(v.world, i, v.key, v.dir), nearCores);
+            return FarIslands.Ahead(v.world, place, v.st, Task.CompletedTask, () => shown, i => IslandOf(v.world, i, v.st, v.key, v.dir), i => HasIsland(v.world, i, v.key, v.dir), WoodsOf(v.world, v.st, v.fs, v.key, v.dir), nearCores);
         }
 
         /// <summary>On a voyage, once a frame.</summary>
@@ -49,13 +50,13 @@ namespace SailingGame.World
         {
             if (voyage.key == null) return;
             var v = voyage;
-            MakeAhead(v.world, v.st, v.key, v.dir, (float)(v.zeroX + sailor.position.x), (float)(v.zeroZ + sailor.position.z), bringing != null, WarmWithin, Vector2.ClampMagnitude(pace * CourseFor, CourseMost));
+            MakeAhead(v.world, v.st, v.key, v.dir, (float)(v.zeroX + sailor.position.x), (float)(v.zeroZ + sailor.position.z), bringing != null, WarmWithin, v.fs, Vector2.ClampMagnitude(pace * CourseFor, CourseMost));
         }
 
         /// <summary>Worker: the map of a square made by <see cref="StartPlace"/>.</summary>
         internal static MapData MapOf(Task made) => (made as Task<Built>)?.Result?.map;
 
-        void MakeAhead(WorldData world, MapGenSettings st, string key, string dir, float x, float z, bool busy, float near, Vector2 course = default)
+        void MakeAhead(WorldData world, MapGenSettings st, string key, string dir, float x, float z, bool busy, float near, IslandFlora.Settings? plants, Vector2 course = default)
         {
             if (key == null) return;
             bool hers = warming != null && !warming.IsCompleted, theirs = farther != null && !farther.IsCompleted;
@@ -70,6 +71,7 @@ namespace SailingGame.World
                 aheadOf = world;
                 aheadKey = key;
                 stored = null;
+                wooded = new bool[world.islands.Count];
                 farther = IdleCores.Run(() =>
                 {
                     var has = new bool[world.islands.Count];
@@ -86,21 +88,27 @@ namespace SailingGame.World
             float best = float.MaxValue;
             for (int i = 0; i < done.Length; i++)
             {
-                if (done[i]) continue;
-                left++;
+                if (done[i] && (wooded[i] || plants == null)) continue;
+                if (!done[i]) left++;
                 var p = world.islands[i];
                 // from her way ahead, the sooner she is there the nearer (#358: at 60 m/s those abeam were made first and those ahead came as rough models)
                 var off = new Vector2(p.x - x, p.z - z);
                 float along = course.sqrMagnitude > 1f ? Mathf.Clamp01(Vector2.Dot(off, course) / course.sqrMagnitude) : 0f;
                 float d = (off - course * along).magnitude + CourseCost * along * course.magnitude - p.radius;
+                if (done[i] && d >= near) continue;   // the farther ones' trees are not wanted yet
                 if (d < best) { best = d; next = i; }
             }
             if (next < 0) return;
             if (best < near)
             {
                 if (hers) return;
-                done[next] = true;
-                warming = IdleCores.Quietly(() => { Make(next); return true; }, nearCores);
+                done[next] = wooded[next] = true;
+                warming = IdleCores.Quietly(() =>
+                {
+                    Make(next);
+                    if (plants != null && !File.Exists(WoodsFile(world, next, key, dir))) { WoodsOf(world, st, plants, key, dir)(next); TrimPlaces(dir); }
+                    return true;
+                }, nearCores);
             }
             else if (!hers && !theirs && !busy)
             {

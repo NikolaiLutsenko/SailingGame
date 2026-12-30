@@ -16,17 +16,13 @@ namespace SailingGame.World
             public int* ringOf;
             public int rings;
             public int start, end, drawn, proto, slice;
-            public int plant, single, bush, strip;   // 0 or 1; strip: 0 the woods past the terrain, 1 those going under the new window
+            public int plant, single, bush;   // 0 or 1
             public Vector3 offset, eye, toSun;
             public Vector4 side0, side1, side2, side3;
             public Vector2 focus;
             public float woodsFrom, woodsFull;
-            public Vector2 newMiddle;
-            public float newFrom, newHalf, grownNow, shownHalf;
-            public Vector2 middle;    // of the window, scene xz
             public Vector3 lod;       // lodDist
             public float castTo, spare, boxR, boxY, tall, phase, flex, most;
-            public float* sunk;       // by prototype: how deep a tree past the terrain stands in the ground
             public int* slices;
 
             public Vector4* cpu, cast;
@@ -57,12 +53,8 @@ namespace SailingGame.World
                 return (top - w.eye.y) / d < w.slope[ring * Azimuths + Mathf.Min(Azimuths - 1, (int)(a * (Azimuths / (2f * Mathf.PI))))];
             }
 
-            /// <summary>How much of the wood stands at a place of the scene, 0…1 (as WoodsPictured, IslandGround.hlsl).</summary>
-            static float Grown(in Work w, float x, float z) => w.newFrom <= 0f ? 1f
-                : Mathf.Clamp01((w.grownNow - (Mathf.Max(Mathf.Abs(x - w.newMiddle.x), Mathf.Abs(z - w.newMiddle.y)) - w.newHalf)) / GrowSoft);
-
             /// <summary>#295, #333: is this far plant kept, and how much of it is seen; the same ones for any camera at that distance.</summary>
-            static bool FarKeep(in Work w, uint index, float dist, float x, float z, bool bush, byte ridge, float grown, out float seen)
+            static bool FarKeep(in Work w, ushort order, float dist, float x, float z, bool bush, byte ridge, out float seen)
             {
                 seen = 1f;
                 if (dist <= (bush ? BushFadeFrom : ThinFrom)) return true;
@@ -75,12 +67,8 @@ namespace SailingGame.World
                     if (off >= w.woodsFrom) return false;
                     if (off > w.woodsFull) keep *= Left((w.woodsFrom - off) / (w.woodsFrom - w.woodsFull), ridge);   // WoodsFromAbove.hlsl (WoodsGone) has the same
                 }
-                if (bush) grown = 1f;
-                if (keep >= 1f && grown >= 1f) return true;
-                uint h = KeepHash(index);
-                if (keep < 1f) seen = Mathf.Clamp01((1.25f * keep - (h & 0xFFFF) * (1f / 65536f)) * 4f);
-                // the wave over the new land shows the wood as thick as it is so far off, in an order of its own: the two are not one change
-                if (grown < 1f) seen = Mathf.Min(seen, Mathf.Clamp01((1.25f * grown - (h >> 16) * (1f / 65536f)) * 4f));
+                if (keep >= 1f) return true;
+                seen = Mathf.Clamp01((1.25f * keep - order * (1f / 65536f)) * 4f);
                 return seen > 0f;
             }
 
@@ -135,7 +123,7 @@ namespace SailingGame.World
                     bool sure = h > 0.01f && h < 0.99f;
                     float inAt = sure ? h * 0.85f : 0f, outAt = sure ? h * 0.85f + 0.15f : 1f;
                     float midAt = (bush ? BushMidFrom : MidFrom) - MidHalf, farAt = FarFrom - FarHalf;
-                    if (de >= farAt + 2f * FarHalf * inAt - spareFar && d < w.lod.z && FarKeep(w, it.id, d, x, z, bush, it.ridge, Grown(w, x, z), out float seen))
+                    if (de >= farAt + 2f * FarHalf * inAt - spareFar && d < w.lod.z && FarKeep(w, it.order, d, x, z, bush, it.ridge, out float seen))
                         Picture(ref w, x, it.y, z, size, it.yaw, w.slice, w.flex, seen);
                     int bare = deep ? 1 : 0;
                     if (!one && dm < midAt + 2f * MidHalf * outAt + spareMid) w.codes[w.codeCount++] = q * 8 + bare;
@@ -153,7 +141,7 @@ namespace SailingGame.World
                     ref var it = ref w.items[q];
                     if (it.share > w.drawn || w.single != 0 && w.inner[q] != 0) continue;   // single: the bushes deep in the wood are gone here
                     float x = it.x + w.offset.x, z = it.z + w.offset.z, dx = x - w.eye.x, dz = z - w.eye.z;
-                    bool kept = FarKeep(w, it.id, Mathf.Sqrt(dx * dx + dz * dz), x, z, bush, it.ridge, Grown(w, x, z), out float seen);
+                    bool kept = FarKeep(w, it.order, Mathf.Sqrt(dx * dx + dz * dz), x, z, bush, it.ridge, out float seen);
                     if (!kept) continue;
                     float size = it.scale * SizeOf(it.id, w.proto);
                     if (BehindHill(w, x, it.y + w.tall * size, z)) continue;
@@ -168,22 +156,14 @@ namespace SailingGame.World
                 for (int q = w.start; q < w.end; q++)
                 {
                     ref var it = ref w.items[q];
-                    if (KeepDice(it.id) > w.most) break;   // the rest of the patch have greater ones
+                    if (it.order * (1f / 65536f) > w.most) break;   // the rest of the patch come after it
                     if (it.share > w.drawn) continue;
-                    float stands = 1f;
-                    if (w.strip != 0)
-                    {
-                        if (Mathf.Max(Mathf.Abs(it.x - w.middle.x), Mathf.Abs(it.z - w.middle.y)) > w.shownHalf) continue;   // the present strip has it
-                        stands = 1f - Grown(w, it.x, it.z);
-                    }
                     float dx = it.x - w.eye.x, dy = it.y - w.eye.y, dz = it.z - w.eye.z, d2 = dx * dx + dy * dy + dz * dz;
                     if (d2 > w.lod.z * w.lod.z || !InView(w, new Vector3(it.x, it.y + 6f, it.z), 15f, Vector3.zero)) continue;
-                    if (!FarKeep(w, it.id, Mathf.Sqrt(d2), it.x, it.z, false, it.ridge, stands, out float seen)) continue;
-                    // set into the ground by its bare trunk: they stand apart, and from afar a trunk is thinner than a pixel —
-                    // the crown was left floating in the sky. Thinned without growing: no closed canopy to keep here
+                    if (!FarKeep(w, it.order, Mathf.Sqrt(d2), it.x, it.z, false, it.ridge, out float seen)) continue;
                     float size = it.scale * SizeOf(it.id, it.proto);
                     int slice = w.slices[it.proto];
-                    Picture(ref w, it.x, it.y - w.sunk[it.proto] * size, it.z, size, it.yaw, slice, WindFlex(it.proto), seen);
+                    Picture(ref w, it.x, it.y, it.z, size, it.yaw, slice, WindFlex(it.proto), seen);
                 }
             }
 
@@ -204,7 +184,6 @@ namespace SailingGame.World
         }
 
         int[] codes = new int[4096];
-        readonly float[] sunkBy = new float[ProtoCount];
 
         enum Way { Near, Far, Beyond }
 
@@ -218,13 +197,13 @@ namespace SailingGame.World
             w.count = to != null ? to.count : 0; w.castCount = to != null ? to.castCount : 0; w.codeCount = 0;
             fixed (Instance* pItems = items)
             fixed (bool* pInner = inner)
-            fixed (float* pSlope = hills ? horizon.slope : null, pSunk = sunkBy)
+            fixed (float* pSlope = hills ? horizon.slope : null)
             fixed (int* pRing = hills ? horizon.ringOf : null, pCodes = codes, pSlices = impSlice)
             fixed (Vector4* pCpu = to?.cpu, pCast = to?.cast)
             fixed (ushort* pBand = to?.band)
             {
                 w.items = pItems; w.inner = (byte*)pInner; w.slope = pSlope; w.ringOf = pRing; w.rings = hills ? horizon.ringOf.Length : 0;
-                w.sunk = pSunk; w.slices = pSlices; w.codes = pCodes; w.cpu = pCpu; w.cast = pCast; w.band = pBand;
+                w.slices = pSlices; w.codes = pCodes; w.cpu = pCpu; w.cast = pCast; w.band = pBand;
                 if (way == Way.Near) Fast.Near(ref w); else if (way == Way.Far) Fast.Far(ref w); else Fast.Beyond(ref w);
             }
             if (to != null) (to.count, to.castCount) = (w.count, w.castCount);

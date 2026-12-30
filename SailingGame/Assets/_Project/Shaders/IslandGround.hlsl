@@ -30,13 +30,9 @@ struct Varyings
 #endif
 #include "WoodsFromAbove.hlsl"
 float _WoodsPicture;       // global: 1 — no trees by the player's settings, their picture instead (IslandMap)
-float4 _WoodsNew;          // global: on the land that has just come the picture till its trees are up: xy the middle of the land before, z half its side (0: none has come), w how far past it they are, m
-float _WoodsNewSoft;
 half WoodsPictured(float2 xzWS)
 {
-    float2 off = abs(xzWS - _WoodsNew.xy);
-    half bare = _WoodsNew.z > 0.0 ? (half)saturate(1.0 - (_WoodsNew.w - (max(off.x, off.y) - _WoodsNew.z)) * _WoodsNewSoft) : 0.0h;
-    return max(max((half)_WoodsPicture, bare), (half)smoothstep(0.0, 1.0, saturate((distance(xzWS, _WoodsFar.zw) - _WoodsFar.x) * _WoodsFar.y)));
+    return max((half)_WoodsPicture, (half)smoothstep(0.0, 1.0, saturate((distance(xzWS, _WoodsFar.zw) - _WoodsFar.x) * _WoodsFar.y)));
 }
 float _WoodsThin;          // global: the share of the trees left out by the player's settings (IslandFlora): the crowns' cover is of them all
 

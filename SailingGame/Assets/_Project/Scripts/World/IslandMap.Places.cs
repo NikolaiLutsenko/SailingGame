@@ -22,7 +22,7 @@ namespace SailingGame.World
         /// <summary>The heights' range in the world's windows, m: one for all, or the same land would have other numbers in each.</summary>
         const float WorldLow = -80f, WorldHigh = 920f;
 
-        public const long PlacesLimit = 2L << 30, IslandsLimit = 1L << 30, TilesLimit = 3L << 30;   // the user's: 6 GB in all. A window ≈ 35 MB, an island ≈ 1 MB (368 in a world)
+        public const long PlacesLimit = 3L << 29, IslandsLimit = 1L << 30, TilesLimit = 3L << 30, WoodsLimit = 1L << 29;   // the user's: 6 GB in all. A window ≈ 35 MB, an island ≈ 1 MB (368 in a world), its trees up to 40
 
         /// <summary>The files' folder, one for all the copies of the game on the machine. First asked on the main thread (StartPlace).</summary>
         static string PlacesDir => placesDir ??= Path.GetFullPath(Path.Combine(Application.persistentDataPath, "Career", "Places"));   // whole: compared with the files' own (PlaceUsed)
@@ -46,7 +46,7 @@ namespace SailingGame.World
             takeNext = true;
             placeNext = place;
             voyageNext = new Voyage { world = world, place = place, st = st, hr = hr, ar = ar, blur = blur, fs = fs, key = key, dir = dir };
-            FarIslands.Prepare(world, place, st, pending, i => IslandOf(world, i, st, key, dir), i => HasIsland(world, i, key, dir));
+            FarIslands.Prepare(world, place, st, pending, i => IslandOf(world, i, st, key, dir), i => HasIsland(world, i, key, dir), WoodsOf(world, st, fs, key, dir));
             Built Make() => BuildPlace(world, place, st, hr, ar, blur, fs, p, key, dir, channel, district, ports);
         }
 
@@ -193,6 +193,9 @@ namespace SailingGame.World
             }
         }
 
+        static Func<int, IslandWoods.Grove> WoodsOf(WorldData world, MapGenSettings st, IslandFlora.Settings? fs, string key, string dir) =>
+            fs.HasValue ? i => IslandWoods.Of(world, i, st, fs.Value, WoodsFile(world, i, key, dir), () => IslandOf(world, i, st, key, dir)) : (Func<int, IslandWoods.Grove>)null;
+
         static Built BuildPlace(WorldData world, WorldPlace place, MapGenSettings st, int hr, int ar, int blur, IslandFlora.Settings? fs,
                                 BuildProgress p, string key, string dir, HarborChannel? channel = null, HarborDistrict district = null,
                                 List<Port> ports = null, Dictionary<int, HarborDistrict> known = null)
@@ -276,7 +279,7 @@ namespace SailingGame.World
                         Debug.LogError("[Quay] the approach does not reach naturally deep water");
                 }
                 return map;
-            }, grade, kept);
+            }, grade, fs.HasValue ? () => IslandWoods.Within(WorldTerrain.IslandsIn(world, place, st), mx, mz, WoodsOf(world, st, fs, key, dir)) : (Func<List<IslandFlora.Instance>>)null, kept);
             if (districts.Count > 0) built.harbors = districts.ToArray();
             if (store != null)
             {
@@ -318,6 +321,8 @@ namespace SailingGame.World
 
         static string IslandFile(WorldData world, int index, string key, string dir) =>
             key != null ? Path.Combine(dir, $"island_{CodeTag}_{HashOf(key, world, new List<int> { index }, ""):x16}.map") : null;
+
+        static string WoodsFile(WorldData world, int index, string key, string dir) => IslandFile(world, index, key, dir) is string f ? Path.Combine(dir, "woods_" + Path.GetFileName(f).Substring("island_".Length)) : null;
 
         static bool HasIsland(WorldData world, int index, string key, string dir) => key != null && File.Exists(IslandFile(world, index, key, dir));
 
@@ -400,6 +405,7 @@ namespace SailingGame.World
             TrimPlaces(dir, "place_", PlacesLimit);
             TrimPlaces(dir, "island_", IslandsLimit);
             TrimPlaces(dir, "tiles_", TilesLimit);
+            TrimPlaces(dir, "woods_", WoodsLimit);
         }
 
         /// <summary>Drops files of one kind until they take at most <paramref name="limit"/> bytes: another version's first

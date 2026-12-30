@@ -443,7 +443,7 @@ namespace SailingGame.World
                 Reuse.Give(ref b.alpha);
                 return made;
             }, cores);
-            var far = FarIslands.Ahead(v.world, place, v.st, making, () => making.Result.b.map, i => IslandOf(v.world, i, v.st, v.key, v.dir), i => HasIsland(v.world, i, v.key, v.dir), cores);
+            var far = FarIslands.Ahead(v.world, place, v.st, making, () => making.Result.b.map, i => IslandOf(v.world, i, v.st, v.key, v.dir), i => HasIsland(v.world, i, v.key, v.dir), WoodsOf(v.world, v.st, v.fs, v.key, v.dir), cores);
             this.making = making;
             while (!making.IsCompleted) yield return Wait;
             var w = coming = making.Result;   // a failure is thrown here
@@ -505,10 +505,9 @@ namespace SailingGame.World
             yield return Wait;   // the change has a frame of its own
 
             var swap = Stopwatch.StartNew();
-            Vector3 before = Offset;
             float edgeWas = toEdge - Far(Here);
             coming = null;   // it is the shown one from here on
-            float half = Map.size * 0.5f - WorldTerrain.RimWidth(v.st), side = TileSide(Map);
+            float side = TileSide(Map);
             Wear(w);
             v.place = place;
             going = false;
@@ -527,7 +526,6 @@ namespace SailingGame.World
             if (surf != null) PutSurf(surf.Result, Vector3.zero);
             GroundBake.Moved(Map.size, Corner, w.ground);
             LandShade.Moved();
-            if (Flora != null) Flora.Grow(new Vector2(before.x, before.z), half);
             far?.Show(MeltTime(EdgeOf(Here), makes));
             w.far = null;
             // this frame's rocks were handed over before the change (Update), by the old window's zero: with the new one they were all gone for a

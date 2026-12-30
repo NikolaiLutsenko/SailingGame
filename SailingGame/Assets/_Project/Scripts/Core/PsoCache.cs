@@ -57,6 +57,12 @@ namespace SailingGame.Core
             // Capture programs requested by the game, without the automatic PSO warm-up adding its own.
             if (!Has("-tracePso")) return;
 #endif
+            if (Has("-shaderLog"))
+            {
+                GraphicsSettings.logWhenShaderIsCompiled = true;
+                Debug.Log("[Shaders] each variant is written to the log as it is first drawn; no warm-up");
+                if (!Has("-tracePso")) return;   // the warm-up would add its own
+            }
             var go = new GameObject("PSO Cache");
             DontDestroyOnLoad(go);
             instance = go.AddComponent<PsoCache>();

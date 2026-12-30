@@ -1372,9 +1372,20 @@ namespace SailingGame.World
         /// Set by the arena, which draws nothing (MECHANICS.md M20.2).</summary>
         public static bool NoFlora;
 
+        /// <summary>#382: the trees of a map, whatever is seen of them (IslandWoods).</summary>
+        internal static IslandFlora.Instance[] TreesOf(MapData map, IslandFlora.Settings plants)
+        {
+            ulong seed = (ulong)map.seed;
+            var rockKind = IslandFlora.RockKindMap(map);
+            BareStackTops(map, seed);
+            var d = IslandFlora.Scatter(map, plants, rockKind, new TerrainDetail(map, rockKind), IslandFlora.ScreeMap(map), IslandFlora.ChannelMap(map), VolcanoBare(map, seed));
+            return System.Array.FindAll(d.items, it => it.proto < IslandFlora.BushBase);
+        }
+
         static Built Build(int seed, MapGenSettings s, int hr, int ar, int seabedBlur, IslandFlora.Settings? flora, BuildProgress p = null,
                            System.Func<MapData> make = null,
                            System.Action<MapData, float[,], float, float> grade = null,   // make null: a battle map of the seed
+                           System.Func<List<IslandFlora.Instance>> trees = null,   // #382, there: the islands' own (IslandWoods)
                            WorldTiles.Window kept = null)   // #375, in the career's world: the tiles made before, and where the new ones' plants go
         {
             var t = Stopwatch.StartNew();
@@ -1504,7 +1515,7 @@ namespace SailingGame.World
             p.Step("Ліс і камені", 0.77f);
             var grid = WaterMap(map);
             MapGenTimes.Mark("waterMap");
-            if (flora.HasValue) b.flora = IslandFlora.Scatter(map, flora.Value, rockKind, detail, scree, channel, VolcanoBare(map, (ulong)seed), kept);
+            if (flora.HasValue) b.flora = IslandFlora.Scatter(map, flora.Value, rockKind, detail, scree, channel, VolcanoBare(map, (ulong)seed), kept, trees?.Invoke());
             MapGenTimes.Mark("flora");
             b.control = PackControl(b.alpha);
             if (kept != null) WorldTiles.LaySoil(kept, b.control, ar);

@@ -256,7 +256,6 @@ namespace SailingGame.World
         /// (half as many twigs, each grown, was refused by the user: the crowns changed visibly at 100 and 200 m).</remarks>
         public static Mesh Scanned(string name, int lod, Vector3 stretch)
         {
-            // a lighter level stays readable: branches are cut out of it (FarBranches.Cut), then IslandFlora frees the copy
             var file = Resources.Load<TextAsset>("Trees/" + name);
             if (file == null) return null;
             var b = new Builder();

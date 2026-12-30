@@ -80,52 +80,6 @@ namespace SailingGame.MapGen
             public bool Inside(Hole hole) =>
                 !All && Math.Max(Math.Abs(x - hole.x), Math.Abs(z - hole.z)) + radius < hole.half;
 
-            /// <summary>The side of a block of <see cref="Groves"/>, m; the usual way between two of them.</summary>
-            public const float GroveBlock = 800f, GroveStep = 7f;
-
-            /// <summary>The woods as big branches, each for a few trees (#358; World/FarBranches), about the island's middle: x, the
-            /// model's surface, z, the size (1: usual) and the slope's normal, x and z, each. In blocks, in each in a random order: any first part of it stands evenly.</summary>
-            /// <param name="starts">where each block begins in the list, and its end</param>
-            public float[] Groves(out List<int> starts)
-            {
-                starts = new List<int>();
-                var list = new List<float>();
-                if (thick == null) { starts.Add(0); return Array.Empty<float>(); }
-                int a0 = (int)Math.Floor(x0 / GroveBlock), a1 = (int)Math.Floor((x0 + (res - 1) * cell) / GroveBlock), b0 = (int)Math.Floor(z0 / GroveBlock), b1 = (int)Math.Floor((z0 + (res - 1) * cell) / GroveBlock);
-                int across = (int)(GroveBlock / GroveStep);
-                float step = GroveBlock / across;
-                var block = new List<(uint order, float x, float y, float z, float size)>();
-                for (int b = b0; b <= b1; b++)
-                    for (int a = a0; a <= a1; a++)
-                    {
-                        block.Clear();
-                        for (int n = 0; n < across * across; n++)
-                        {
-                            ulong hash = MapHash.Hash(0x358UL, ((ulong)(uint)a << 32) | (uint)b, (ulong)(uint)n);
-                            float u = (hash & 0xFFFF) / 65535f, w = ((hash >> 16) & 0xFFFF) / 65535f, c = ((hash >> 32) & 0xFF) / 255f, s = ((hash >> 40) & 0xFF) / 255f;
-                            float px = a * GroveBlock + (n % across + u) * step, pz = b * GroveBlock + (n / across + w) * step, top = At(px, pz);
-                            if (top < 4f) continue;
-                            int q = (int)((pz - z0) / cell + 0.5f) * res + (int)((px - x0) / cell + 0.5f);
-                            // rock, sand, meadow and ash have none, a thin wood has few and small ones
-                            float woods = 1f - (rock[q] + sand[q] + grass[q]) / 255f;
-                            float stands = Math.Min(1f, thick[q]) * MapMath.Smoothstep(0.1f, 0.6f, woods) + 0.3f * grass[q] / 255f;   // lone trees on a meadow
-                            if (ash != null) stands *= 1f - ash[q];
-                            if (c >= stands) continue;
-                            block.Add(((uint)(hash >> 32) * 2654435761u, px - x, top, pz - z, (0.7f + 0.6f * s) * (0.75f + 0.25f * Math.Min(1.4f, thick[q]))));
-                        }
-                        if (block.Count == 0) continue;
-                        block.Sort((p, q) => p.order.CompareTo(q.order));
-                        starts.Add(list.Count / 6);
-                        foreach (var g in block)
-                        {
-                            float e = (At(g.x + x + 20f, g.z + z) - At(g.x + x - 20f, g.z + z)) / 40f, n = (At(g.x + x, g.z + z + 20f) - At(g.x + x, g.z + z - 20f)) / 40f, l = MathF.Sqrt(1f + e * e + n * n);
-                            list.Add(g.x); list.Add(g.y); list.Add(g.z); list.Add(g.size); list.Add(-e / l); list.Add(-n / l);
-                        }
-                    }
-                starts.Add(list.Count / 6);
-                return list.ToArray();
-            }
-
             /// <summary>The whole island as triangles about its middle: x, y, z and normal x, y, z per vertex, its cover
             /// (rock, sand, grass, the light left in the valleys), how wet it is with the highest ground round it, m, and the noise its woods stand by, and the indices.</summary>
             public void Model(out float[] vertices, out byte[] cover, out float[] moist, out int[] indices)
@@ -387,47 +341,9 @@ namespace SailingGame.MapGen
             }
         }
 
-        /// <summary>A tree past the hole's rim: world x, z, the ground there, m, and where it grows (0 woods, 1 grass, 2 sand).</summary>
-        public struct FringeTree { public float x, z, y, thick; public byte on, ridge; public uint dice; }
         /// <summary>The terrain's own islands get models too, for a comparison with their trees (FarIslands: -voyageFarOver).</summary>
         public static bool All;
         static readonly float SteepFrom = MapMath.Smoothstep(1f, 1.9f, 1.3f);
-        internal const float FringeWide = 4000f;   // #358: the window ends 3.7–5 km from the ship, the trees stand to 7–8 (IslandFlora.WoodsFrom)
-        const float FringeStep = 8f;
-
-        /// <summary>The terrain's trees going on past its edge, over the models: which of them are drawn goes by the way from the ship, as on the
-        /// terrain. None past the strip's end.</summary>
-        public List<FringeTree> Fringe(Hole hole)
-        {
-            var list = new List<FringeTree>();
-            foreach (var isle in isles.Values)
-            {
-                if (isle.From(hole) > FringeWide || isle.Inside(hole)) continue;
-                float wide = (isle.res - 1) * isle.cell, reach = hole.half + FringeWide;
-                int i0 = (int)Math.Ceiling(Math.Max(isle.x0, hole.x - reach) / FringeStep), i1 = (int)(Math.Min(isle.x0 + wide, hole.x + reach) / FringeStep);
-                int j0 = (int)Math.Ceiling(Math.Max(isle.z0, hole.z - reach) / FringeStep), j1 = (int)(Math.Min(isle.z0 + wide, hole.z + reach) / FringeStep);
-                for (int j = j0; j < j1; j++)
-                    for (int i = i0; i < i1; i++)
-                    {
-                        float past = Math.Max(Math.Abs(i * FringeStep - hole.x), Math.Abs(j * FringeStep - hole.z)) - hole.half;
-                        if (past < 8f || past > FringeWide) continue;
-                        ulong hash = MapHash.Hash(0x307UL, ((ulong)(uint)i << 32) | (uint)j);
-                        float a = (hash & 0xFFFF) / 65535f, b = ((hash >> 16) & 0xFFFF) / 65535f, c = ((hash >> 32) & 0xFFFF) / 65535f;
-                        float keep = Math.Min(1f, (FringeWide - past) / 500f);
-                        if (c > keep) continue;
-                        float x = (i + a) * FringeStep, z = (j + b) * FringeStep, h = isle.At(x, z);
-                        if (h < 1.5f) continue;
-                        int q = (int)((z - isle.z0) / isle.cell + 0.5f) * isle.res + (int)((x - isle.x0) / isle.cell + 0.5f);
-                        if (isle.rock[q] > 128) continue;
-                        byte on = isle.sand[q] > 128 ? (byte)2 : isle.grass[q] > 115 ? (byte)1 : (byte)0;
-                        if (c > keep * (on == 0 ? 1f : on == 1 ? 0.25f : 0.1f)) continue;
-                        if (on == 0) h -= Crowns * MapMath.Smoothstep(2f, 8f, h);
-                        list.Add(new FringeTree { x = x, z = z, y = h, thick = isle.thick != null ? isle.thick[q] : 1f, on = on, dice = (uint)(hash >> 40), ridge = World.IslandFlora.RidgeAt(isle.At, x, z) });
-                    }
-            }
-            return list;
-        }
-
         /// <summary>The map of the land that has models: texels a side, its side, m (about the hole's middle).</summary>
         public const int LandSize = 1024;
         public static float LandSide(Hole hole) => 2f * (hole.half + NearReach);

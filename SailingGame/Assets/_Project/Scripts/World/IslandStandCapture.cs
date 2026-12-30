@@ -62,9 +62,9 @@ namespace SailingGame.World
                 foreach (float km in ways)
                 {
                     Land(map, true);
-                    (IslandFlora.WoodsFrom, IslandFlora.WoodsFull, FarBranches.SweepHidden) = (1e6f, 9e5f, true);
+                    (IslandFlora.WoodsFrom, IslandFlora.WoodsFull) = (1e6f, 9e5f);
                     yield return Shot(km, "full");
-                    (IslandFlora.WoodsFrom, IslandFlora.WoodsFull, FarBranches.SweepHidden) = (woods.x, woods.y, true);
+                    (IslandFlora.WoodsFrom, IslandFlora.WoodsFull) = (woods.x, woods.y);
                 }
                 yield return Far(map, null, true);
                 foreach (float km in ways)
@@ -103,7 +103,6 @@ namespace SailingGame.World
                     float N(int k) => f.Length > k ? float.Parse(f[k], Inv) : 0f;
                     if (f[0] == "km") { ways.Clear(); for (int k = 1; k < f.Length; k++) ways.Add(N(k)); }
                     else if (f[0] == "material") FarIslands.Tune(f[1], new Vector4(N(2), N(3), N(4), N(5)));
-                    else if (f[0] == "branches") (FarBranches.Wide, FarBranches.Thick, FarBranches.Most, FarBranches.Edge) = (N(1), N(2), Mathf.Max(N(3), 1f), N(4));
                     else if (f[0] == "time")   // of Data/Weather/Times
                     {
                         sel.time = IslandViewCapture.Find(weather.database.times, f[1]) ?? sel.time;
