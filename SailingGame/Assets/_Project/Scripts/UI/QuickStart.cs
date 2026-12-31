@@ -48,6 +48,7 @@ namespace SailingGame.UI
             /// <summary>Each side's ensign: a Nation's number, −1 — every ship her own.</summary>
             public int flagMine = -1, flagFoes = -1;
             public bool mixed;
+            public bool arcadeSailing;
         }
 
         /// <summary>One ship of a side: her type (the title), the bot's level, and whether the player sails her himself.</summary>
@@ -490,6 +491,7 @@ namespace SailingGame.UI
             {
                 var t = battle.player.transform;
                 b.x = t.position.x; b.z = t.position.z; b.yaw = t.eulerAngles.y;
+                b.arcadeSailing = battle.player.TryGetComponent<Ship.ShipHelmControl>(out var helm) && helm.ArcadeSailing;
             }
             var list = new List<CaptainEntry>();
             foreach (var ai in battle.Captained()) list.Add(new CaptainEntry { ship = ai.name, captain = ai.Captain.ToJson() });
@@ -515,6 +517,7 @@ namespace SailingGame.UI
                 mode = $"{b.mine.Length} на {b.foes.Length}" + (b.mine[0].human ? "" : ", глядач") + (b.mixed ? ", впереміш" : "");
             if (b.mode == (int)BattleManager.BattleMode.TargetPractice && b.mine != null && b.foes != null)
                 mode += $" {b.mine.Length} на {b.foes.Length}";
+            if (b.arcadeSailing) mode += ", аркадний";
             var parts = new List<string> { $"{ShortShip(b.player)} — {ShortShip(b.enemy)}", mode };
             if (db != null)
             {

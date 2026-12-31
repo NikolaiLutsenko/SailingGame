@@ -344,7 +344,7 @@ namespace SailingGame.Ship
             ApplyWindHeel(wind, bow);
             float speed = Vector3.Dot(rb.linearVelocity, bow);
             if (sails != null && sails.HoldAback && !CanGoAstern) sails.HoldAback = false;
-            bool byKind = ByKind;   // #386: the player's ship; the others' sails are one lump with an upwind floor (M7.2)
+            bool byKind = ByKind;
             targetSpeed = SpeedUnderSail(wind, bow, byKind);
 
             // --- Keel: kills sideways drift, so after a turn the ship goes where the bow points
@@ -579,8 +579,11 @@ namespace SailingGame.Ship
         /// <summary>The menu ship uses the original polar so she keeps forward drive through a turn (M11.8).</summary>
         internal bool ShowcaseSailing { get; set; }
 
+        /// <summary>The player uses the bots' forward drive and low-speed rudder for this quick battle (M7.2, M7.3).</summary>
+        internal bool ArcadeSailing { get; set; }
+
         /// <summary>Simulator sailing: thrust by sail kind and rudder authority from her actual way (M7.2, M7.3).</summary>
-        bool ByKind => !ShowcaseSailing && sails != null && sails.ByKind;
+        bool ByKind => !ShowcaseSailing && !ArcadeSailing && sails != null && sails.ByKind;
 
         float SpeedUnderSail(WindSystem wind, Vector3 bow, bool byKind)
         {
@@ -599,7 +602,7 @@ namespace SailingGame.Ship
             sails?.StartUnderWay();
             Vector3 bow = Bow;
             // The menu's helm can still be attached until the battle has finished setting up.
-            targetSpeed = SpeedUnderSail(WindSystem.Instance, bow, sails != null && sails.ByKind);
+            targetSpeed = SpeedUnderSail(WindSystem.Instance, bow, !ArcadeSailing && sails != null && sails.ByKind);
             helmOrder = rudder = 0f;
             rb.angularVelocity = Vector3.zero;
             rb.linearVelocity = bow * Mathf.Max(targetSpeed, 0f);

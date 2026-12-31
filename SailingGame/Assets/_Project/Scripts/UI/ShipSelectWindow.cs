@@ -139,6 +139,7 @@ namespace SailingGame.UI
         bool mixed;
         /// <summary>Target practice: both fleets are stationary except for the player.</summary>
         bool practice;
+        bool arcadeSailing;
         float listScroll;
         /// <summary>The AI copies of each ship type that battles take: the scene's two, then copies made here when a battle needs more.</summary>
         readonly Dictionary<int, List<ShipAI>> pool = new Dictionary<int, List<ShipAI>>();
@@ -166,7 +167,7 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ layout (unscaled; the whole window scales to fit the screen)
 
-        const float W = 1120f, Pad = 24f, MapW = 340f, LabelW = 180f, RowH = 34f, PanelH = 300f, Gap = 16f;
+        const float W = 1120f, Pad = 24f, MapW = 340f, LabelW = 180f, RowH = 34f, PanelH = 340f, Gap = 16f;
         const float DialR = 84f, CenterR = 0.56f;
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.97f);
         static readonly Color PanelBack = new Color(0.10f, 0.11f, 0.14f, 1f);
@@ -485,7 +486,7 @@ namespace SailingGame.UI
                 player = PlayerTitle, enemy = EnemyTitle,
                 mode = (int)(practice && teams[0][0].human ? BattleManager.BattleMode.TargetPractice : BattleManager.BattleMode.Fleet),
                 difficulty = battle.difficultyIndex,
-                flagMine = flags[0], flagFoes = flags[1], mixed = mixed,
+                flagMine = flags[0], flagFoes = flags[1], mixed = mixed, arcadeSailing = arcadeSailing,
                 biome = biome != null ? biome.name : null,
                 time = dials.time != null ? dials.time.name : null,
                 state = dials.state != null ? dials.state.name : null,
@@ -541,6 +542,7 @@ namespace SailingGame.UI
             flags[1] = request.flagFoes;
             mixed = request.mixed;
             practice = drill;
+            arcadeSailing = request.arcadeSailing;
             EnsureSides();
             battle.difficultyIndex = Mathf.Clamp(request.difficulty, 0, Mathf.Max(0, battle.difficulties.Length - 1));
 
@@ -585,6 +587,8 @@ namespace SailingGame.UI
                 mode == BattleManager.BattleMode.TwoVsTwo && allies.Count != 1) return false;
 
             battle.player = ship;
+            if (mine[0].human && ship.TryGetComponent<ShipHelmControl>(out var helm))
+                helm.ArcadeSailing = arcadeSailing;
             battle.enemies = enemies.ToArray();
             battle.allies = allies.ToArray();
             battle.ally = mode == BattleManager.BattleMode.TwoVsTwo ? allies[0] : null;
@@ -717,7 +721,7 @@ namespace SailingGame.UI
             public QuickStart.Row[] mine, foes;
             public string[] mineCaptains, foeCaptains;
             public int flagMine = -1, flagFoes = -1;
-            public bool mixed, practice;
+            public bool mixed, practice, arcadeSailing;
         }
 
         /// <summary>A -capture* or arena run: the choice is neither read nor written.</summary>
@@ -733,7 +737,7 @@ namespace SailingGame.UI
                 difficulty = battle != null ? battle.difficultyIndex : -1,
                 mine = Rows(teams[0]), foes = Rows(teams[1]),
                 mineCaptains = CaptainFiles(teams[0]), foeCaptains = CaptainFiles(teams[1]),
-                flagMine = flags[0], flagFoes = flags[1], mixed = mixed, practice = practice,
+                flagMine = flags[0], flagFoes = flags[1], mixed = mixed, practice = practice, arcadeSailing = arcadeSailing,
                 time = dials.time != null ? dials.time.name : null, state = dials.state != null ? dials.state.name : null,
                 clouds = dials.cloudsChoice != null ? dials.cloudsChoice.name : null,
                 kind = dials.kind.HasValue ? (int)dials.kind.Value : -1,
@@ -754,6 +758,7 @@ namespace SailingGame.UI
             try { c = JsonUtility.FromJson<Choice>(PlayerPrefs.GetString(ChoiceKey)); }
             catch (System.Exception e) { Debug.LogWarning("[Ships] the last choice unread: " + e.Message); return; }
             if (c == null) return;
+            arcadeSailing = c.arcadeSailing;
             if (battle != null && battle.difficulties != null && c.difficulty >= 0 && c.difficulty < battle.difficulties.Length)
                 battle.difficultyIndex = c.difficulty;
             bool sides = c.mine != null && c.foes != null && c.mine.Length > 0 && c.foes.Length > 0;
@@ -1358,7 +1363,7 @@ namespace SailingGame.UI
         void BattlePanel(Rect panel)
         {
             GUI.Label(new Rect(panel.x + 14, panel.y + 6, panel.width, 28), "Бій", head);
-            // The sides are the lists above (#214); here only how they start, and target practice
+            // The sides are the lists above (#214); here their start and the player's sailing model.
             EnsureSides();
             bool drill = practice && teams[0][0].human;
             float bw = (panel.width - 28 - 8) / 2f;
@@ -1375,6 +1380,11 @@ namespace SailingGame.UI
             if (startFailed) modeNote = "Не вдалося почати бій із цими налаштуваннями. Спробуй інший сід або розстановку.";
             if (!teams[0][0].human) modeNote += " Твоїм кораблем керує бот — бій дивишся збоку.";
             GUI.Label(new Rect(panel.x + 14, panel.y + 122, panel.width - 28, 60), modeNote, note);
+
+            GUI.enabled = was && teams[0][0].human;
+            if (PadNav.Button(new Rect(panel.x + 14, panel.yMax - 148, bw, 34), "Аркадний", arcadeSailing ? smallChosen : small)) arcadeSailing = true;
+            if (PadNav.Button(new Rect(panel.x + 14 + bw + 8, panel.yMax - 148, bw, 34), "Симуляторний", !arcadeSailing ? smallChosen : small)) arcadeSailing = false;
+            GUI.enabled = was;
 
             bool ready = MapReady && !seedDirty;
             was = GUI.enabled;
