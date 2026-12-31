@@ -1198,6 +1198,8 @@ namespace SailingGame.AI
 
         void Update()
         {
+            // Keep the initial sail order until the player can act too (#394).
+            if (BattleManager.Loading && BattleManager.LoadingMode == BattleManager.BattleMode.Fleet) return;
             using var perf = SailingGame.Core.PerfTimer.Measure("AI");
             lastUpdateTime = Time.time;
             using (var p0 = SailingGame.Core.PerfTimer.Measure("AI.Watch")) WatchEnemy(Time.deltaTime);

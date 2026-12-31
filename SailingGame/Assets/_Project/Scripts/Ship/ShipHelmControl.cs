@@ -345,9 +345,7 @@ namespace SailingGame.Ship
             float speed = Vector3.Dot(rb.linearVelocity, bow);
             if (sails != null && sails.HoldAback && !CanGoAstern) sails.HoldAback = false;
             bool byKind = ByKind;   // #386: the player's ship; the others' sails are one lump with an upwind floor (M7.2)
-            targetSpeed = wind != null ? (byKind ? DriveByKind(wind.TrueWindAngle(bow), wind.Speed, sails.BraceOff, sails.HeldOff) : PolarSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailSet * (sails != null ? sails.TrimFactor : 1f)) * (damage != null ? damage.SailPower : 1f) *
-                          Mathf.Lerp(speedWithRaggedSails, 1f, Canvas) *
-                          (crew != null ? crew.SpeedFactor : 1f) * ShoalSpeedFactor * IceSpeedFactor : 0f;
+            targetSpeed = SpeedUnderSail(wind, bow, byKind);
 
             // --- Keel: kills sideways drift, so after a turn the ship goes where the bow points
             // #164 (M8.13): against her speed through the water — less the waves' own flow under her (was: the world)
@@ -580,6 +578,28 @@ namespace SailingGame.Ship
 
         /// <summary>#386: her sails draw by kind and nothing drives her head to wind (the player's ship, M7.2).</summary>
         bool ByKind => sails != null && sails.ByKind;
+
+        float SpeedUnderSail(WindSystem wind, Vector3 bow, bool byKind)
+        {
+            if (wind == null) return 0f;
+            float twa = wind.TrueWindAngle(bow);
+            float sailSpeed = byKind
+                ? DriveByKind(twa, wind.Speed, sails.BraceOff, sails.HeldOff)
+                : PolarSpeed(twa, wind.Speed) * SailSet * (sails != null ? sails.TrimFactor : 1f);
+            return sailSpeed * (damage != null ? damage.SailPower : 1f) * Mathf.Lerp(speedWithRaggedSails, 1f, Canvas)
+                * (crew != null ? crew.SpeedFactor : 1f) * ShoalSpeedFactor * IceSpeedFactor;
+        }
+
+        /// <summary>After placement and repair, give the ship the way she would have on this course under cruising canvas.</summary>
+        internal void StartUnderWay()
+        {
+            sails?.StartUnderWay();
+            Vector3 bow = Bow;
+            targetSpeed = SpeedUnderSail(WindSystem.Instance, bow, ByKind);
+            helmOrder = rudder = 0f;
+            rb.angularVelocity = Vector3.zero;
+            rb.linearVelocity = bow * Mathf.Max(targetSpeed, 0f);
+        }
 
         /// <summary>
         /// The speed her canvas would settle at, m/s, negative = astern (M7.2). Each kind pushes with its share of the canvas ×

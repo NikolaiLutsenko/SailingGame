@@ -214,6 +214,7 @@ namespace SailingGame.Ship
         bool[] sprit;        // a square whose yard is not braced: the bowsprit's
         bool byKind;
         int fullTier = TierCount;
+        int cruisingTier = 2;
 
         void SortSteps()
         {
@@ -236,7 +237,11 @@ namespace SailingGame.Ship
             for (int i = 0; i < n; i++) has[sailStep[i] = sails[i].kind != SailKind.Square ? 1 : sprit[i] ? Groups : 1 + sailTier[i]] = true;
             var step = new int[Groups + 1];
             fullTier = 0;
-            for (int g = 1; g <= Groups; g++) if (has[g]) step[g] = ++fullTier;
+            for (int g = 1; g <= Groups; g++)
+            {
+                if (has[g]) step[g] = ++fullTier;
+                if (g == 3) cruisingTier = fullTier;   // fore-and-aft, upper and middle squares
+            }
             for (int i = 0; i < n; i++) sailStep[i] = step[sailStep[i]];
         }
         float[] sailOut, sailArea, uvOut;
@@ -1795,6 +1800,25 @@ namespace SailingGame.Ship
             UpdateDeployedShare();
         }
 
+        /// <summary>Start the battle already under cruising canvas, with the yards set for this tack.</summary>
+        internal void StartUnderWay()
+        {
+            EnsureTiers();
+            ResetRigForBattle();
+            SetNow(byKind ? cruisingTier : 2);
+            TrimSlack = 0f;
+            brace = 0f;   // the previous tack must not influence the initial trim
+            UpdateWind(true);
+            windFromScratch = false;
+            TurnYards(float.PositiveInfinity);
+            if (meshes != null)
+            {
+                SnapBelly();
+                UpdateVisuals(SailingGame.Core.BattleRng.Time);
+                FinishShapes();
+            }
+        }
+
         /// <summary>The tier the ship starts a battle with (<see cref="startLevel"/>).</summary>
         public int StartTier => Mathf.RoundToInt(Mathf.Clamp01(startLevel) * FullTier);
 
@@ -1804,11 +1828,12 @@ namespace SailingGame.Ship
         /// </summary>
         public void ResetToStart()
         {
-            EnsureTiers();
-            Tier = StartTier;
-            for (int i = 0; i < sails.Length; i++) { sailOut[i] = Tier >= sailStep[i] ? 1f : 0f; uvOut[i] = -1f; }
-            SyncShown();
-            UpdateDeployedShare();
+            SetNow(StartTier);
+            ResetRigForBattle();
+        }
+
+        void ResetRigForBattle()
+        {
             Handling = false;
             HoldAback = false;
             // Nothing of the last battle (issue 96): the canvas is shaped anew, the smoothed wind (fill, brace — up to

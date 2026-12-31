@@ -632,6 +632,7 @@ namespace SailingGame.UI
             if (remember)
             {
                 var kept = QuickStart.Capture(battle, PlayerTitle, EnemyTitle, request.startSeed, request.spotSeed);
+                if (mode == BattleManager.BattleMode.Fleet) kept.yaw = request.yaw;   // mixed positions use the original frame
                 FillSides(kept);
                 QuickStart.Remember(kept);
             }
@@ -1369,8 +1370,8 @@ namespace SailingGame.UI
             if (PadNav.Button(new Rect(panel.x + 14, panel.y + 80, panel.width - 28, 34), "Стрільби", drill ? smallChosen : small)) practice = !drill;
             GUI.enabled = was;
             string modeNote = drill ? "Союзники ліворуч, вороги праворуч під усіма вітрилами. Крок між кораблями 100 м, ближче ті, хто вище в списку."
-                : mixed ? "Кораблі обох команд розкидані навколо тебе, кожен на своєму курсі."
-                : "Вороги разом за ~550 м, союзники поруч із тобою.";
+                : mixed ? "Кораблі розкидані навколо тебе й одразу йдуть під вітрилами."
+                : "Команди йдуть назустріч на різних галсах. Між найближчими противниками 1,3–1,5 км.";
             if (startFailed) modeNote = "Не вдалося почати бій із цими налаштуваннями. Спробуй інший сід або розстановку.";
             if (!teams[0][0].human) modeNote += " Твоїм кораблем керує бот — бій дивишся збоку.";
             GUI.Label(new Rect(panel.x + 14, panel.y + 122, panel.width - 28, 60), modeNote, note);
