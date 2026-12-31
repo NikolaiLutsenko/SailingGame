@@ -370,6 +370,7 @@ namespace SailingGame.Combat
             modeNow = AimAssist.Mode;
             ResetShapes(sea);
             hasCandidate = hadCandidate = hasDeckPoint = false;
+            wasExternalLooking = holdAfterOrbit = false;
             pressing = dragShown = false;
             singleFire = false;
             nextAuto = float.PositiveInfinity;
@@ -453,7 +454,7 @@ namespace SailingGame.Combat
         void Update()
         {
             hasCandidate = false;
-            cam = Camera.main;   // (hadCandidate: kept while the camera looks round)
+            cam = Camera.main;
             if (cam == null || cannons == null) return;
             if (shipCamera == null) shipCamera = cam.GetComponent<SailingGame.CameraControl.ShipCamera>();
             float sea = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
@@ -461,6 +462,7 @@ namespace SailingGame.Combat
             // The order goes on whatever the view: re-laid for a new lock or another shot (not mid-broadside), and the
             // locked point is the side's aim (convergence, M5.6, sees it ride with the ship)
             bool onDeck = shipCamera != null && shipCamera.Mode == SailingGame.CameraControl.CameraMode.Aim;
+            bool looking = shipCamera != null && shipCamera.IsLooking;
             EnsureArrays();
             if (modeNow != AimAssist.Mode) SwitchMode(sea);
             // The cone stays until the broadside's last ball is down: when the last gun has fired, its flight to the water
@@ -493,6 +495,7 @@ namespace SailingGame.Combat
                 HideCursor(false);
                 DeckLock(false);
                 deckView = false;
+                wasExternalLooking = holdAfterOrbit = false;
                 return;
             }
             using var perf = PerfTimer.Measure("GunLaying");
@@ -532,6 +535,9 @@ namespace SailingGame.Combat
                 }
                 deckView = onDeck;
             }
+            bool externalMouse = !onDeck && gp == null && !windows && !WindowOpen() && Application.isFocused &&
+                                 Keyboard.current?.altKey.isPressed != true;
+            ResumeExternalAim(mouse, externalMouse, looking, ref pos, sea);
             bool free;
             Vector2 deckDelta = Vector2.zero;
             if (onDeck)
@@ -565,10 +571,11 @@ namespace SailingGame.Combat
                 // The system cursor hidden while RMB is held and inside a side's fan (the aim marks are the cursor); shown over
                 // the UI, outside the fans and out of battle (user 2026-12-14). Hysteresis at the fan's edge: hidden once the
                 // whole cross of CursorEdgePixels round the cursor is in, shown once none of it is
-                bool inFan;
-                using (PerfTimer.Measure("GunLaying.Fan")) inFan = cursorHidden ? InFanAny(pos, sea) : InFanAll(pos, sea);
-                cursorInFan = inFan;
-                HideCursor(free && ((pressing && mouse.rightButton.isPressed) || inFan));
+                if (!looking)
+                {
+                    using (PerfTimer.Measure("GunLaying.Fan")) cursorInFan = cursorHidden ? InFanAny(pos, sea) : InFanAll(pos, sea);
+                    HideCursor(free && ((pressing && mouse.rightButton.isPressed) || cursorInFan));
+                }
             }
 
             // Ctrl + wheel steps the arcade width; in simulation, the bare wheel sets height.
@@ -594,8 +601,6 @@ namespace SailingGame.Combat
                 if (SailingGame.Core.PadInput.Take(gp.dpad.down)) setHeight = Mathf.Clamp(setHeight - HeightStep, 0f, MaxAimHeight);
             }
 
-            // The point on the water under the cursor (held while the camera looks round: it stays where it was)
-            bool looking = shipCamera != null && shipCamera.IsLooking;
             if (onDeck)
             {
                 // Freeze before the camera's first frame of a wheel-button hold.
@@ -603,7 +608,11 @@ namespace SailingGame.Combat
                 bool move = free && !looking && !(pressing && mouse.rightButton.isPressed);
                 hasCandidate = DeckPoint(move ? deckDelta : Vector2.zero, !looking, sea);
             }
-            else if (looking) hasCandidate = hadCandidate;
+            else if (looking || holdAfterOrbit)
+            {
+                hasCandidate = hadCandidate;
+                if (hasCandidate) candidate = World(HoldInFan(candSide, orbitAnchor), sea);
+            }
             else if (gp != null) hasCandidate = PadPoint(free ? padStick : Vector2.zero, sea);
             else if (CursorWater(pos, sea, out Vector3 water))
             {
@@ -617,11 +626,12 @@ namespace SailingGame.Combat
                     candidate.y = sea;
                 }
             }
-            hadCandidate = hasCandidate;
             // Over the UI the cursor is the UI's: no aim, though a fan lies under it (user 2026-12-24)
             if (!free && !onDeck && gp == null && !looking) hasCandidate = false;
+            hadCandidate = hasCandidate;
             if (hasCandidate)
             {
+                if (onDeck || (!looking && !holdAfterOrbit)) orbitAnchor = ToShip(candidate);
                 if (Arcade) setHeight = ArcadeHeight(cannons.LoadedAmmo(candSide));
                 SolveReach(sea);
                 if (Arcade && free && !looking && gp != null && SailingGame.Core.PadInput.Take(gp.rightStickButton))
@@ -679,6 +689,47 @@ namespace SailingGame.Combat
         }
 
         bool hadCandidate;
+        Vector3 orbitAnchor;   // the last aim in ship coordinates, held on the same side while the camera looks round
+        bool wasExternalLooking, holdAfterOrbit;
+        Vector2 resumeFrom, resumeAt;
+
+        void ResumeExternalAim(Mouse mouse, bool externalMouse, bool looking, ref Vector2 pos, float sea)
+        {
+            bool ended = externalMouse && wasExternalLooking && !looking && hadCandidate;
+            wasExternalLooking = externalMouse && looking;
+            if (!externalMouse || looking) holdAfterOrbit = false;
+            if (ended)
+            {
+                Vector3 point = World(HoldInFan(candSide, orbitAnchor), sea);
+                resumeFrom = pos;
+                resumeAt = AimCursorOnScreen(point);
+                mouse.WarpCursorPosition(resumeAt);
+                holdAfterOrbit = true;
+            }
+            if (!holdAfterOrbit) return;
+
+            // Input System may still report the old position until it processes the warp. Neither position is mouse input.
+            if ((pos - resumeAt).sqrMagnitude <= 2f) resumeFrom = resumeAt;
+            else if ((pos - resumeFrom).sqrMagnitude > 2f) { holdAfterOrbit = false; return; }
+            pos = resumeAt;
+        }
+
+        Vector2 AimCursorOnScreen(Vector3 point)
+        {
+            Vector3 screen = cam.WorldToScreenPoint(point);
+            Rect bounds = cam.pixelRect;
+            if (screen.z <= 0.001f)
+            {
+                Vector3 view = cam.transform.InverseTransformPoint(point);
+                Vector2 direction = new Vector2(view.x / cam.aspect, view.y);
+                float edge = Mathf.Max(Mathf.Abs(direction.x), Mathf.Abs(direction.y));
+                if (edge < 0.001f) direction = Vector2.down;
+                else direction /= edge;
+                screen = bounds.center + Vector2.Scale(direction, bounds.size * 0.5f);
+            }
+            return new Vector2(Mathf.Clamp(screen.x, bounds.xMin, bounds.xMax - 1f),
+                               Mathf.Clamp(screen.y, bounds.yMin, bounds.yMax - 1f));
+        }
 
         // ------------------------------------------------------------------ the pad's aim (#155, M10.9)
         const float PadDead = 0.15f;          // the right stick's dead zone

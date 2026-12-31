@@ -67,7 +67,7 @@ namespace SailingGame.CameraControl
 
         /// <summary>The orbit over to look out on a side (+1 the ship's +x one): the pad's wheel (#155), gliding.</summary>
         public void FreeSide(float side) => free.LookSide(side);
-        /// <summary>The wheel button is held: the mouse looks round (aiming should hold still meanwhile).</summary>
+        /// <summary>The mouse is controlling the view, by a wheel-button hold or toggle.</summary>
         public bool IsLooking => input.Looking;
 
         static readonly string[] ModeNames = System.Enum.GetNames(typeof(CameraMode));
