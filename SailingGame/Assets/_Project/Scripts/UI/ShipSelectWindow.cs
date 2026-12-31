@@ -20,7 +20,7 @@ namespace SailingGame.UI
     /// opens it again (a new battle). Swaps the player's ship for the camera and the battle;
     /// enemies and the ally come from the chosen type's AI copies. See MECHANICS.md → M11.3, M17.4, M19.4.
     /// </summary>
-    public class ShipSelectWindow : MonoBehaviour
+    public partial class ShipSelectWindow : MonoBehaviour
     {
         [System.Serializable]
         public class Entry
@@ -173,7 +173,7 @@ namespace SailingGame.UI
         static readonly Color PanelBack = new Color(0.10f, 0.11f, 0.14f, 1f);
         static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
 
-        GUIStyle title, head, sub, text, note, noteLine, noteCenter, button, chosen, go, small, smallChosen, dialLabel, dialGold, dialCenter, dialCenterGold,
+        GUIStyle title, head, sub, text, note, noteLine, noteGold, noteCenter, button, chosen, go, small, smallChosen, dialLabel, dialGold, dialCenter, dialCenterGold,
             dialLeft, field, rowButton, rowChosen, popupRow, popupRowOn, popupRowNote, textCenter, headCenter;
 
         // ------------------------------------------------------------------ drop-downs
@@ -227,6 +227,8 @@ namespace SailingGame.UI
             else if (SettingsWindow.IsOpen) { if (PadInput.Cancel()) SettingsWindow.Close(); }
             else if (CaptainBuilderWindow.IsOpen) { if (PadInput.Cancel()) CaptainBuilderWindow.Close(); }
             else if (drop != Drop.None) { if (PadInput.Cancel()) drop = Drop.None; }
+            else if (namingMap != null && (enter || PadInput.Cancel())) { if (enter) CommitName(); else CancelName(); }
+            else if (mapsOpen && !enter && PadInput.Cancel()) CloseMaps();
             else if (enter) { if (seedFocused) commitSeedNow = true; else Apply(); }
             // the pad's R2 (#167): «В бій!» — with no list open and no other window over this one
             else if (PadInput.UsingPad && PadInput.Pad != null && PadInput.Take(PadInput.Pad.rightTrigger)) Apply();
@@ -264,6 +266,13 @@ namespace SailingGame.UI
             if (IslandMap.Instance != null)
             {
                 var wdb = WeatherSystem.Instance != null ? WeatherSystem.Instance.database : null;
+                var own = MapHistory.Default;   // the list's top map to begin with (#393): the biome goes with it
+                if (own.HasValue && wdb != null && wdb.Biome != null && !wdb.Biome.openSea && !IslandMap.Instance.NextOpenSea)
+                {
+                    IslandMap.Instance.EnsureNext();
+                    if (IslandMap.Instance.NextSeed == own.Value.seed && IslandMap.Instance.NextIce == own.Value.ice)
+                        FitMapBiome(own.Value.ice, MapHistory.Find(own.Value.seed, own.Value.ice)?.biome);
+                }
                 if (wdb != null && wdb.Biome != null)
                     IslandMap.Instance.ChooseNextBiome(wdb.Biome.openSea, IsNorth(wdb.Biome));
                 else IslandMap.Instance.EnsureNext();
@@ -272,6 +281,7 @@ namespace SailingGame.UI
 
         void Close()
         {
+            CloseMaps();
             IsOpen = false;
             drop = Drop.None;
             SailingGame.Core.GameTime.Release(this);
@@ -611,6 +621,8 @@ namespace SailingGame.UI
             }
             var islands = IslandMap.Instance;
             if (islands != null && !islands.NextOpenSea) islands.UseNext();
+            // the map's picture is the next map's only until the battle takes it (#393)
+            var picture = islands != null && !islands.NextOpenSea ? islands.NextMinimap : null;
             battle.startRng = new System.Random(request.startSeed);
             if (islands != null) islands.spotSeed = (ulong)(uint)request.spotSeed;
             battle.weatherSeed = request.weatherSeed;
@@ -639,6 +651,8 @@ namespace SailingGame.UI
                 if (mode == BattleManager.BattleMode.Fleet) kept.yaw = request.yaw;   // mixed positions use the original frame
                 FillSides(kept);
                 QuickStart.Remember(kept);
+                if (islands != null && islands.Map != null && !islands.OpenSea)
+                    MapHistory.Played(islands.lastSeed, islands.Map.ice != null, (int)islands.Map.theme, request.biome, picture);
             }
             return true;
         }
@@ -828,6 +842,8 @@ namespace SailingGame.UI
             popupRowOn = new GUIStyle(popupRow) { fontStyle = FontStyle.Bold };
             popupRowOn.normal.textColor = Gold;
             popupRowNote = new GUIStyle(noteLine) { alignment = TextAnchor.MiddleLeft };
+            noteGold = new GUIStyle(noteLine) { fontStyle = FontStyle.Bold };
+            noteGold.normal.textColor = Gold;
             noteCenter = new GUIStyle(noteLine) { alignment = TextAnchor.MiddleCenter };
             dialGold = new GUIStyle(dialLabel) { fontStyle = FontStyle.Bold };
             dialGold.normal.textColor = Gold;
@@ -1253,8 +1269,15 @@ namespace SailingGame.UI
                 }
             }
 
+            if (dropFocus && Event.current.type == EventType.Repaint) { GUI.FocusControl(null); dropFocus = false; }
+            float y = img.yMax + 10;
+            const float mapsW = SeedButtonW;
+            if (PadNav.Button(new Rect(r.xMax - mapsW, y, mapsW, 32), "Мапи", mapsOpen ? smallChosen : small)) ToggleMaps();
+            if (mapsOpen) MapList(img, islands);
+            if (mapsOpen) MapDefault(new Rect(r.x, y + 40f, r.width, 30f));   // not else: a map picked just now closes the list
             if (islands.NextOpenSea)
             {
+                if (mapsOpen) return;
                 // M21.1.1: the open sea — nothing to show and no seed to choose
                 Fill(img, new Color(0.07f, 0.19f, 0.28f, 1f));
                 GUI.Label(new Rect(img.x + 16, img.y, img.width - 32, img.height),
@@ -1277,8 +1300,28 @@ namespace SailingGame.UI
             bool ready = px != null && px == shownPixels;
             if (!seedDirty && !seedFocused && seedText != islands.NextSeed.ToString()) seedText = islands.NextSeed.ToString();
 
+            var known = ShownMap(islands);
+            if (known != null && known.Stale && islands.NextMinimap != null && islands.NextMap != null && Event.current.type == EventType.Repaint)
+            {
+                MapHistory.Redrawn(known.Key, (int)islands.NextMap.theme, islands.NextMinimap);
+                if (mapPictures.TryGetValue(known.Key, out var old)) { if (old != null) Destroy(old); mapPictures.Remove(known.Key); }
+                known = ShownMap(islands);
+            }
+            if (!mapsOpen) BigMap(img, islands, ready, known);
+            SeedRow(r, y, islands, known);
+        }
+
+        /// <summary>The map of the next battle, or how far it is made (over its kept picture, if it is one of the last maps).</summary>
+        void BigMap(Rect img, IslandMap islands, bool ready, MapHistory.Entry known)
+        {
             Fill(new Rect(img.x - 1, img.y - 1, img.width + 2, img.height + 2), new Color(0.55f, 0.48f, 0.32f, 1f));
-            if (minimap != null)
+            var kept = !ready && !islands.NextFailed && known != null && !known.Stale ? MapPicture(known.Key) : null;
+            if (kept != null)
+            {
+                GUI.DrawTexture(img, kept, ScaleMode.StretchToFill, false);
+                Fill(new Rect(img.x, img.yMax - 40f, img.width, 40f), new Color(0f, 0f, 0f, 0.6f));
+            }
+            else if (minimap != null)
             {
                 var back = GUI.color;
                 if (!ready) GUI.color = new Color(0.45f, 0.45f, 0.45f, 1f);
@@ -1289,11 +1332,11 @@ namespace SailingGame.UI
             if (!ready)
             {
                 SailingGame.MapGen.MapThreads.Hurry();   // the player looks at "Малюю мапу…": every core (issue 124)
-                GUI.Label(img, islands.NextFailed ? "Мапа не вийшла (див. Console)" : "Малюю мапу…", headCenter);
+                if (kept == null) GUI.Label(img, islands.NextFailed ? "Мапа не вийшла (див. Console)" : "Малюю мапу…", headCenter);
                 // M19.16 (the user: the map takes longer to make — show its stages): a small bar and the stage's name
                 if (!islands.NextFailed)
                 {
-                    var bar = new Rect(img.x + img.width * 0.15f, img.center.y + 22, img.width * 0.7f, 6);
+                    var bar = new Rect(img.x + img.width * 0.15f, kept != null ? img.yMax - 32f : img.center.y + 22, img.width * 0.7f, 6);
                     Fill(new Rect(bar.x - 1, bar.y - 1, bar.width + 2, bar.height + 2), new Color(0f, 0f, 0f, 0.55f));
                     Fill(new Rect(bar.x, bar.y, bar.width * Mathf.Clamp01(islands.NextProgress), bar.height), new Color(0.85f, 0.72f, 0.42f, 1f));
                     GUI.Label(new Rect(img.x, bar.yMax + 4, img.width, 20), islands.NextStage, noteCenter);
@@ -1308,12 +1351,17 @@ namespace SailingGame.UI
                 Fill(new Rect(img.x + 10, img.yMax - 14, bar, 3), new Color(1f, 1f, 1f, 0.85f));
                 GUI.Label(new Rect(img.x + 10, img.yMax - 34, 80, 20), barKm + " км", dialLeft);
             }
+        }
 
+        /// <summary>«Нова», «Копія» and «Мапи» are of one width, 6 apart, after the seed's field.</summary>
+        const float SeedFieldEnd = 154f, SeedButtonW = (MapW - SeedFieldEnd - 3f * 6f) / 3f;
+
+        void SeedRow(Rect r, float y, IslandMap islands, MapHistory.Entry known)
+        {
             // the seed: type or paste someone's seed; the dice — a new random map; copy — to share it
-            float y = img.yMax + 10;
-            GUI.Label(new Rect(r.x, y, 50, 32), "Seed", sub);
+            GUI.Label(new Rect(r.x, y, 40, 32), "Seed", sub);
             GUI.SetNextControlName("seed");
-            string typed = GUI.TextField(new Rect(r.x + 50, y, 150, 32), seedText, 11, field);
+            string typed = GUI.TextField(new Rect(r.x + 40, y, SeedFieldEnd - 40, 32), seedText, 11, field);
             if (typed != seedText)
             {
                 var clean = new System.Text.StringBuilder();
@@ -1329,21 +1377,24 @@ namespace SailingGame.UI
                 commitSeedNow = false;
                 CommitSeed();
             }
-            if (PadNav.Button(new Rect(r.x + 206, y, 60, 32), "Нова", small))
+            if (PadNav.Button(new Rect(r.x + SeedFieldEnd + 6, y, SeedButtonW, 32), "Нова", small))
             {
                 GUI.FocusControl(null);
                 seedDirty = false;
+                if (mapsOpen) CloseMaps();
                 islands.SetNextSeed(0);
             }
-            if (PadNav.Button(new Rect(r.x + 272, y, r.width - 272, 32), "Копія", small))
+            if (PadNav.Button(new Rect(r.x + SeedFieldEnd + 12 + SeedButtonW, y, SeedButtonW, 32), "Копія", small))
                 GUIUtility.systemCopyBuffer = islands.NextSeed.ToString();
+            if (mapsOpen) return;   // the list's own row is there
             y += 38;
             var map = islands.NextMap;
             string info = map != null && map.ice != null
                 ? $"Льодові поля: {map.ice.iceShare * 100f:F0}% мапи · айсбергів: {map.ice.bergs.Count} · проходів: {map.ice.passages}"
                 : map != null ? $"Тема: {ThemeName(map.theme)} · островів: {map.islands.Count} · генератор v{map.version}" : " ";
             GUI.Label(new Rect(r.x, y, r.width, 20), info, noteLine);
-            GUI.Label(new Rect(r.x, y + 20, r.width, 20), "Свій seed — встав у поле; «Копія» — щоб поділитись.", noteLine);
+            if (known != null && !string.IsNullOrEmpty(known.name)) GUI.Label(new Rect(r.x, y + 20, r.width, 20), "★ " + known.name, noteGold);
+            else GUI.Label(new Rect(r.x, y + 20, r.width, 20), "Свій seed — встав у поле; «Копія» — щоб поділитись.", noteLine);
         }
 
         /// <summary>The biome whose maps are ice (the asset's id: its file name).</summary>

@@ -199,7 +199,7 @@ namespace SailingGame.UI
             {
                 case Graphics: return (GameSettings.BuildQuality == GraphicsPresets.Free ? 16f : 3f) * step + rowH;   // #295: + the forest's density
                 case Audio: return rowH;
-                case Play: return 4f * (rowH + 46f);       // four rows with their hints
+                case Play: return 5f * (rowH + 46f);       // five rows with their hints
                 case ControlsTab: return 2f * step + Mathf.Max(GuideHeight(false, inner), GuideHeight(true, inner));
                 default: return Fixes(0f, 0f, inner, false);
             }
@@ -375,6 +375,14 @@ namespace SailingGame.UI
             GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.MinimapScale * 100f:F0}%", value);
             GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
                 "Мінімапа бою в правому верхньому куті.", hint);
+
+            // #393: the ★ maps of the new battle window whole on disk
+            row.y += rowH + 46f;
+            at = MapHistory.KeepFiles ? 1 : 0;
+            pick = Choice(row, "Зберігати обрані мапи на диск", OnOff, at);
+            if (pick != at) MapHistory.KeepFiles = pick == 1;
+            GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
+                "Мапи із зірочкою у вікні «Новий бій» відкриваються без генерації. До 90 МБ на мапу, разом до 900 МБ. Вимк — файли видаляються.", hint);
         }
 
         void DevTab(Rect row)
