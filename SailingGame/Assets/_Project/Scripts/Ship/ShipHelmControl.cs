@@ -42,7 +42,16 @@ namespace SailingGame.Ship
         /// <summary>The speed this ship makes at a true wind angle with full sail and no damage (the polar x her class).</summary>
         public float PolarSpeed(float trueWindAngle, float windSpeed) => polar.TargetSpeed(trueWindAngle, windSpeed) * ClassSpeed;
 
-        /// <summary>The same for a ship that has not woken (a prefab): the career map sails by it (MECHANICS.md M22.7).</summary>
+        /// <summary>How she sails with all her canvas, unhurt, for the career map (MECHANICS.md M22.7, #386): from her own sails and guns
+        /// as they are now, so a ship changed in the career sails so there too. Works on a ship that has not woken.</summary>
+        public SailLaw Law()
+        {
+            var curve = polar != null ? polar : SailPolar.CreateDefault();
+            var (foreAft, square, sprit) = GetComponent<ShipSails>().Rig();
+            return new SailLaw(curve, foreAft, square, sprit, AsleepClass, GetComponent<ShipHull>().Length);
+        }
+
+        /// <summary>The same for a ship that has not woken (a prefab): the scene's builder reckons her class's speed by it.</summary>
         public float AsleepPolarSpeed(float trueWindAngle, float windSpeed)
         {
             if (polar == null) polar = SailPolar.CreateDefault();
@@ -580,17 +589,11 @@ namespace SailingGame.Ship
         float DriveByKind(float twa, float windSpeed, float braceOff, float heldOff)
         {
             static float Sq(float v) => v * v;
-            float squareFrom = SailPolar.SquareFrom * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.SquareAngle);
             float trim = Mathf.Cos(braceOff * Mathf.Deg2Rad);
             // The yards kept against the wind (X): halfway between square and edge-on to it, cos² of half its angle
             float held = Mathf.Max(Mathf.Cos(heldOff * Mathf.Deg2Rad), 0f) * Sq(Mathf.Cos(twa * 0.5f * Mathf.Deg2Rad));
-            float ahead = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(squareFrom * 0.55f, squareFrom, twa));
-            float aback = Mathf.Max(ahead, Mathf.Max(-trim, held)) * SailingGame.Core.RealSea.AbackShare * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.SternWay);
-            float push =
-                sails.ForeAftSet * Sq(polar.ForeAftSpeed(twa, windSpeed, SailPolar.ForeAftFrom * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.ForeAftAngle))) +
-                sails.SquareSet * (Sq(polar.SquareSpeed(twa, windSpeed, squareFrom)) * Mathf.Pow(Mathf.Max(trim, 0f), 2f * sails.trimLossPower) - aback * Sq(polar.BestSpeed(windSpeed))) +
-                sails.SpritSet * Sq(polar.SpritSpeed(twa, windSpeed, SailPolar.SpritFrom * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.SpritAngle)));
-            return Mathf.Sign(push) * Mathf.Sqrt(Mathf.Abs(push)) * ClassSpeed;
+            return SailLaw.Speed(polar, sails.ForeAftSet, sails.SquareSet, sails.SpritSet, twa, windSpeed,
+                                 Mathf.Pow(Mathf.Max(trim, 0f), 2f * sails.trimLossPower), Mathf.Max(-trim, held)) * ClassSpeed;
         }
 
         /// <summary>The yards against the wind would push her astern here: the fore-and-aft sails do not outpull them (#386).</summary>

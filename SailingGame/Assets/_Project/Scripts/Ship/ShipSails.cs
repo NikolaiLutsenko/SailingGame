@@ -312,6 +312,18 @@ namespace SailingGame.Ship
             for (int i = 0; i < sails.Length; i++) sailArea[i] *= want[sailTier[i]] * total / sum[sailTier[i]];
         }
 
+        /// <summary>All her canvas by kind: the fore-and-aft and the masts' squares, 1 together, and the bowsprit's squares over that
+        /// (what <see cref="ForeAftSet"/>, <see cref="SquareSet"/>, <see cref="SpritSet"/> come to under full sail).</summary>
+        public (float foreAft, float square, float sprit) Rig()
+        {
+            EnsureTiers();
+            float fore = 0f, main = 0f, bow = 0f;
+            for (int i = 0; i < sails.Length; i++)
+                if (sprit[i]) bow += sailArea[i];
+                else { main += sailArea[i]; if (sails[i].kind != SailKind.Square) fore += sailArea[i]; }
+            return main > 0f ? (fore / main, 1f - fore / main, bow / main) : (0f, 0f, 0f);
+        }
+
         /// <summary>
         /// The share of the full canvas area (what <see cref="Deployed"/> will be) a sail order gives once set: the tier it
         /// rounds to, every sail of that tier and above. Thrust is this share × the polar (ShipHelmControl), so the bot

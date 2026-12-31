@@ -117,7 +117,7 @@ namespace MapGenPreview
         }
 
         /// <summary>The coasts' own lines, not the routes' grid, by squares of 1 km.</summary>
-        sealed class Coast
+        internal sealed class Coast
         {
             readonly Dictionary<(int, int), List<(float, float, float, float)>> at = new();
 

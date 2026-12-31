@@ -32,7 +32,7 @@ namespace SailingGame.UI
         const float InPort = 60f;
         const float DragFrom = 6f;
 
-        static readonly Color Ink = new Color(0.23f, 0.13f, 0.06f), RedInk = new Color(0.6f, 0.1f, 0.06f), Paper = new Color(0.93f, 0.85f, 0.68f);
+        static readonly Color Ink = new Color(0.23f, 0.13f, 0.06f), RedInk = new Color(0.6f, 0.1f, 0.06f), TrackInk = new Color(0.6f, 0.1f, 0.06f, 0.55f), RoundInk = new Color(0.07f, 0.2f, 0.45f), Paper = new Color(0.93f, 0.85f, 0.68f);
 
         readonly CareerState career;
         public CareerState Career => career;
@@ -48,11 +48,11 @@ namespace SailingGame.UI
         WorldMapPainter.Rose rose;
 
         // the voyage
-        List<(float x, float z)> way;
-        int next;                // the point of the way ahead of her
-        float left;              // m to the end of the way
-        ShipSelectWindow.Entry helm;    // the active ship's prefab: her speed in this wind
-        string helmOf;
+        readonly CareerCourse course;
+        List<(float x, float z)> way => course.Way;
+        float depth;             // she grounds in less water, m
+        float bow = float.NaN;   // the figurine's, eased: she goes about, not jumps
+        int round = -1;          // the way round a shut strait under the mouse
         float daysFirst, daysAll, nextDays;   // to the first stop and to the end, in the wind of now; counted 4 times a second
         int daysPoints, daysStops;
         /// <summary>A place on the way she was told to sail to.</summary>
@@ -60,9 +60,9 @@ namespace SailingGame.UI
         {
             public Port port;    // null = open sea
             public int at;       // its point of the way
-            public float leg;    // m from the stop before
         }
         readonly List<Stop> stops = new List<Stop>();   // still ahead
+        readonly List<int> stopsAt = new List<int>();
         readonly List<(Vector2 to, Port port)> orders = new List<(Vector2, Port)>();   // not plotted yet
         Task<(List<(float x, float z)> way, float shoals)> plotting;
         Port plottingTo;
@@ -119,6 +119,7 @@ namespace SailingGame.UI
         {
             this.career = career;
             world = career.world;
+            course = new CareerCourse(career, Faster, DaySeconds);
             since = Time.realtimeSinceStartup;
             cx = (float)career.x;
             cz = (float)career.z;
@@ -132,7 +133,7 @@ namespace SailingGame.UI
         Task<WorldRoute> Chart()
         {
             var w = world;
-            float depth = ShipCard.Find(career.ActiveShip.shipClass)?.safeDepth ?? 0f;
+            float depth = this.depth = ShipCard.Find(career.ActiveShip.shipClass)?.safeDepth ?? 0f;
             return Task.Run(() => new WorldRoute(w, depth));
         }
 
@@ -140,12 +141,14 @@ namespace SailingGame.UI
         internal void ShipChanged()
         {
             Forget();
+            course.ShipChanged();
             sea = null;
             charting = Chart();
         }
 
         public void Dispose()
         {
+            course.Clear();
             if (picture != null) UnityEngine.Object.Destroy(picture);
             picture = null;
             tiles?.Dispose();
@@ -435,6 +438,9 @@ namespace SailingGame.UI
         {
             float dt = Mathf.Min(Time.unscaledDeltaTime, 0.1f);
             Plot();
+            stopsAt.Clear();
+            foreach (var s in stops) stopsAt.Add(s.at);
+            course.Tick(sea, depth, stopsAt, stops.Count > 0 && stops[0].port != null, Speeds[speed]);
             Port over = null;
             WantsIsland = false;
             if (active) { Sail(dt); over = Look(at, free, dt); } else held = dragging = false;
@@ -462,6 +468,7 @@ namespace SailingGame.UI
                     heldAt = at;
                 }
                 if (free && !dragging) over = PortAt(at);
+                round = free && !dragging && over == null ? RoundAt(at) : -1;
                 if (free && mouse.rightButton.wasPressedThisFrame) TakeBack(kb == null || !kb.shiftKey.isPressed);
                 if (mouse.leftButton.wasReleasedThisFrame)
                 {
@@ -495,6 +502,7 @@ namespace SailingGame.UI
                 float z = PadInput.Stick(pad.rightStick).y;
                 if (z != 0f) Zoom(Mathf.Exp(z * dt * 2.5f), middle);
                 over = PortAt(middle);
+                round = over == null ? RoundAt(middle) : -1;
                 if (PadInput.Take(pad.buttonSouth)) SailTo(middle, over, PadInput.LookHeld);   // L2 held: another stop
                 if (PadInput.Take(pad.rightStickButton)) TakeBack(!PadInput.LookHeld);   // L2 held: only the last stop
                 if (PadInput.Take(pad.buttonWest)) PauseOrGo();
@@ -598,7 +606,7 @@ namespace SailingGame.UI
             var islands = IslandMap.Instance;
             if (islands == null || islands.PlaceBusy || plotting != null || (!Sailing && tiles.FirstViewPending)) return;
             WorldPlace place;
-            if (way != null && !Paused)
+            if (way != null && !Paused && course.Ready)
             {
                 CountDays();
                 if (daysAll * DaySeconds > PrepareFor * Speeds[speed]) return;
@@ -623,8 +631,9 @@ namespace SailingGame.UI
         {
             orders.Clear();
             stale = plotting != null;   // what is being plotted is not wanted any more
-            way = null;
+            course.Clear();
             stops.Clear();
+            round = -1;
         }
 
         /// <summary>Takes back the last place she was told to sail to, be its course plotted or not yet; <paramref name="all"/> —
@@ -639,8 +648,7 @@ namespace SailingGame.UI
             else if (stops.Count > 1)
             {
                 int end = stops[stops.Count - 2].at + 1;
-                left -= stops[stops.Count - 1].leg;
-                way.RemoveRange(end, way.Count - end);
+                course.Cut(end);
                 stops.RemoveAt(stops.Count - 1);
             }
             else Forget();
@@ -652,6 +660,8 @@ namespace SailingGame.UI
         {
             dial.ReleaseGraphics();
             note = say;
+            course.Refit();
+            bow = float.NaN;
             returned = Time.frameCount;
             following = true;
             cx = (float)career.x;
@@ -659,10 +669,38 @@ namespace SailingGame.UI
             nextLook = 0f;
         }
 
+        /// <summary>The way round the shut strait under the pointer; −1: none.</summary>
+        int RoundAt(Vector2 at)
+        {
+            int best = -1;
+            float near = Sq(12f * u, 0f);
+            for (int k = 0; k < course.Detours.Count; k++)
+            {
+                var line = course.Detours[k].way;
+                for (int i = 1; i < line.Count; i++)
+                {
+                    Vector2 a = ToScreen(line[i - 1].x, line[i - 1].z), d = ToScreen(line[i].x, line[i].z) - a;
+                    float off = (at - a - d * Mathf.Clamp01(Vector2.Dot(at - a, d) / Mathf.Max(d.sqrMagnitude, 1e-3f))).sqrMagnitude;
+                    if (off < near) { near = off; best = k; }
+                }
+            }
+            return best;
+        }
+
+        /// <summary>She goes round the strait this way; her further places stay.</summary>
+        void GoRound(int which)
+        {
+            int moved = course.Take(course.Detours[which], stops[0].at);
+            for (int i = 0; i < stops.Count; i++) { var s = stops[i]; s.at += moved; stops[i] = s; }
+            round = -1;
+            nextDays = 0f;
+        }
+
         /// <summary>A click: she sails there instead of her old way; <paramref name="append"/> — after its end.</summary>
         void SailTo(Vector2 at, Port port, bool append)
         {
             if (sea == null && charting == null) return;
+            if (!append && round >= 0 && round < course.Detours.Count) { GoRound(round); return; }
             Vector2 to = port != null ? new Vector2(port.site.anchorX, port.site.anchorZ) : ToWorld(at);
             note = "";
             if (!append) Forget();   // she waits for her new course
@@ -701,8 +739,11 @@ namespace SailingGame.UI
             var route = sea;
             plotting = Task.Run(() =>
             {
-                var found = route.Find(x, z, to.x, to.y, open: port == null);
-                return (found, found != null ? route.OverShoals(found) : 0f);
+                lock (route)   // a way round a strait may be looked for on it still
+                {
+                    var found = route.Find(x, z, to.x, to.y, open: port == null);
+                    return (found, found != null ? route.OverShoals(found) : 0f);
+                }
             });
         }
 
@@ -718,31 +759,20 @@ namespace SailingGame.UI
             if (way == null)   // from where she is now
             {
                 length = Mathf.Sqrt(Sq(found[0].x - (float)career.x, found[0].z - (float)career.z));
-                left = 0f;
-                next = 0;
                 stops.Clear();
             }
             for (int i = 1; i < found.Count; i++) length += Mathf.Sqrt(Sq(found[i].x - found[i - 1].x, found[i].z - found[i - 1].z));
             if (length < 1f) return;   // she is there already
-            if (way == null) way = found; else way.AddRange(found);
-            left += length;
-            stops.Add(new Stop { port = plottingTo, at = way.Count - 1, leg = length });
+            if (way != null) course.Append(found);
+            else
+            {
+                if (length > 1f && (found[0].x != (float)career.x || found[0].z != (float)career.z)) found.Insert(0, ((float)career.x, (float)career.z));
+                course.Set(found);
+            }
+            stops.Add(new Stop { port = plottingTo, at = way.Count - 1 });
         }
 
         static float Sq(float x, float z) => x * x + z * z;
-
-        /// <summary>Her speed over the map on this course, m/s at ×1: the battle's own for an unhurt ship under full sail in
-        /// this wind (<see cref="ShipHelmControl.AsleepPolarSpeed"/>), <see cref="Faster"/> times over.</summary>
-        float Way(float course, in CareerClimate now)
-        {
-            if (helmOf != career.ActiveShip.shipClass)
-            {
-                helmOf = career.ActiveShip.shipClass;
-                helm = ShipCard.Find(helmOf);
-            }
-            float v = helm != null ? helm.polar.TargetSpeed(Mathf.Abs(Mathf.DeltaAngle(course, now.windFrom)), now.windSpeed) * helm.classSpeed * Core.CombatTune.Get(Core.Knob.Speed) : 15f;
-            return Mathf.Max(v, 0.5f) * Faster;
-        }
 
         void CountDays()
         {
@@ -750,43 +780,26 @@ namespace SailingGame.UI
             nextDays = Time.unscaledTime + 0.25f;
             daysPoints = way.Count;
             daysStops = stops.Count;
-            var now = career.Climate;
-            float x = (float)career.x, z = (float)career.z, s = 0f;
-            daysFirst = 0f;
-            for (int i = next; i < way.Count; i++)
-            {
-                float dx = way[i].x - x, dz = way[i].z - z;
-                s += Mathf.Sqrt(Sq(dx, dz)) / Way(Mathf.Atan2(dx, dz) * Mathf.Rad2Deg, now);
-                (x, z) = way[i];
-                if (i == stops[0].at) daysFirst = s / DaySeconds;
-            }
-            daysAll = s / DaySeconds;
+            daysFirst = course.Time(-1, stops[0].at) / DaySeconds;
+            daysAll = daysFirst + course.Time(stops[0].at, way.Count - 1) / DaySeconds;
         }
 
         void Sail(float dt)
         {
             if (!Sailing) return;
-            double go = dt * Speeds[speed];   // s; the time goes evenly, the wind makes the way longer or shorter
-            var now = career.Climate;
-            while (go > 0 && next < way.Count)
+            bool waited = course.Waiting;
+            bool come = course.Sail(dt * Speeds[speed]);   // the time goes evenly, the wind makes the way longer or shorter
+            while (stops.Count > 1 && course.At(stops[0].at) <= course.Along + 1f)
             {
-                double dx = way[next].x - career.x, dz = way[next].z - career.z, d = Math.Sqrt(dx * dx + dz * dz);
-                if (d > 1.0) career.heading = (float)(Math.Atan2(dx, dz) * 180.0 / Math.PI);
-                double v = Way(career.heading, now), step = Math.Min(go * v, d);
-                if (step >= d) 
-                {
-                    career.x = way[next].x;
-                    career.z = way[next].z;
-                    if (stops.Count > 1 && next >= stops[0].at) stops.RemoveAt(0);
-                    next++;
-                }
-                else { career.x += dx / d * step; career.z += dz / d * step; }
-                career.time += step / v / DaySeconds;
-                left -= (float)step;
-                go -= step / v;
+                int gone = stops[0].at;
+                course.Passed(gone);
+                stops.RemoveAt(0);
+                for (int i = 0; i < stops.Count; i++) { var s = stops[i]; s.at -= gone; stops[i] = s; }
+                nextDays = 0f;
             }
-            if (next < way.Count) return;
-            way = null;
+            if (course.Waiting && !waited) Save();
+            if (!come) return;
+            course.Clear();
             stops.Clear();
             Save();
         }
@@ -876,12 +889,14 @@ namespace SailingGame.UI
         /// she turns over about her keel, so that the masts never hang down.</summary>
         void DrawShip(Vector2 at, float ship, float dt)
         {
-            float east = Mathf.Sin(career.heading * Mathf.Deg2Rad);
+            float pace = Sailing ? 60f * Mathf.Sqrt(Speeds[speed]) : 360f;
+            bow = float.IsNaN(bow) ? career.heading : Mathf.MoveTowardsAngle(bow, career.heading, pace * dt);
+            float east = Mathf.Sin(bow * Mathf.Deg2Rad);
             if (Mathf.Abs(east) > 0.12f || !shipTurned) flipped = east < 0f;   // 7° over north or south first: no tumbling there
             float want = flipped ? -1f : 1f;
             flip = shipTurned ? Mathf.MoveTowards(flip, want, 7f * dt) : want;
             shipTurned = true;
-            float w = ship * 1.6f * 512f / 472f, h = w * shipPicture.height / shipPicture.width, turn = career.heading - 90f;
+            float w = ship * 1.6f * 512f / 472f, h = w * shipPicture.height / shipPicture.width, turn = bow - 90f;
             var shade = Vector2.one * Mathf.Max(1f, ship * 0.04f);
             float high = h * Mathf.Abs(flip);
             ink.Turned(new Rect(at.x + shade.x - w * 0.5f, at.y + shade.y - high * 0.5f, w, high), at + shade, turn, shipPicture, Shade,
@@ -932,10 +947,20 @@ namespace SailingGame.UI
                 float dash = 11f * pen, gap = 7f * pen, wide = Mathf.Max(2f, 3f * pen);
                 // counted from the end: the dashes stay where they are while she sails over them
                 float phase = 0f;
-                for (int i = way.Count - 1; i >= next; i--)
+                var abeam = course.Abeam;
+                for (int i = way.Count - 1; i >= course.Next; i--)
                 {
-                    Vector2 a = ToScreen(way[i].x, way[i].z), b = i > next ? ToScreen(way[i - 1].x, way[i - 1].z) : ToScreen((float)career.x, (float)career.z);
-                    phase = Dashes(a, b, dash, gap, wide, phase);
+                    Vector2 a = ToScreen(way[i].x, way[i].z), b = i > course.Next ? ToScreen(way[i - 1].x, way[i - 1].z) : ToScreen(abeam.x, abeam.z);
+                    phase = Dashes(a, b, dash, gap, wide, phase, RedInk);
+                }
+                // how she sails it in this wind, half a day ahead, thin
+                DrawTrack(Mathf.Max(1f, 1.3f * pen));
+                for (int k = 0; k < course.Detours.Count; k++)
+                {
+                    var line = course.Detours[k].way;
+                    float along = 0f;
+                    for (int i = line.Count - 1; i > 0; i--)
+                        along = Dashes(ToScreen(line[i].x, line[i].z), ToScreen(line[i - 1].x, line[i - 1].z), dash, gap, k == round ? wide * 1.8f : wide, along, RoundInk);
                 }
                 foreach (var stop in stops)
                 {
@@ -954,7 +979,39 @@ namespace SailingGame.UI
             cross.Show(PadInput.UsingPad);
         }
 
-        float Dashes(Vector2 a, Vector2 b, float dash, float gap, float wide, float phase)
+        /// <summary>The track's far end goes out: beyond half a day nobody knows the wind.</summary>
+        void DrawTrack(float wide)
+        {
+            const float Out = 0.4f, Piece = 6f;   // the share of its length it goes out over; so long a piece is of one shade, px
+            var corners = course.Line(out float fades);
+            Vector2 a = ToScreen((float)career.x, (float)career.z), start = a;
+            float total = 0f, gone = 0f;
+            foreach (var c in corners) { Vector2 b = ToScreen(c.x, c.z); total += (b - a).magnitude; a = b; }
+            float full = total * (1f - Out);
+            a = start;
+            foreach (var c in corners)
+            {
+                Vector2 b = ToScreen(c.x, c.z);
+                float length = (b - a).magnitude, at = fades > 0f ? Mathf.Clamp(full - gone, 0f, length) : length;
+                if (length > 0.01f)
+                {
+                    Vector2 d = (b - a) / length;
+                    ink.Stroke(a, a + d * at, wide, TrackInk);
+                    while (at < length)
+                    {
+                        float to = Mathf.Min(length, at + Piece);
+                        var shade = TrackInk;
+                        shade.a *= 1f - fades * Mathf.Clamp01((gone + (at + to) * 0.5f - full) / (total - full));
+                        ink.Stroke(a + d * at, a + d * to, wide, shade);
+                        at = to;
+                    }
+                }
+                gone += length;
+                a = b;
+            }
+        }
+
+        float Dashes(Vector2 a, Vector2 b, float dash, float gap, float wide, float phase, Color color)
         {
             float length = (b - a).magnitude, period = dash + gap;
             if (length < 0.01f) return phase;
@@ -965,7 +1022,7 @@ namespace SailingGame.UI
                 if (to <= from) continue;
                 Vector2 m = a + d * ((from + to) * 0.5f);
                 if (m.x < -20f || m.y < -20f || m.x > Screen.width + 20f || m.y > Screen.height + 20f) continue;
-                ink.Stroke(a + d * from, a + d * to, wide, RedInk);
+                ink.Stroke(a + d * from, a + d * to, wide, color);
             }
             return (phase + length) % period;
         }
@@ -1015,6 +1072,13 @@ namespace SailingGame.UI
 
         static string Far(float m, float days) => $"{m / 1000f:0} км, {days:0.0} дн.";
 
+        /// <summary>«Обхід: 34 км (+12), 1,5 дн.»</summary>
+        string RoundText(Detour d)
+        {
+            float more = (d.length - (course.At(stops[0].at) - course.Along)) / 1000f;
+            return $"Обхід: {Far(d.length, d.time / DaySeconds)} ({(more >= 0f ? "+" : "−")}{Mathf.Abs(more):0} км)";
+        }
+
         void Tell(Vector2 at, Port over)
         {
             string text;
@@ -1023,11 +1087,15 @@ namespace SailingGame.UI
             else if (way != null)
             {
                 CountDays();
-                float first = left;
-                for (int i = 1; i < stops.Count; i++) first -= stops[i].leg;
+                float left = course.Total - course.Along, first = course.At(stops[0].at) - course.Along;
                 var goal = stops[0].port;
                 text = (goal != null ? $"До порту {goal.name}: " : "До цілі: ") + Far(first, daysFirst);
                 if (stops.Count > 1) text += $"  ·  усього {Far(left, daysAll)}";
+                if (!course.Ready) text = "Готую корабель…";
+                else if (course.Waiting)
+                    text = course.Detours.Count > 0 ? "Чекає на вітер: протока попереду закрита. Синім — обхід, клацни по ньому"
+                        : course.Seeking ? "Чекає на вітер: протока попереду закрита. Шукаю обхід…" : "Чекає на вітер: протока попереду закрита, обходу немає";
+                else if (course.Blocked) text += "  ·  далі не пускає вітер";
             }
             else if ((plotting != null && !stale) || orders.Count > 0) text = "Прокладаю курс…";
             else if (charting != null) text = "Готую навігацію…";
@@ -1040,9 +1108,10 @@ namespace SailingGame.UI
             }
             status.Set(Paused && !NotSaved ? "Пауза  ·  " + text : text, color);
 
-            tipBox.Show(over != null);
-            if (over == null) return;
-            string what = $"{over.name}, {Owner(over)}";
+            bool other = over == null && round >= 0 && round < course.Detours.Count;
+            tipBox.Show(over != null || other);
+            if (over == null && !other) return;
+            string what = other ? RoundText(course.Detours[round]) : $"{over.name}, {Owner(over)}";
             tip.Set(what, Color.white);
             float w = Mathf.Round(Ui.TextWidth(what, Mathf.RoundToInt(17f * u), false) + 24f * u), h = Mathf.Round(32f * u);
             if (PadInput.UsingPad) at = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);

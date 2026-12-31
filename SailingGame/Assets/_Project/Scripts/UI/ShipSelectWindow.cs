@@ -56,6 +56,22 @@ namespace SailingGame.UI
                 loading = null;
             }
 
+            /// <summary>How she sails, from her own sails and guns: of her made ship if there is one, else of her model, which is read
+            /// from the disk meanwhile (null). What the career changes in a ship goes here into both (#386).</summary>
+            public SailLaw Law()
+            {
+                if (madePlayer != null) return madePlayer.GetComponent<ShipHelmControl>().Law();
+                if (model == null)
+                {
+                    loading ??= Resources.LoadAsync<ShipModel>(ShipModel.Folder + shipClass);
+                    if (!loading.isDone) return null;
+                    model = loading.asset as ShipModel;
+                    loading = null;
+                    if (model == null) { Debug.LogError($"[Ships] {title}: no model in Resources/{ShipModel.Folder}{shipClass}"); return null; }
+                }
+                return model.player.GetComponent<ShipHelmControl>().Law();
+            }
+
             public ShipAI NewBot(string name, int team)
             {
                 var ship = Make(true, name, team);

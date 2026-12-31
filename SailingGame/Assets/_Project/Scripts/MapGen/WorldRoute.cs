@@ -194,6 +194,99 @@ namespace SailingGame.MapGen
             return (float)(sum * Cell);
         }
 
+        // ------------------------------------------------------------------ straits shut for a search (Detour, #386)
+
+        readonly List<(int cell, byte was)> shutCells = new List<(int, byte)>(), shutWide = new List<(int, byte)>();
+        const int MostSeen = 3000000;   // with a strait shut there may be no way at all: not the whole sea cell by cell
+
+        /// <summary>Until <see cref="Reopen"/> no way crosses this line; its ends are carried on to the shore.</summary>
+        public void Bar(float ax, float az, float bx, float bz)
+        {
+            float d = (float)Math.Sqrt(Sq(bx - ax) + Sq(bz - az)), ex = d > 1f ? (bx - ax) / d : 1f, ez = d > 1f ? (bz - az) / d : 0f;
+            ToShore(ref ax, ref az, -ex, -ez);
+            ToShore(ref bx, ref bz, ex, ez);
+            WorldRaster.Walk(G(ax), G(az), G(bx), G(bz), (x, y, _) =>
+            {
+                if (x < 0 || y < 0 || x >= n || y >= n) return true;
+                int k = y * n + x, q = y / Wide * m + x / Wide;
+                if (cells[k] >= Shut) return true;
+                shutCells.Add((k, cells[k]));
+                cells[k] = Shut;
+                if (wide[q] < Shut) { shutWide.Add((q, wide[q])); wide[q] = Shut; }
+                return true;
+            });
+
+            void ToShore(ref float x, ref float z, float dx, float dz)
+            {
+                for (int i = 0; i < 12; i++)
+                {
+                    int k = Index(x, z);
+                    if (k < 0 || cells[k] >= Shoal) return;
+                    x += dx * Cell * 0.5f; z += dz * Cell * 0.5f;
+                }
+            }
+        }
+
+        public void Reopen()
+        {
+            for (int i = shutCells.Count - 1; i >= 0; i--) cells[shutCells[i].cell] = shutCells[i].was;
+            for (int i = shutWide.Count - 1; i >= 0; i--) wide[shutWide[i].cell] = shutWide[i].was;
+            shutCells.Clear();
+            shutWide.Clear();
+        }
+
+        static float Sq(float v) => v * v;
+
+        /// <summary>How far a point is off a way, m.</summary>
+        public static float Off(List<(float x, float z)> way, float x, float z)
+        {
+            float best = float.MaxValue;
+            for (int i = 1; i < way.Count; i++)
+            {
+                float dx = way[i].x - way[i - 1].x, dz = way[i].z - way[i - 1].z, l = dx * dx + dz * dz;
+                float t = l > 0f ? Math.Max(0f, Math.Min(1f, ((x - way[i - 1].x) * dx + (z - way[i - 1].z) * dz) / l)) : 0f;
+                best = Math.Min(best, Sq(x - way[i - 1].x - dx * t) + Sq(z - way[i - 1].z - dz * t));
+            }
+            return (float)Math.Sqrt(best);
+        }
+
+        /// <summary>The narrowest place of a way, from shore to shore, where it goes elsewhere than the other one.</summary>
+        public bool Narrowest(List<(float x, float z)> way, List<(float x, float z)> other, out (float x, float z) a, out (float x, float z) b)
+        {
+            const float Reach = 20000f, Step = 200f;
+            a = b = default;
+            var at = WorldTacks.Lengths(way);
+            float end = at[at.Length - 1], best = float.MaxValue;
+            for (float s = 1500f; s < end - 1500f; s += Step)
+            {
+                var p = WorldTacks.On(way, at, s);
+                if (Off(other, p.x, p.z) < 2000f) continue;
+                var q = WorldTacks.On(way, at, s + 100f);
+                var o = WorldTacks.On(way, at, s - 100f);
+                double course = Math.Atan2(q.x - o.x, q.z - o.z);
+                for (int t = -1; t <= 1; t++)
+                {
+                    double turn = course + Math.PI / 2 + t * Math.PI / 6;
+                    float sx = (float)Math.Sin(turn), sz = (float)Math.Cos(turn), r = Shore(sx, sz), l = Shore(-sx, -sz);
+                    if (r >= Reach || l >= Reach || r + l >= best) continue;
+                    best = r + l;
+                    a = (p.x + sx * r, p.z + sz * r);
+                    b = (p.x - sx * l, p.z - sz * l);
+                }
+
+                float Shore(float dx, float dz)
+                {
+                    for (float d = 0f; d < Reach; d += Cell * 0.7f)
+                    {
+                        int k = Index(p.x + dx * d, p.z + dz * d);
+                        if (k < 0 || cells[k] >= Shoal) return d;
+                    }
+                    return Reach;
+                }
+            }
+            return best < float.MaxValue;
+        }
+
         double G(double world) => world / Cell + n * 0.5;
         float W(int cell) => (cell + 0.5f - n * 0.5f) * Cell;
 
@@ -296,6 +389,8 @@ namespace SailingGame.MapGen
         {
             seen.Clear();
             var rough = Rough(start, goal, out float farthest);
+            bool shut = shutCells.Count > 0;
+            if (shut && rough[start / n / Wide * m + start % n / Wide] == float.MaxValue) return false;
             var heap = new Heap();
             seen[start] = (0f, 0);
             heap.Push(0f, start, 0f);
@@ -304,6 +399,7 @@ namespace SailingGame.MapGen
                 heap.Pop(out int k, out float was);
                 if (was > seen[k].cost) continue;   // reached cheaper since
                 if (k == goal) return true;
+                if (shut && seen.Count > MostSeen) return false;
                 for (int s = 0; s < 8; s++)
                 {
                     int o = k + StepX[s] + StepY[s] * n;

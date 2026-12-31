@@ -17,5 +17,7 @@
     <Compile Include="../../SailingGame/Assets/_Project/Scripts/World/MapMinimap.cs" />
     <!-- whose ports they are in the career world -->
     <Compile Include="../../SailingGame/Assets/_Project/Scripts/Ship/Nation.cs" />
+    <!-- the career's changing wind (the shifts mode) -->
+    <Compile Include="../../SailingGame/Assets/_Project/Scripts/Career/CareerClimate.cs" />
   </ItemGroup>
 </Project>

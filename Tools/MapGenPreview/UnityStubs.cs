@@ -22,3 +22,9 @@ namespace SailingGame.World
         internal static byte RidgeAt(System.Func<float, float, float> height, float x, float z) => 0;
     }
 }
+
+namespace SailingGame.Weather
+{
+    /// <summary>As in Weather/Precipitation.cs, which needs the game's weather about it.</summary>
+    public enum Precipitation { HeavyFog, LightFog, None, LightRain, HeavyRain, Thunderstorm }
+}
