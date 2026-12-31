@@ -205,7 +205,8 @@ namespace SailingGame.EditorTools
             })
                 hash.Append(FileStamp(editor + file, true));
             AppendDirectory(ref hash, project + "Art/Ships/Shared");
-            AppendDirectory(ref hash, project + "Scripts/Ship");
+            // Collision handling runs in the scene and is not baked into the ship prefabs.
+            AppendDirectory(ref hash, project + "Scripts/Ship", excludedAsset: project + "Scripts/Ship/ShipCollisions.cs");
             hash.Append(FileStamp(SailPolarPath, true));
             hash.Append(FileStamp("Packages/packages-lock.json", true));
             hash.Append(EditorUserBuildSettings.activeBuildTarget.ToString());

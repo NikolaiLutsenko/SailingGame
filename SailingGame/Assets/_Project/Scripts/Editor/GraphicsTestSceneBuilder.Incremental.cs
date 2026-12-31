@@ -283,6 +283,7 @@ namespace SailingGame.EditorTools
             {
                 "Scripts/Editor/GraphicsTestSceneBuilder.cs",
                 "Scripts/Editor/BotKnowledgeBuilder.cs",
+                "Scripts/Ship/ShipCollisions.cs", // The ship catalog stores the safe depth calculated here.
             })
                 hash.Append(FileStamp(project + file, true));
             AppendDirectory(ref hash, project + "Art/VFX");
@@ -290,13 +291,14 @@ namespace SailingGame.EditorTools
             return hash.ToString();
         }
 
-        static void AppendDirectory(ref Hash128 hash, string folder, bool excludeShips = false)
+        static void AppendDirectory(ref Hash128 hash, string folder, bool excludeShips = false, string excludedAsset = null)
         {
             folder = folder.Replace('\\', '/');
             if (!Directory.Exists(folder)) return;
             foreach (string entry in Directory.GetFiles(folder).OrderBy(path => path, StringComparer.Ordinal))
             {
                 string path = entry.Replace('\\', '/');
+                if (excludedAsset != null && (path == excludedAsset || path == excludedAsset + ".meta")) continue;
                 if (path.EndsWith(".tmp", StringComparison.Ordinal) || path.EndsWith("/Generated.meta", StringComparison.Ordinal) ||
                     path == "Assets/_Project/Scripts/Editor/GraphicsTestSceneBuilder.Ships.cs" ||
                     path == "Assets/_Project/Scripts/Editor/GraphicsTestSceneBuilder.Ships.cs.meta" ||
@@ -317,7 +319,7 @@ namespace SailingGame.EditorTools
                 string name = Path.GetFileName(entry);
                 // Ship icons are loaded independently from Resources by the selection window.
                 if (name == "Generated" || excludeShips && (name == "Ships" || name == "ShipIcons")) continue;
-                AppendDirectory(ref hash, entry);
+                AppendDirectory(ref hash, entry, excludedAsset: excludedAsset);
             }
         }
 
