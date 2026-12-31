@@ -82,19 +82,28 @@ namespace SailingGame.Core
 
         /// <summary>Seconds to move the rudder from centre to hard over (before 2026-12-13: the scene's rudderTime, 1.5).</summary>
         public const float RudderTime = 5.5f;
-        /// <summary>The yaw rate closes on the asked one at this rate, 1/s, for a ship of YawLength (before 2026-12-13: 1.5 + the angular drag fed forward).</summary>
+        /// <summary>#386 (M7.3): seconds from hard over back to centre at WaySpeed m/s: the water pushes the blade home, so
+        /// × (WaySpeed / her way) ^ RudderEaseWay, never under RudderEaseMin nor over RudderTime.</summary>
+        public const float RudderEase = 3.5f, RudderEaseWay = 0.5f, RudderEaseMin = 2f;
+        /// <summary>The way RudderEase is given at, m/s.</summary>
+        public const float WaySpeed = 8f;
+        // #386 (M7.3), the user: start from real ships. Lengths and ratios to her way, so a path is a real ship's path, only
+        // run SailPolar.gameSpeedMultiplier times quicker (Knob.Pace moves that)
+        /// <summary>Turning radius under full sail, the helm hard over, hull lengths, at any speed.</summary>
+        public const float TurnRadiusLengths = 4f;
+        /// <summary>A swing builds and dies in the time she sails this many of her lengths.</summary>
+        public const float SwingLengths = 1.5f;
+        /// <summary>The point she turns about, hull lengths ahead of her centre of mass: the keel holds her sideways by it.</summary>
+        public const float PivotLengths = 0.3f;
+        /// <summary>Her way: mass over the water's resistance, hull lengths — the change is (target² − way²) / this.</summary>
+        public const float WayLengths = 7.5f;
+        /// <summary>Hauled off the ground (M16.7): the yaw rate closes on the asked one at this rate, 1/s, for a ship of YawLength.</summary>
         public const float YawGain = 0.6f;
-        /// <summary>The yaw rate changes by at most this, rad/s², for a ship of YawLength (before 2026-12-13: 0.08 on the whole push).</summary>
+        /// <summary>…and changes by at most this, rad/s².</summary>
         public const float YawAccelMax = 0.015f;
         /// <summary>Hull length the two above are for (HMS Victory); a shorter ship × YawLength / length, up to YawShortMax.</summary>
         public const float YawLength = 59f;
         public const float YawShortMax = 1.5f;
-        /// <summary>Way: gaining it this many times slower than the sails' push alone (before 2026-12-13: ShipHelmControl.GainSlower 1.7).</summary>
-        public const float GainSlower = 5f;
-        /// <summary>Way: losing it this many times slower than the water's drag alone (before 2026-12-13: ShipHelmControl.CoastSlower 2).</summary>
-        public const float CoastSlower = 6f;
-        /// <summary>The keel's resistance to sideways drift, 1/s (before 2026-12-13: the scene's lateralDrag, 1.5).</summary>
-        public const float LateralDrag = 0.7f;
         /// <summary>#164 (M8.13): the hull's drag along and the keel's across are against her speed through the water — her
         /// speed less this share of the water's own (orbital) velocity under her (before: against the world, 0).</summary>
         public const float WaterFlow = 1f;

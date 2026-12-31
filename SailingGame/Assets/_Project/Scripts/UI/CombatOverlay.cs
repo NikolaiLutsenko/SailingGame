@@ -127,12 +127,17 @@ namespace SailingGame.UI
             Slider(x, ref y, w, "Зняття з мілини", Knob.Refloat, orders != null ? $"{orders.RefloatTime:F0} с" : "");
             Slider(x, ref y, w, "Вітрила й реї", Knob.SailWork);
             Slider(x, ref y, w, "Перекладання стерна", Knob.Helm, helm != null ? $"{helm.RudderTime:F1} с" : "");
+            Slider(x, ref y, w, "Стерно до центру", Knob.HelmEase, helm != null ? $"{helm.RudderEaseTime(helm.Speed):F1} с" : "");
+            Slider(x, ref y, w, "До центру: вплив ходу", Knob.HelmEaseWay);
 
             Section(x, ref y, w, "Хід і поворот");
+            Slider(x, ref y, w, "Стиснення часу", Knob.Pace, helm != null && helm.polar != null ? $"{helm.polar.gameSpeedMultiplier * CombatTune.Get(Knob.Pace):F1} від справжнього" : "");
             Slider(x, ref y, w, "Швидкість", Knob.Speed);
             Slider(x, ref y, w, "Розгін і гальмування", Knob.Acceleration);
             Slider(x, ref y, w, "Радіус повороту", Knob.TurnRadius, helm != null ? $"{helm.TurnRadius:F0} м зараз" : "");
             Slider(x, ref y, w, "Межа швидкості повороту", Knob.TurnRate, helm != null ? $"{helm.TurnRateNow:F1}°/с зараз" : "");
+            Slider(x, ref y, w, "Інерція повороту", Knob.TurnInertia, helm != null ? $"{1f / helm.SwingGain(helm.Speed):F1} с зараз" : "");
+            Slider(x, ref y, w, "Точка обертання", Knob.Pivot, helm != null ? $"{helm.PivotAhead:F0} м до носа" : "");
             return y;
         }
 
@@ -194,7 +199,7 @@ namespace SailingGame.UI
         /// <summary>One knob: ×1 in the middle of the track, steps of 0.05, a button back to ×1.</summary>
         void Slider(float x, ref float y, float w, string name, Knob knob, string real = "")
         {
-            float v = CombatTune.Get(knob), min = CombatTune.Min(knob), max = CombatTune.Max(knob);
+            float v = CombatTune.Raw(knob), min = CombatTune.Min(knob), max = CombatTune.Max(knob);
             Label(new Rect(x, y, LabelW, Lh), name, text, v == 1f ? Dim : Color.white);
             Label(new Rect(x + w - ValueW - ResetW, y, ValueW, Lh), real.Length > 0 ? $"×{v:0.##} · {real}" : $"×{v:0.##}", text, v == 1f ? Color.white : Gold);
             GUI.color = Color.white;

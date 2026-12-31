@@ -10,6 +10,7 @@ namespace SailingGame.Ship
 {
     /// <summary>
     /// The player's keyboard as orders to <see cref="ShipHelmControl"/> (the mouse aims through <see cref="ShipAiming"/>).
+    /// A / D twice — the helm hard over that way, or amidships first from the other side.
     /// W / S — sail order in 2% steps at the crew's pace. A / D — move the helm; it stays where it was left.
     /// Q / E — fire the port / starboard broadside. 1 / 2 / 3 — load round shot / chain shot / grapeshot
     /// (Shift + 1/2/3 — draw the charge already in the guns and load that kind at once: a whole reload)
@@ -46,6 +47,9 @@ namespace SailingGame.Ship
         public const float R2Fire = 0.7f;
         float r2Was;
         float detentLeft;   // seconds the helm still holds at the centre
+        const float DoubleTap = 0.3f;   // s between two presses of A / D that make a double (#386)
+        float tapAt = -9f, tapDir, tapFrom;   // the last press: when (real clock), which way, the helm before it
+        bool tapHeld;                   // the double's key still down: it moves the helm no more
 
         void Awake()
         {
@@ -121,9 +125,31 @@ namespace SailingGame.Ship
         /// <summary>The helm order moves on the real clock in the active pause (an order given there, M11.6).</summary>
         static float HelmDt => SailingGame.UI.ActivePause.On ? Time.unscaledDeltaTime : Time.deltaTime;
 
+        /// <summary>A / D twice (#386): from the other side amidships, else hard over that way.</summary>
+        bool DoubleTapped(Keyboard keyboard)
+        {
+            bool right = keyboard.dKey.wasPressedThisFrame, left = keyboard.aKey.wasPressedThisFrame;
+            if (right == left) return false;
+            float way = right ? 1f : -1f;
+            if (way != tapDir || Time.unscaledTime - tapAt > DoubleTap)
+            {
+                tapAt = Time.unscaledTime; tapDir = way; tapFrom = steerInput;
+                tapHeld = false;
+                return false;
+            }
+            tapAt = -9f;   // a third press starts anew
+            steerInput = tapFrom * way < -helmDeadZone ? 0f : way;
+            detentLeft = 0f;
+            tapHeld = true;
+            return true;
+        }
+
         void UpdateHelm(Keyboard keyboard, Gamepad pad)
         {
             float dir = keyboard == null ? 0f : (keyboard.dKey.isPressed ? 1 : 0) - (keyboard.aKey.isPressed ? 1 : 0);
+            if (keyboard != null && DoubleTapped(keyboard)) return;
+            if (dir == 0f) tapHeld = false;
+            if (tapHeld) dir = 0f;
             if (pad != null && !SailingGame.UI.PadWheel.HoldsHelm)   // the wheel open: the left stick is its, the helm holds
             {
                 if (PadInput.Down(pad.leftStickButton)) { steerInput = 0f; detentLeft = 0f; }   // L3: amidships

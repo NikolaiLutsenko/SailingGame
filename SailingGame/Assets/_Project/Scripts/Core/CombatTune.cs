@@ -21,6 +21,9 @@ namespace SailingGame.Core
         Reload, Repair, Pumps, FireFight, Refloat, SailWork, Helm,
         Speed, Acceleration, TurnRadius, TurnRate,
         Flood,
+        HelmEase, HelmEaseWay,   // #386: the rudder home; how much by her way
+        TurnInertia, Pivot,
+        Pace,   // #386: how many times quicker than life she sails and manoeuvres (×1 = SailPolar.gameSpeedMultiplier)
         Harm, Magazine,   // switches: 1 = on (the game as it is), 0 = off
     }
 
@@ -49,7 +52,14 @@ namespace SailingGame.Core
             return v;
         }
 
-        public static float Get(Knob k) => values[(int)k];
+        /// <summary>The number to reckon with: a manoeuvre's rates go with <see cref="Knob.Pace"/> too (M7.3).</summary>
+        public static float Get(Knob k) => k switch
+        {
+            Knob.Speed or Knob.TurnRate or Knob.Helm or Knob.HelmEase or Knob.SailWork => values[(int)k] * values[(int)Knob.Pace],
+            _ => values[(int)k],
+        };
+        /// <summary>The knob itself, as its slider stands.</summary>
+        public static float Raw(Knob k) => values[(int)k];
         /// <summary>A switch (<see cref="Knob.Harm"/>, <see cref="Knob.Magazine"/>).</summary>
         public static bool On(Knob k) => values[(int)k] > 0.5f;
         /// <summary>A knob each kind of shot has its own of; <paramref name="round"/> is the round shot's.</summary>
@@ -188,6 +198,7 @@ namespace SailingGame.Core
         public static float Min(Knob k) => k switch
         {
             Knob.CrewKills or Knob.Through or Knob.FireChance or Knob.Ram or Knob.AimLoss or Knob.AimFreeRate => 0f,
+            Knob.HelmEaseWay => 0f,
             Knob.Flood or Knob.Harm or Knob.Magazine => 0f,
             Knob.RoundFall or Knob.ChainFall or Knob.GrapeFall => 0f,
             Knob.RoundSpreadGrowth or Knob.ChainSpreadGrowth or Knob.GrapeSpreadGrowth => 0f,
