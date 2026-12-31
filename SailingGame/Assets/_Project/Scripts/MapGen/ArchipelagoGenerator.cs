@@ -949,7 +949,7 @@ namespace SailingGame.MapGen
             if (mouths.Count == 0) return mouths;
             // the banks of a ria are beaches and mud, not cliffs
             var toRia = new float[n];
-            DistanceField.Compute(ria, res, toRia, new int[n]);
+            DistanceField.Compute(ria, res, toRia);
             for (int k = 0; k < n; k++)
                 if (h[k] >= 0f && toRia[k] < 6f) cliff[k] *= MapMath.Smoothstep(1.5f, 6f, toRia[k]);
             return mouths;
@@ -1005,8 +1005,8 @@ namespace SailingGame.MapGen
             for (int k = 0; k < n; k++) { water[k] = h[k] <= 0f; land[k] = !water[k]; anyW |= water[k]; anyL |= land[k]; }
             if (!anyW || !anyL) return;
             var toWater = new float[n]; var toLand = new float[n];
-            DistanceField.Compute(water, res, toWater, new int[n]);
-            DistanceField.Compute(land, res, toLand, new int[n]);
+            DistanceField.Compute(water, res, toWater);
+            DistanceField.Compute(land, res, toLand);
             var field = new float[n];
             for (int k = 0; k < n; k++) field[k] = land[k] ? toWater[k] - 0.5f : 0.5f - toLand[k];
             for (int pass = 0; pass < 2; pass++) GridFilter.Mean(field, res, 1);

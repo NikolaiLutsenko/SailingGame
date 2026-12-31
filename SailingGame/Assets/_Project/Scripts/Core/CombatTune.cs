@@ -92,14 +92,14 @@ namespace SailingGame.Core
         }
 
         static bool? locked;
-        /// <summary>The arena and the capture runs: always ×1.</summary>
+        /// <summary>The arena and the capture runs: always ×1. Not a voyage opened to be played (-voyagePlay).</summary>
         public static bool Locked
         {
             get
             {
                 if (locked.HasValue) return locked.Value;
                 bool on = Application.isBatchMode;
-                foreach (var a in Environment.GetCommandLineArgs()) on |= a.StartsWith("-arena") || a.StartsWith("-capture");
+                foreach (var a in Environment.GetCommandLineArgs()) { on |= a.StartsWith("-arena") || a.StartsWith("-capture"); if (a == "-voyagePlay") return (locked = false).Value; }
                 locked = on;
                 return on;
             }

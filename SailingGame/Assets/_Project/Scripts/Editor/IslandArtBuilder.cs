@@ -55,9 +55,13 @@ namespace SailingGame.EditorTools
         /// the rock meshes keep it — the user likes those brown rocks.</summary>
         static string TextureOf(string layer) => layer == "Rock_Sandstone" ? "Ground_Slope" : layer;
 
-        /// <summary>The arrays: the 16 layers, then the rocks' second textures (IslandMap.LayerAlts, M19.21).</summary>
-        static int SliceCount => Layers.Length + IslandMap.LayerAlts.Length;
-        static string SliceTexture(int s) => s < Layers.Length ? TextureOf(Layers[s].tex) : IslandMap.LayerAlts[s - Layers.Length].tex;
+        /// <summary>The arrays: the 16 layers; the grass's other textures (IslandMap.LayerAlts) in the slices of the layers laid nowhere.</summary>
+        static int SliceCount => Layers.Length;
+        static string SliceTexture(int s)
+        {
+            int i = System.Array.IndexOf(IslandMap.AltSlices, s);
+            return i >= 0 && i < IslandMap.LayerAlts.Length ? IslandMap.LayerAlts[i].tex : TextureOf(Layers[s].tex);
+        }
 
         /// <summary>
         /// Menu / batch: the islands' textures, layers and materials made again in the game scene, without rebuilding
@@ -235,7 +239,7 @@ namespace SailingGame.EditorTools
             if (shader == null) { Debug.LogError("[Islands] shader SailingGame/IslandTerrain not found"); return null; }
             var albedo = AssetDatabase.LoadAssetAtPath<Texture2DArray>(AlbedoArrayPath);
             var normal = AssetDatabase.LoadAssetAtPath<Texture2DArray>(NormalArrayPath);
-            bool stale = force || albedo == null || normal == null || albedo.depth != SliceCount;
+            bool stale = force || albedo == null || normal == null || albedo.depth != SliceCount || normal.depth != SliceCount;
             // #29: arrays made before their ids were fixed (CreateAsset gave each machine its own GUID, so the committed
             // material changed on every machine's build): made once again with the id from the path
             if (!stale && (AssetDatabase.AssetPathToGUID(AlbedoArrayPath) != GeneratedAssets.GuidFor(AlbedoArrayPath) ||

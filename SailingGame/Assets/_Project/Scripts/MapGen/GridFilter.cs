@@ -18,7 +18,7 @@ namespace SailingGame.MapGen
         {
             float sign = low ? -1f : 1f;
             int w = 2 * r + 1, len = (res + 2 * r + w - 1) / w * w;   // the line with r cells of nothing at both ends
-            var tmp = new float[a.Length];
+            var tmp = Reuse.Take<float>(a.Length);
             Parallel.For(0, res, MapThreads.Options, () => (to: new float[len], from: new float[len]), (j, _, buf) =>
             {
                 float[] to = buf.to, from = buf.from;
@@ -67,12 +67,13 @@ namespace SailingGame.MapGen
                     for (int i = 0; i < m; i++) { float p = from[x + i], q = to[y + i]; a[dst + i] = (p > q ? p : q) * sign; }
                 }
             });
+            Reuse.Give(ref tmp);
         }
 
         /// <summary>The mean within r cells; past the grid's edge there is nothing.</summary>
         public static void Mean(float[] a, int res, int r)
         {
-            var tmp = new float[a.Length];
+            var tmp = Reuse.Take<float>(a.Length);
             Parallel.For(0, res, MapThreads.Options, j =>
             {
                 int b = j * res, cnt = 0;
@@ -105,12 +106,13 @@ namespace SailingGame.MapGen
                     else for (int i = 0; i < m; i++) sum[i] -= tmp[src + i];
                 }
             });
+            Reuse.Give(ref tmp);
         }
 
         /// <summary>The mean within r cells; past the edge its cell goes on.</summary>
         public static void MeanHeld(float[] a, int res, int r)
         {
-            var tmp = new float[a.Length];
+            var tmp = Reuse.Take<float>(a.Length);
             float inv = 1f / (2 * r + 1);
             Parallel.For(0, res, MapThreads.Options, j =>
             {
@@ -142,6 +144,7 @@ namespace SailingGame.MapGen
                     }
                 }
             });
+            Reuse.Give(ref tmp);
         }
     }
 }

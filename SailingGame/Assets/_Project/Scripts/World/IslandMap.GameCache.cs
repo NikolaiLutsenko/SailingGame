@@ -239,6 +239,13 @@ namespace SailingGame.World
 
         public const string CodeHashFile = "MapCodeHash.txt";
 
+        /// <summary>Files that only show a map or say when one is made; nothing of theirs is in a file. A constant the making
+        /// reads does not belong in them (#375: a line of the log had spoilt all of the world's islands).</summary>
+        static readonly HashSet<string> ShowOnly = new HashSet<string>
+        {
+            "IslandMap.Stream.cs", "IslandMap.Ahead.cs", "FarIslands.cs", "FarEdge.cs", "FarLand.cs", "LandTiles.cs", "LandCells.cs", "LandGround.cs", "LandSkin.cs", "LandShade.cs", "GroundBake.cs", "FloraImpostors.cs", "IslandFlora.Gather.cs",
+        };
+
         /// <summary>FNV-1a over the map code's files (name and text, line ends ignored), as hex. Also the build's (MapCodeHashBuild).</summary>
         public static string HashMapCode(string scriptsDir)
         {
@@ -248,7 +255,7 @@ namespace SailingGame.World
                 string d = Path.Combine(scriptsDir, dir);
                 if (!Directory.Exists(d)) continue;
                 foreach (var f in Directory.GetFiles(d, "*.cs"))
-                    if (!f.EndsWith("Capture.cs", StringComparison.Ordinal)) files.Add(f);
+                    if (!f.EndsWith("Capture.cs", StringComparison.Ordinal) && !ShowOnly.Contains(Path.GetFileName(f))) files.Add(f);
             }
             if (files.Count == 0) return null;
             files.Sort(StringComparer.Ordinal);

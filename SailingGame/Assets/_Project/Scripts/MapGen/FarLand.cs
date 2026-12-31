@@ -13,22 +13,19 @@ namespace SailingGame.MapGen
     /// </summary>
     public sealed class FarLand
     {
-        /// <summary>The farthest coast shown, m.</summary>
-        public const float Reach = 40000f;
-        /// <summary>An island with its coast this near the terrain is a model, a farther one is in the horizon only, m.</summary>
-        public const float ModelReach = 6000f;
-        /// <summary>Bearings round the horizon, ridges one behind another at a bearing, floats a texel.</summary>
-        public const int Columns = 8192, Ridges = 6, Channels = 4;
-        public const int Rows = Ridges;
+        /// <summary>The farthest coast with a model, m. Past 48 km they are wholly under the sea and rise out of it till 40 (FarIsland.shader,
+        /// FAR_RISE): at 40 km they came whole in a frame (the user, 2026-12-30).</summary>
+        public const float Reach = 50000f;
+        /// <summary>An island with its coast this near the terrain has its real ground at once, a farther one when its file is read
+        /// (<see cref="ToRefine"/>); the land's map goes as far, m.</summary>
+        public const float NearReach = 6000f;
         /// <summary>The shadow's map: texels a side, the side, m.</summary>
         public const int ShadeSize = 512;
         public const float ShadeSide = 60000f;
+        const int Columns = 2048;   // bearings round the horizon (Top)
         /// <summary>A bearing with nothing on it.</summary>
         public const float Nothing = -0.004f;
         const float EarthR = 6360000f;
-        /// <summary>Where one layer of the horizon ends and the next begins, m (as FarLayers in FarIslands.hlsl). By distance, not
-        /// by turn: a column's third ridge may be 20 km off and its neighbour's 35, and what is between them came out as a comb.</summary>
-        static readonly float[] Layers = { 14000f, 18000f, 23000f, 29000f, 36000f };
         static readonly float[] Hollow = { 100f, 320f }, HollowDeep = { 14f, 38f };   // the valleys darkened: the ground round, and how deep under it is whole, m
         const float Crowns = 9f;     // the woods on the ground, m
         const float Broken = 0.5f;   // how deep the saddles of a low top are cut
@@ -171,6 +168,24 @@ namespace SailingGame.MapGen
             return list;
         }
 
+        /// <summary>The islands not by their real terrain yet that are to have models round this hole, or come soon to have.</summary>
+        public List<int> ToModel(Hole hole)
+        {
+            var list = new List<int>();
+            foreach (var i in isles.Values) if (!i.real && i.From(hole) < NearReach + 1500f) list.Add(i.index);
+            return list;
+        }
+
+        /// <summary>The nearest of the islands not by its real terrain yet that <paramref name="has"/> it; −1: none.</summary>
+        public int ToRefine(Hole hole, Func<int, bool> has, HashSet<int> not)
+        {
+            var list = new List<Isle>();
+            foreach (var i in isles.Values) if (!i.real && !not.Contains(i.index) && !i.Inside(hole) && i.From(hole) < Reach) list.Add(i);
+            list.Sort((a, b) => a.From(hole).CompareTo(b.From(hole)));
+            foreach (var i in list) if (has(i.index)) return i.index;
+            return -1;
+        }
+
         Isle Raise(int index)
         {
             var p = world.islands[index];
@@ -189,7 +204,7 @@ namespace SailingGame.MapGen
             var water = new bool[n];
             for (int q = 0; q < n; q++) water[q] = mask[q] < 0f;
             var inland = new float[n];
-            DistanceField.Compute(water, res, inland, new int[n]);
+            DistanceField.Compute(water, res, inland);
             float most = 0f;
             for (int q = 0; q < n; q++) most = Math.Max(most, inland[q] * cell / k);
             var isle = New(index, p.x - r * cell, p.z - r * cell, cell, res);
@@ -232,7 +247,12 @@ namespace SailingGame.MapGen
         /// <summary>The island by its own terrain (<see cref="WorldTerrain.MakeIsland"/>), every third cell: at a hole's rim the
         /// two meet.</summary>
         /// <param name="ash">0…1 per cell of the map: a volcano's bare ash and crater; null: none</param>
-        public void Refine(int index, MapData map, float[] ash)
+        public void Refine(int index, MapData map, float[] ash) => Take(ByLand(index, map, ash));
+        /// <summary>The island as another is of its number; not if it is forgotten meanwhile.</summary>
+        public void Take(Isle isle) { if (isles.ContainsKey(isle.index)) isles[isle.index] = isle; }
+
+        /// <summary>For Refine, without touching the land (any thread).</summary>
+        public Isle ByLand(int index, MapData map, float[] ash)
         {
             const int step = 3;
             var p = world.islands[index];
@@ -292,7 +312,7 @@ namespace SailingGame.MapGen
                     isle.grass[q] = (byte)(255f * grassy / all * (1f - burnt));
                     isle.wet[q] = (byte)(255f * (wet != null ? wet[from] : 0.5f));
                 }
-            isles[index] = isle;
+            return isle;
         }
 
         /// <summary>How thick the woods of the islands with models stand, 1 the usual: by the terrain's own mask in the hole, so a
@@ -303,7 +323,7 @@ namespace SailingGame.MapGen
         {
             foreach (var isle in isles.Values)
             {
-                if (isle.noise != null || isle.Inside(hole) || isle.From(hole) >= ModelReach) continue;   // it stands in the world: once is enough
+                if (isle.noise != null || isle.From(hole) >= Reach) continue;   // it stands in the world: once is enough
                 var t = new float[isle.res * isle.res]; var noise = new float[isle.res * isle.res];
                 Parallel.For(0, isle.res, MapThreads.Options, j =>
                 {
@@ -321,50 +341,12 @@ namespace SailingGame.MapGen
             }
         }
 
-        /// <summary>A tree past the hole's rim: world x, z, the ground there, m, and where it grows (0 woods, 1 grass, 2 sand).</summary>
-        public struct FringeTree { public float x, z, y, thick; public byte on; public uint dice; }
         /// <summary>The terrain's own islands get models too, for a comparison with their trees (FarIslands: -voyageFarOver).</summary>
         public static bool All;
         static readonly float SteepFrom = MapMath.Smoothstep(1f, 1.9f, 1.3f);
-        const float FringeWide = 700f, FringeStep = 8f;
-
-        /// <summary>The terrain's trees going on past its edge, fewer and fewer: without them the woods end in a straight line,
-        /// models on one side and their picture on the other.</summary>
-        public List<FringeTree> Fringe(Hole hole)
-        {
-            var list = new List<FringeTree>();
-            foreach (var isle in isles.Values)
-            {
-                if (isle.From(hole) > FringeWide || isle.Inside(hole)) continue;
-                float wide = (isle.res - 1) * isle.cell, reach = hole.half + FringeWide;
-                int i0 = (int)Math.Ceiling(Math.Max(isle.x0, hole.x - reach) / FringeStep), i1 = (int)(Math.Min(isle.x0 + wide, hole.x + reach) / FringeStep);
-                int j0 = (int)Math.Ceiling(Math.Max(isle.z0, hole.z - reach) / FringeStep), j1 = (int)(Math.Min(isle.z0 + wide, hole.z + reach) / FringeStep);
-                for (int j = j0; j < j1; j++)
-                    for (int i = i0; i < i1; i++)
-                    {
-                        float past = Math.Max(Math.Abs(i * FringeStep - hole.x), Math.Abs(j * FringeStep - hole.z)) - hole.half;
-                        if (past < 8f || past > FringeWide) continue;
-                        ulong hash = MapHash.Hash(0x307UL, ((ulong)(uint)i << 32) | (uint)j);
-                        float a = (hash & 0xFFFF) / 65535f, b = ((hash >> 16) & 0xFFFF) / 65535f, c = ((hash >> 32) & 0xFFFF) / 65535f;
-                        float keep = 1f - past / FringeWide;
-                        keep = (float)Math.Pow(keep, 1.5);
-                        if (c > keep) continue;
-                        float x = (i + a) * FringeStep, z = (j + b) * FringeStep, h = isle.At(x, z);
-                        if (h < 1.5f) continue;
-                        int q = (int)((z - isle.z0) / isle.cell + 0.5f) * isle.res + (int)((x - isle.x0) / isle.cell + 0.5f);
-                        if (isle.rock[q] > 128) continue;
-                        byte on = isle.sand[q] > 128 ? (byte)2 : isle.grass[q] > 115 ? (byte)1 : (byte)0;
-                        if (c > keep * (on == 0 ? 1f : on == 1 ? 0.25f : 0.1f)) continue;
-                        if (on == 0) h -= Crowns * MapMath.Smoothstep(2f, 8f, h);
-                        list.Add(new FringeTree { x = x, z = z, y = h, thick = isle.thick != null ? isle.thick[q] : 1f, on = on, dice = (uint)(hash >> 40) });
-                    }
-            }
-            return list;
-        }
-
         /// <summary>The map of the land that has models: texels a side, its side, m (about the hole's middle).</summary>
         public const int LandSize = 1024;
-        public static float LandSide(Hole hole) => 2f * (hole.half + ModelReach);
+        public static float LandSide(Hole hole) => 2f * (hole.half + NearReach);
         /// <summary>The side of the wide map, all the land of the horizon, m.</summary>
         public const float WideSide = 88000f;
 
@@ -399,7 +381,7 @@ namespace SailingGame.MapGen
             for (int k = 0; k < land.Length; k++) { land[k] = h[k] > 0f; highest = Math.Max(highest, h[k]); }
             var o = new float[n * n * 2];
             var away = new float[n * n];
-            if (highest > 0f) DistanceField.Compute(land, n, away, new int[n * n]);
+            if (highest > 0f) DistanceField.Compute(land, n, away);
             for (int k = 0; k < land.Length; k++) { o[k * 2] = h[k]; o[k * 2 + 1] = highest > 0f ? away[k] * texel : side; }
             // the nearest land may lie past this map's edge: a ray must not jump over it
             if (wide != null)
@@ -519,42 +501,25 @@ namespace SailingGame.MapGen
             };
         }
 
-        /// <summary>
-        /// The horizon round (<paramref name="ox"/>, <paramref name="oz"/>): <see cref="Rows"/> × <see cref="Columns"/> ×
-        /// <see cref="Channels"/> floats; column 0 looks south, then west, north, east. The layers (<see cref="Layers"/>) nearest first: the slope up
-        /// to the top (seen from sea level, the Earth's curve taken off), the distance of it, km, how the sun lights the face,
-        /// the distance of the shore before it, km. An island that has a model (nearer the hole than <see cref="ModelReach"/>) is in
-        /// the last row only. <paramref name="top"/>, <paramref name="ridgeTop"/>: the highest slope of all and of the ridges.
-        /// </summary>
-        /// <param name="eye">the camera's height, m: what stands highest against the sky is another place from above than from the sea</param>
-        public float[] Bake(float ox, float oz, float eye, Hole hole, float sunX, float sunY, float sunZ, out float top, out float ridgeTop)
+        /// <summary>The steepest look up from the sea at (<paramref name="ox"/>, <paramref name="oz"/>) that still meets an island past the hole, as a
+        /// slope, the Earth's curve taken off.</summary>
+        public float Top(float ox, float oz, Hole hole)
         {
-            var o = new float[Rows * Columns * Channels];
             var seen = new List<Isle>();
             foreach (var i in isles.Values) if (!i.Inside(hole) && i.From(hole) < Reach) seen.Add(i);
             var near = seen.ToArray();
-            float Away(Isle i) => (float)Math.Sqrt((i.x - ox) * (i.x - ox) + (i.z - oz) * (i.z - oz));
-            Array.Sort(near, (a, b) => (Away(a) - a.radius).CompareTo(Away(b) - b.radius));
             var mid = new float[near.Length];
             var wide = new float[near.Length];
             for (int n = 0; n < near.Length; n++)
             {
-                float d = Away(near[n]), r = near[n].radius + near[n].cell;
-                mid[n] = (float)Math.Atan2(near[n].x - ox, near[n].z - oz);
+                float dx = near[n].x - ox, dz = near[n].z - oz, d = (float)Math.Sqrt(dx * dx + dz * dz), r = near[n].radius + near[n].cell;
+                mid[n] = (float)Math.Atan2(dx, dz);
                 wide[n] = d <= r ? 4f : (float)Math.Asin(r / d);
             }
-            var modelled = Array.ConvertAll(near, i => i.From(hole) < ModelReach);
             var tops = new float[Columns];
-            var ridges = new float[Columns];
             Parallel.For(0, Columns, MapThreads.Options, c =>
             {
-                float az = ((c + 0.5f) / Columns - 0.5f) * 2f * (float)Math.PI, dx = (float)Math.Sin(az), dz = (float)Math.Cos(az);
-                const int all = Ridges;
-                float high = Nothing;
-                Span<float> bestSeen = stackalloc float[Ridges];
-                bestSeen.Fill(-10f);
-                Span<float> best = stackalloc float[all], at = stackalloc float[all], shore = stackalloc float[all], sumW = stackalloc float[all], sumLit = stackalloc float[all];
-                for (int r = 0; r < all; r++) { best[r] = Nothing; at[r] = shore[r] = 20000f; sumW[r] = sumLit[r] = 0f; }
+                float az = ((c + 0.5f) / Columns - 0.5f) * 2f * (float)Math.PI, dx = (float)Math.Sin(az), dz = (float)Math.Cos(az), high = Nothing;
                 for (int n = 0; n < near.Length; n++)
                 {
                     if (MapMath.AngleDiff(az, mid[n]) > wide[n]) continue;
@@ -562,40 +527,17 @@ namespace SailingGame.MapGen
                     float to = (isle.res - 1) * isle.cell, t0 = 0f, t1 = 1e9f;
                     Clip(isle.x0 - ox, isle.x0 + to - ox, dx, ref t0, ref t1);
                     Clip(isle.z0 - oz, isle.z0 + to - oz, dz, ref t0, ref t1);
-                    float shoreAt = 0f, step = isle.cell * 0.5f;
-                    for (float d = Math.Max(t0, 200f); d < t1; d += step)
+                    for (float d = Math.Max(t0, 200f); d < t1; d += isle.cell * 0.5f)
                     {
                         float px = ox + dx * d, pz = oz + dz * d, h = isle.At(px, pz);
-                        if (h <= 0f || hole.Has(px, pz)) continue;
-                        if (shoreAt == 0f) shoreAt = d;   // its first: a bay behind it is no gap in the silhouette
-                        float t = (h - d * d / (2f * EarthR)) / d;
-                        int layer = 0;
-                        while (layer < Ridges - 1 && d > Layers[layer]) layer++;
-                        high = Math.Max(high, t);
-                        float seen2 = t - eye / d;
-                        bool own = !modelled[n] && t > Nothing && seen2 > bestSeen[layer];
-                        if (!own) continue;
-                        float e = isle.cell, gx = (isle.At(px + e, pz) - isle.At(px - e, pz)) / (2f * e), gz = (isle.At(px, pz + e) - isle.At(px, pz - e)) / (2f * e);
-                        float lit = Math.Max(0f, (sunY - gx * sunX - gz * sunZ) / (float)Math.Sqrt(1f + gx * gx + gz * gz));
-                        float w = Math.Min(0.003f, seen2 - bestSeen[layer]);
-                        bestSeen[layer] = seen2;
-                        sumW[layer] += w; sumLit[layer] += w * lit;
-                        best[layer] = t; at[layer] = d; shore[layer] = shoreAt;
+                        if (h > 0f && !hole.Has(px, pz)) high = Math.Max(high, (h - d * d / (2f * EarthR)) / d);
                     }
                 }
                 tops[c] = high;
-                ridges[c] = Nothing;
-                for (int r = 0; r < Ridges; r++) ridges[c] = Math.Max(ridges[c], best[r]);
-                for (int r = 0; r < Ridges; r++)
-                {
-                    int q = (r * Columns + c) * Channels;
-                    o[q] = best[r]; o[q + 1] = at[r] * 0.001f; o[q + 2] = sumW[r] > 0f ? sumLit[r] / sumW[r] : 0f; o[q + 3] = shore[r] * 0.001f;
-                }
             });
-            top = ridgeTop = Nothing;
+            float top = Nothing;
             foreach (float t in tops) top = Math.Max(top, t);
-            foreach (float t in ridges) ridgeTop = Math.Max(ridgeTop, t);
-            return o;
+            return top;
         }
 
         static void Clip(float a, float b, float d, ref float t0, ref float t1)

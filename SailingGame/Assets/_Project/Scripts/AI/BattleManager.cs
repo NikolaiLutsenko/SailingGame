@@ -22,8 +22,6 @@ namespace SailingGame.AI
             Voyage }
 
         public ShipTeam player;
-        [Tooltip("Legacy scene target, hidden when a session starts")]
-        public GameObject dummy;
         public ShipAI[] enemies = new ShipAI[2];
         public ShipAI ally;
         // ---- a fleet battle (BattleMode.Fleet, #214, M11.3): set by the new battle window before Begin
@@ -334,7 +332,6 @@ namespace SailingGame.AI
 
             if (ownAI != null) Place(ownAI, p, 0f, bow, ShipTeam.PlayerTeam, ownDifficulty, ownCaptain);
             else player.gameObject.SetActive(true);
-            if (dummy != null) dummy.SetActive(false);
             GunLaying.SetUp(player.GetComponent<ShipCannons>(), !arena && ownAI == null);
             bool stationary = mode == BattleMode.TargetPractice;
             foreach (var s in fleetAllies) Place(s.ai, s.at, s.turn, bow, ShipTeam.PlayerTeam, stationary: stationary);
@@ -387,7 +384,7 @@ namespace SailingGame.AI
         // dark screen for at least LoadMinSeconds and LoadMinFrames, until the plants are gathered and LoadSmoothFrames
         // frames in a row go evenly (#124: one good frame between two bad ones used to be enough); at most LoadMaxSeconds.
         // Evenly: under LoadSmoothFrame s, or on a slow machine not far over its own usual frame
-        const float LoadMinSeconds = 1f, LoadMaxSeconds = 10f, LoadSmoothFrame = 0.05f;
+        const float LoadMinSeconds = 1f, LoadMaxSeconds = 10f, LoadMaxVoyage = 10f, LoadSmoothFrame = 0.05f;
         const int LoadMinFrames = 30, LoadSmoothFrames = 20;
         static readonly object LoadingKey = new object();
         float loadingSince = -1f;
@@ -415,14 +412,16 @@ namespace SailingGame.AI
                 ? SailingGame.World.IslandMap.Instance.GetComponent<SailingGame.World.IslandFlora>() : null;
             var ocean = SailingGame.Ocean.OceanFFT.Instance;
             bool heightsReady = ocean == null || ocean.HeightsReady;
-            bool settled = heightsReady && (flora == null || flora.Ready);
+            bool far = Mode == BattleMode.Voyage && !arena;   // the career's horizon (#379)
+            if (far) SailingGame.Core.IdleCores.Hurry();   // the player waits for the islands: every core on them
+            bool settled = heightsReady && (flora == null || flora.Ready) && (!far || SailingGame.World.FarIslands.Arrived);
             float frame = Time.unscaledDeltaTime;
             loadingSmooth = settled && frame < Mathf.Max(LoadSmoothFrame, loadingUsual * 1.5f) ? loadingSmooth + 1 : 0;
             loadingUsual = Mathf.Lerp(loadingUsual, Mathf.Min(frame, 0.25f), 0.2f);
             bool ready = settled && waited >= LoadMinSeconds && loadingFrames >= LoadMinFrames && loadingSmooth >= LoadSmoothFrames;
             // The arena draws nothing: a few frames for the terrain and the waves' heights to arrive, no more
             if (arena && !arenaView) ready = heightsReady && loadingFrames >= 8;
-            if (!ready && waited < LoadMaxSeconds) return;
+            if (!ready && waited < (far ? LoadMaxVoyage : LoadMaxSeconds)) return;
             Loading = false;
             SailingGame.Core.GameTime.Release(LoadingKey);
             Debug.Log($"[Battle] world ready in {waited:F2} s, {loadingFrames} frames" + (ready ? "" : " (gave up waiting)"));
@@ -780,7 +779,7 @@ namespace SailingGame.AI
             GUI.color = Color.white;
             loadingStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 30, alignment = TextAnchor.MiddleCenter };
             loadingStyle.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
-            GUI.Label(new Rect(0, 0, Screen.width, Screen.height), "Завантаження…", loadingStyle);
+            GUI.Label(new Rect(0, 0, Screen.width, Screen.height), Mode == BattleMode.Voyage ? "Завантаження островів навколо…" : "Завантаження…", loadingStyle);
         }
 
         string headText;

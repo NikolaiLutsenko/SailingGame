@@ -67,11 +67,12 @@ Shader "SailingGame/GroundPatch"
             };
 
             float Hash21(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x); }
+            #include "../CellHash.hlsl"
             float ValueNoise(float2 p)
             {
                 float2 c = floor(p), f = frac(p);
                 f = f * f * (3.0 - 2.0 * f);
-                return lerp(lerp(Hash21(c), Hash21(c + float2(1, 0)), f.x), lerp(Hash21(c + float2(0, 1)), Hash21(c + float2(1, 1)), f.x), f.y);
+                return lerp(lerp(CellHash(c), CellHash(c + float2(1, 0)), f.x), lerp(CellHash(c + float2(0, 1)), CellHash(c + float2(1, 1)), f.x), f.y);
             }
 
             Varyings vert(Attributes v)

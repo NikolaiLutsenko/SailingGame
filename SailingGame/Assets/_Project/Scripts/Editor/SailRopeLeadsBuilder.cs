@@ -64,12 +64,13 @@ namespace SailingGame.EditorTools
                 var entry = Bake(hull);
                 result[hull.shipClass] = Serialize(entry);
                 updated++;
-                foreach (var instance in new[] { hull, ship.enemy1.GetComponent<ShipHull>(), ship.enemy2.GetComponent<ShipHull>(),
-                    ship.ally.GetComponent<ShipHull>(), window.battle.dummy.GetComponent<ShipHull>() })
+                var model = Resources.Load<UI.ShipModel>(UI.ShipModel.Folder + ship.shipClass);
+                foreach (var prefab in new[] { model.player, model.bot })
                 {
-                    if (instance.shipClass != hull.shipClass || instance.ropeLeadsInput == entry.input) continue;
-                    instance.ropeLeadsInput = entry.input;
-                    EditorSceneManager.MarkSceneDirty(instance.gameObject.scene);
+                    var own = prefab.GetComponent<ShipHull>();
+                    if (own.ropeLeadsInput == entry.input) continue;
+                    own.ropeLeadsInput = entry.input;
+                    PrefabUtility.SavePrefabAsset(prefab);
                 }
             }
 

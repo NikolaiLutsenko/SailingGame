@@ -4,7 +4,7 @@ namespace SailingGame.World
 {
     /// <summary>
     /// The land as those read it who do not draw it (the baked ground, the hills' shade, the harbours, the grass): a battle's
-    /// one Terrain, or the career's grid of heights, whose tiles draw it (LandTiles, #347).
+    /// one Terrain, or the career's grid of heights, drawn by LandCells (#347, #379).
     /// </summary>
     sealed class LandGround
     {
@@ -13,7 +13,8 @@ namespace SailingGame.World
 
         readonly Terrain whole;
         readonly ushort[] fine;
-        readonly LandTiles tiles;
+        /// <summary>The career's: what LandCells draws it by.</summary>
+        public readonly LandPatches Patches;
         readonly GameObject holder;
 
         /// <summary>The map's corner and lowest ground in the scene, m; its sides and whole height.</summary>
@@ -36,9 +37,9 @@ namespace SailingGame.World
             Material = whole.materialTemplate;
         }
 
-        public LandGround(LandTiles tiles, ushort[] fine, int samples, Texture heights, Vector3 place, Vector3 size, Material material)
+        public LandGround(LandPatches patches, ushort[] fine, int samples, Texture heights, Vector3 place, Vector3 size, Material material)
         {
-            this.tiles = tiles;
+            Patches = patches;
             this.fine = fine;
             this.place = place;
             Size = size;
@@ -50,31 +51,31 @@ namespace SailingGame.World
         /// <summary>The scene's zero has moved.</summary>
         public void Carry(Vector3 by) => place += by;
 
-        /// <summary>The scene's object the land hangs on; null: tiles.</summary>
+        /// <summary>The scene's object the land hangs on; null: the career.</summary>
         public Terrain Whole => whole;
         public bool Active => holder == null || holder.activeInHierarchy;
 
         public bool Drawn
         {
-            get => whole != null ? whole.drawHeightmap : !tiles.Hidden;
-            set { if (whole != null) whole.drawHeightmap = value; else tiles.Hidden = !value; }
+            get => whole != null ? whole.drawHeightmap : !LandCells.Hidden;
+            set { if (whole != null) whole.drawHeightmap = value; else LandCells.Hidden = !value; }
         }
 
         /// <summary>The land goes into the sun's shadow map (LandShade puts it out).</summary>
         public bool Casts
         {
-            get => (whole != null ? whole.shadowCastingMode : tiles.Shadows) != UnityEngine.Rendering.ShadowCastingMode.Off;
+            get => whole != null ? whole.shadowCastingMode != UnityEngine.Rendering.ShadowCastingMode.Off : LandCells.Casts;
             set
             {
-                var mode = value ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
-                if (whole != null) whole.shadowCastingMode = mode; else tiles.Shadows = mode;
+                if (whole != null) whole.shadowCastingMode = value ? UnityEngine.Rendering.ShadowCastingMode.On : UnityEngine.Rendering.ShadowCastingMode.Off;
+                else LandCells.Casts = value;
             }
         }
 
         public float PixelError
         {
-            get => whole != null ? whole.heightmapPixelError : tiles.PixelError;
-            set { if (whole != null) whole.heightmapPixelError = value; else tiles.PixelError = value; }
+            get => whole != null ? whole.heightmapPixelError : LandCells.PixelError;
+            set { if (whole != null) whole.heightmapPixelError = value; else LandCells.PixelError = value; }
         }
 
         /// <summary>A sample's height over the lowest ground, m.</summary>

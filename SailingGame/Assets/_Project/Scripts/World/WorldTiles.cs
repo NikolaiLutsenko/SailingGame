@@ -297,12 +297,28 @@ namespace SailingGame.World
             MapBlob.Write(w, t.plants, typeof(IslandFlora.Instance[]));
         }
 
+        static void Fill(BinaryReader r, byte[] to)
+        {
+            for (int got = 0; got < to.Length;)
+            {
+                int more = r.Read(to, got, to.Length - got);
+                if (more <= 0) throw new EndOfStreamException("a tile ends early");
+                got += more;
+            }
+        }
+
+        /// <summary>The window is made: its tiles' arrays go to the next one (that a tile was kept can still be asked).</summary>
+        internal static void Done(Window w)
+        {
+            foreach (var t in w.tiles) if (t != null) { Reuse.Give(ref t.heights); Reuse.Give(ref t.soil); }
+        }
+
         static Tile UnpackTile(BinaryReader r)
         {
-            var t = new Tile { heights = new ushort[Fine * Fine] };
-            var bytes = r.ReadBytes(Fine * Fine * 2);
-            t.soil = r.ReadBytes(Layers * Soil * Soil);
-            if (bytes.Length != Fine * Fine * 2 || t.soil.Length != Layers * Soil * Soil) throw new EndOfStreamException("a tile ends early");
+            var t = new Tile { heights = Reuse.Take<ushort>(Fine * Fine), soil = Reuse.Take<byte>(Layers * Soil * Soil) };
+            var bytes = Reuse.Take<byte>(Fine * Fine * 2);
+            Fill(r, bytes);
+            Fill(r, t.soil);
             for (int z = 0, at = 0; z < Fine; z++)
                 for (int x = 0; x < Fine; x++, at++)
                 {
@@ -310,6 +326,7 @@ namespace SailingGame.World
                     int v = bytes[at] | bytes[Fine * Fine + at] << 8;
                     t.heights[at] = unchecked((ushort)(((v >> 1) ^ -(v & 1)) + left + under - corner));
                 }
+            Reuse.Give(ref bytes);
             t.plants = (IslandFlora.Instance[])MapBlob.Read(r, typeof(IslandFlora.Instance[]));
             return t;
         }

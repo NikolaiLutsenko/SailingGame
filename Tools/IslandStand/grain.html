@@ -1,0 +1,63 @@
+<!DOCTYPE html><html lang="uk"><meta charset="utf-8"><title>Зерно далекого лісу</title>
+<style>
+body{margin:0;background:#1b1f22;color:#dde3e6;font:14px/1.4 system-ui,sans-serif}
+#knobs{position:sticky;top:0;background:#1b1f22ee;padding:10px 14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:6px 18px;border-bottom:1px solid #3a4247;z-index:1}
+label{display:grid;grid-template-columns:1fr auto;gap:0 8px}label input{grid-column:1/3;width:100%}output{font-variant-numeric:tabular-nums}
+#line{padding:8px 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}code{background:#0f1214;padding:4px 8px;border-radius:4px;user-select:all}
+button{background:#34566b;color:#fff;border:0;border-radius:4px;padding:6px 12px;cursor:pointer}
+.row{padding:6px 14px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:6px}canvas{width:100%;image-rendering:pixelated;display:block}.num{color:#9fb0b8;font-size:13px}
+</style>
+<div id="knobs"></div>
+<div id="line"><button id="copy">Скопіювати числа</button><button id="reset">Скинути</button><code id="out"></code></div>
+<div id="rows"></div>
+<script>
+/*DATA*/
+// every cell of the slope has its own dice, nothing between the cells is smoothed
+const K=[['s','Сила зерна',0,2,.02,0.52],['k','Рідкі яскраві пікселі',0,1,.02,0.1],['r','Рудуваті й зелені поруч',0,1,.02,0.44],['b','Скелі між деревами',0,1,.02,1],['p','Клітинка, пікселів',.5,3,.05,1],['w','Витягнуті вшир: частка',0,1,.05,.4],['q','Плями: більші й слабші',0,1,.02,0.18],['e','Кромка: на скільки пікселів ширше',0,8,.5,3],['f','Кромка: густота',0,1,.05,0.6],['R','Червоний',.4,1.8,.02,1.04],['G','Зелений',.4,1.8,.02,1],['B','Синій',.4,1.8,.02,0.98],['t','Яскравість лісу',.6,1.3,.01,1.05]];
+const hash=(x,y,n)=>{let h=Math.imul(x,374761393)+Math.imul(y,668265263)+Math.imul(n,1274126177)|0;h=Math.imul(h^h>>>13,1274126177);h^=h>>>16;h=Math.imul(h,-2048144789);return((h^h>>>15)>>>0)/4294967296},two=(x,y,n)=>hash(x,y,n)-hash(x,y,n+50);   // −1…1, mostly near 0
+const v={},lin=x=>{x/=255;return x<=.04045?x/12.92:((x+.055)/1.055)**2.4},srgb=x=>{x=Math.max(0,Math.min(1,x));return 255*(x<=.0031308?x*12.92:1.055*x**(1/2.4)-.055)};
+const img=s=>new Promise(r=>{const i=new Image;i.onload=()=>{const c=document.createElement('canvas');c.width=i.width;c.height=i.height;const g=c.getContext('2d',{willReadFrequently:true});g.drawImage(i,0,0);r({w:i.width,h:i.height,d:g.getImageData(0,0,i.width,i.height).data})};i.src='data:image/png;base64,'+s});
+// the haze over the wood: how much of its own light comes through, and the haze's colour (linear; by how the real wood's pixels differ, clear day)
+const HAZE=[.25,.36,.4],through=km=>{const w=km*1000+1200;return Math.exp(-6.2e-5*(w-.5*Math.max(w-5000,0)))};
+function stats(p,w,h){let n=0,s=[0,0,0],L=new Float32Array(w*h);for(let i=0;i<w*h;i++){L[i]=.2126*p[i*4]+.7152*p[i*4+1]+.0722*p[i*4+2];if(p[i*4+3]==255){n++;for(let k=0;k<3;k++)s[k]+=p[i*4+k]}}
+ let e=0,x1=0,y1=0,c=0,e3=0;const D=(x,y)=>{let a=0,m=0;for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++){a+=L[(y+j)*w+x+i];m++}return L[y*w+x]-a/m};
+ for(let y=3;y<h-3;y++)for(let x=3;x<w-3;x++)if(p[(y*w+x)*4+3]==255&&p[(y*w+x+1)*4+3]==255&&p[((y+1)*w+x)*4+3]==255){const d=D(x,y);e+=d*d;e3+=d*d*d;x1+=d*D(x+1,y);y1+=d*D(x,y+1);c++}
+ return{n:c,rgb:s.map(a=>Math.round(a/n)),e:Math.sqrt(e/c),x:x1/e,y:y1/e,k:e3/c/(e/c)**1.5}}
+const say=s=>s.n<200?'замало лісу для чисел, порівнюй на око':`колір ${s.rgb.join(', ')} · сила ${s.e.toFixed(1)} · сусіди вшир ${s.x.toFixed(2)}, вгору ${s.y.toFixed(2)} · ${s.k>0?'світлі':'темні'} цятки ${Math.abs(s.k).toFixed(2)}`;
+function grain(V){const{w,h,d}=V.base,o=new Uint8ClampedArray(d),m=V.m,T=through(V.km),z=m*v.p;
+ // the pixel (x, y) of wood whose colour is under i
+ const paint=(x,y,i)=>{const at=(y*w+x)*4,Y=Math.floor(y*m/z);let X=Math.floor(x*m/z);
+  // some crowns are two cells wide: pairs shifted from row to row
+  const o2=hash(0,Y,11)<.5?1:0,P=X+o2>>1;if(hash(P,Y,12)<v.w)X=P*2-o2;
+  const e=two(X,Y,1),R=two(X,Y,2)*v.r;
+  const l=Math.max(1+v.s*1.6*e+v.k*(e>.45?3*(e-.45):0)-v.k*.083+v.q*two(X>>2,Y>>2,4),0)*v.t;
+  // some of the cells are the island's rock, lit as the rock is, each turned its own way
+  let hue=[Math.max(1+R,.8),1-R*.3,1];const n=.25*hue[0]+.7*hue[1]+.05*hue[2],stone=Math.min(1.4*v.b*Math.max(two(X,Y,3),0),1),turn=1+.6*two(X,Y,8);
+  for(let k=0;k<3;k++){const c=lin(d[i+k]),f=HAZE[k]*(1-T),own=Math.max(c-f,0);o[at+k]=srgb(Math.min(c,f)+own*l*hue[k]/n*v['RGB'[k]]*(1-stone)+V.rock[k]*turn*stone)}};
+ if(!V.rock){// the rock's own light in this view: the ground beside the wood
+  let c=0,q=[0,0,0],y0=h,y1=0;for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(d[(y*w+x)*4+3]==255){y0=Math.min(y0,y);y1=Math.max(y1,y)}
+  for(let y=y0;y<y1-2;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;if(d[i+3]==255||.2126*d[i]+.7152*d[i+1]+.0722*d[i+2]>160||d[i]>d[i+2])continue;c++;for(let k=0;k<3;k++)q[k]+=Math.max(lin(d[i+k])-HAZE[k]*(1-T),0)}
+  V.rock=q.map(a=>a/Math.max(c,1))}
+ const wood=(x,y)=>x>=0&&y>=0&&x<w&&y<h&&d[(y*w+x)*4+3]==255,N=Math.ceil(v.e),sky=i=>.2126*d[i]+.7152*d[i+1]+.0722*d[i+2]>168&&d[i+2]>d[i]+30;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*4;if(d[i+3]==255){paint(x,y,i);continue}if(!sky(i)||!N)continue;
+  // past the edge: tufts two pixels wide of their own height, and holes
+  let far=99,from=0;for(let j=0;j<=N+2;j++)for(let g=-N;g<=N;g++){const r=Math.hypot(g,j);if(r<far&&wood(x+g,y+j)){far=r;from=((Math.min(y+j+2,h-1))*w+x+g)*4;if(d[from+3]!=255)from=((y+j)*w+x+g)*4}}
+  if(far>v.e+1)continue;const tuft=v.e*(.25+.75*hash(x>>1,7,5));if(far-1<tuft&&hash(x,y,6)<v.f+(1-v.f)*Math.max(1-far/2,0))paint(x,y,from)}
+ return o}
+// pairs of neighbours: how much they differ, half of them and the most different hundredth; the darkest and the lightest
+function alike(p,w,h,a){const L=(x,y)=>{const i=(y*w+x)*4;return .2126*p[i]+.7152*p[i+1]+.0722*p[i+2]},D=(x,y)=>{let q=0;for(let j=-2;j<=2;j++)for(let i=-2;i<=2;i++)q+=L(x+i,y+j);return L(x,y)-q/25},M=(x,y)=>a[(y*w+x)*4+3]==255;let e=0,u=0,t=0;for(let y=3;y<h-3;y++)for(let x=3;x<w-3;x++)if(M(x,y)&&M(x+1,y)&&M(x,y+1)){const d=D(x,y);e+=d*d;u+=d*D(x+1,y);t+=d*D(x,y+1)}return[u/e,t/e]}
+function pairs(p,w,h,a){const D=[],A=[],L=i=>.2126*p[i*4]+.7152*p[i*4+1]+.0722*p[i*4+2],C=[[],[]];for(let y=0;y<h-1;y++)for(let x=0;x<w-1;x++){const i=y*w+x;if(a[i*4+3]!=255)continue;A.push(L(i));for(const j of[i+1,i+w])if(a[j*4+3]==255){D.push(Math.abs(L(i)-L(j)));C[0].push(Math.abs(p[i*4]-p[i*4+1]-p[j*4]+p[j*4+1]));C[1].push(Math.abs(p[i*4+2]-p[i*4+1]-p[j*4+2]+p[j*4+1]))}}
+ const q=(s,...t)=>{s.sort((x,y)=>x-y);return t.map(t=>s[Math.floor((s.length-1)*t)]||0)};return{al:alike(p,w,h,a),n:A.length,d:q(D,.5,.9,.99),l:q(A,.01,.5,.99),c:[q(C[0],.8)[0],q(C[1],.8)[0]]}}
+const mean=(p,a)=>{let n=0,q=[0,0,0];for(let i=0;i<a.length;i+=4)if(a[i+3]==255){n++;for(let k=0;k<3;k++)q[k]+=p[i+k]}return q.map(x=>x/n)};
+const tell=(s,c)=>`середній колір ${c.map(x=>x.toFixed(0)).join(', ')} · подібні вшир ${s.al[0].toFixed(2)}, угору ${s.al[1].toFixed(2)} · сусідні пікселі різняться: половина на ${s.d[0].toFixed(0)}, десята частина на ${s.d[1].toFixed(0)}, сота на ${s.d[2].toFixed(0)} · найтемніше ${s.l[0].toFixed(0)}, найсвітліше ${s.l[2].toFixed(0)} · колір ${s.c.map(x=>x.toFixed(0)).join(' / ')}`;
+const ZW=60,ZH=44,cut=(V,d,c)=>{const W=Math.min(ZW,V.base.w),H=Math.min(ZH,V.base.h),X=Math.min(Math.round(V.base.w*.18),V.base.w-W),Y=Math.min(Math.round(V.base.h*.45),V.base.h-H),im=new ImageData(W,H);c.width=W;c.height=H;for(let y=0;y<H;y++)for(let x=0;x<W;x++)for(let k=0;k<4;k++)im.data[(y*W+x)*4+k]=k==3?255:d[((y+Y)*V.base.w+x+X)*4+k];c.getContext('2d').putImageData(im,0,0)};
+function draw(){for(const V of VIEWS){const o=grain(V);V.g.putImageData(new ImageData(o,V.base.w,V.base.h),0,0);cut(V,o,V.z);V.num.textContent=tell(pairs(o,V.base.w,V.base.h,V.base.d),mean(o,V.base.d))}
+ out.textContent=K.map(k=>k[0]+' '+v[k[0]]).join('  ');location.hash=K.map(k=>v[k[0]]).join(',')}
+let wait=0;const later=()=>{cancelAnimationFrame(wait);wait=requestAnimationFrame(draw)};
+(async()=>{const was=location.hash.slice(1).split(',').map(Number);
+ K.forEach(([k,name,a,b,s,d],i)=>{v[k]=was.length==K.length&&isFinite(was[i])?was[i]:d;const l=document.createElement('label');l.innerHTML=`<span>${name}</span><output>${v[k]}</output><input type=range min=${a} max=${b} step=${s} value=${v[k]}>`;const r=l.querySelector('input');r.oninput=()=>{v[k]=+r.value;l.querySelector('output').textContent=v[k];later()};r.dataset.k=k;knobs.append(l)});
+ reset.onclick=()=>{location.hash='';location.reload()};copy.onclick=()=>navigator.clipboard.writeText(out.textContent);
+ for(const V of VIEWS){V.full=await img(V.full);V.base=await img(V.base);const r=document.createElement('div');r.className='row';r.innerHTML=`<b>${V.km} км</b> <span class=num>ліворуч справжній, праворуч зерно; нижче ті самі пікселі збільшено</span><div class=pair>${'<div><canvas></canvas><canvas style="margin-top:4px"></canvas><div class=num></div></div>'.repeat(2)}</div>`;const[c1,z1,c2,z2]=r.querySelectorAll('canvas'),n1=r.querySelectorAll('.pair .num')[0];V.num=r.querySelectorAll('.pair .num')[1];
+  for(const[c,p]of[[c1,V.full],[c2,V.base]]){c.width=p.w;c.height=p.h}const f=V.full.d.slice();for(let i=3;i<f.length;i+=4)f[i]=255;c1.getContext('2d').putImageData(new ImageData(f,V.full.w,V.full.h),0,0);cut(V,V.full.d,z1);V.g=c2.getContext('2d');V.z=z2;n1.textContent=tell(pairs(V.full.d,V.base.w,V.base.h,V.base.d),mean(V.full.d,V.base.d));rows.append(r)}
+ draw()})();
+</script></html>

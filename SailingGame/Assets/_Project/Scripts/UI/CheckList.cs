@@ -88,6 +88,8 @@ namespace SailingGame.UI
                 () => WeatherClouds.Instance != null ? (WeatherClouds.Instance.show ? 1f : 0f) : (float?)null,
                 v => WeatherClouds.Instance.show = v > 0.5f),
             new Binding("ground.baked", "Земля: запечена", "toggle", 0f, 1f, () => World.GroundBake.On ? 1f : 0f, v => World.GroundBake.On = v > 0.5f),
+            new Binding("sea.nearIslandMirrorModels", "Ближні відбиття островів: перевернуті моделі", "toggle", 0f, 1f,
+                () => Ocean.SeaMirrorTuning.NearIslandModels ? 1f : 0f, v => Ocean.SeaMirrorTuning.SetNearIslandModels(v > 0.5f)),
             new Binding("ground.pace", "Запікання за кадр, квадратів", "slider", 2f, 48f, () => World.GroundBake.PerFrame, v => World.GroundBake.PerFrame = Mathf.RoundToInt(v)),
             new Binding("ground.live", "Показати каскади кольорами (червоне — стіні бракує квадрата)", "toggle", 0f, 1f, () => World.GroundBake.ShowLive ? 1f : 0f, v => World.GroundBake.ShowLive = v > 0.5f),
             new Binding("ground.seabed", "Дно під водою: спрощене", "toggle", 0f, 1f, () => World.GroundBake.SeabedEasy > 0 ? 1f : 0f, v => World.GroundBake.SeabedEasy = v > 0.5f ? 7 : 0),
@@ -98,16 +100,10 @@ namespace SailingGame.UI
             new Binding("ground.mesh", "Похибка сітки островів, % висоти екрана", "slider", 0.2f, 2f,
                 () => World.IslandMap.MeshErrorTry > 0f ? World.IslandMap.MeshErrorTry : Core.GameSettings.IslandDetail * 0.1f,
                 v => { World.IslandMap.MeshErrorTry = v; World.IslandMap.Instance?.ApplyPixelError(); }),
-            new Binding("woods.from", "Ліс: перші дерева з, м", "slider", 4500f, 9000f, () => World.IslandFlora.WoodsFrom, v => World.IslandFlora.WoodsFrom = v),
+            new Binding("woods.from", "Ліс: перші дерева з, м", "slider", 3500f, 9000f, () => World.IslandFlora.WoodsFrom, v => World.IslandFlora.WoodsFrom = v),
             new Binding("woods.full", "Ліс: повний до, м", "slider", 1500f, 4500f, () => World.IslandFlora.WoodsFull, v => World.IslandFlora.WoodsFull = v),
-            new Binding("stream.on", "Світ довантажується на ходу", "toggle", 0f, 1f, () => World.IslandMap.Streaming ? 1f : 0f, v => World.IslandMap.Streaming = v > 0.5f),
-            new Binding("stream.limit", "Довантаження: межа на кадр, мс", "slider", 0.5f, 10f, () => World.IslandMap.FrameLimit, v => World.IslandMap.FrameLimit = v),
             new Binding("stream.edge", "Довантаження: без межі ближче до краю ніж, м", "slider", 0f, 3500f, () => World.IslandMap.NoLimitUnder, v => World.IslandMap.NoLimitUnder = v),
-            new Binding("stream.cores", "Довантаження: ядер у фоні", "slider", 1f, 16f, () => World.IslandMap.Cores, v => World.IslandMap.Cores = Mathf.RoundToInt(v)),
-            new Binding("stream.tiles", "Нових плиток землі за кадр", "slider", 1f, 100f, () => World.LandTiles.RiseAFrame, v => World.LandTiles.RiseAFrame = Mathf.RoundToInt(v)),
-            new Binding("stream.zero", "Нуль сцени зсувається, коли корабель далі ніж, м", "slider", 13000f, 40000f, () => World.SceneZero.From, v => World.SceneZero.From = v),
-            new Binding("stream.melt", "Модель острова тане в терен, с", "slider", 0f, 10f, () => World.FarIslands.MeltFor, v => World.FarIslands.MeltFor = v),
-            new Binding("stream.grow", "Ліс на новій землі виростає за, с", "slider", 0f, 60f, () => World.IslandFlora.GrowFor, v => World.IslandFlora.GrowFor = v),
+            new Binding("stream.melt", "Точний острів з'являється й зникає за, с", "slider", 0f, 20f, () => World.FarIslands.MeltFor, v => World.FarIslands.MeltFor = v),
             new Binding("ground.distance", "Відстань біля курсора", "toggle", 0f, 1f, () => World.GroundBake.ShowDistance ? 1f : 0f, v => World.GroundBake.ShowDistance = v > 0.5f),
             new Binding("sea.far", "Хвилі далеко від берега ×", "slider", 1f, 2f, () => SailingGame.Ocean.SeaTune.FarLong, v => SailingGame.Ocean.SeaTune.FarLong = v),
             new Binding("sea.lee", "Хвилі за островом ×", "slider", 0f, 1f, () => SailingGame.Ocean.SeaTune.Lee, v => SailingGame.Ocean.SeaTune.Lee = v),
@@ -191,24 +187,35 @@ namespace SailingGame.UI
             catch (Exception e) { Debug.LogWarning($"[CheckList] {path} not read: {e.Message}"); }
         }
 
+        // Off the main thread, one after another: the disk was busy for 5 s and the game stood still on Enter (the user, 2026-12-30)
+        static System.Threading.Tasks.Task writes = System.Threading.Tasks.Task.CompletedTask;
+        static bool ends;
+        static void Later(Action write)
+        {
+            if (!ends) { ends = true; Application.quitting += () => writes.Wait(10000); }
+            writes = writes.ContinueWith(_ => write(), System.Threading.Tasks.TaskScheduler.Default);
+        }
+
         static bool Save()
         {
             // Publish a complete snapshot even when the agent reads it while the user is making changes.
-            string staged = resultPath + "." + result.runId + ".tmp";
-            try
+            string staged = resultPath + "." + result.runId + ".tmp", to = resultPath, text = JsonUtility.ToJson(result, true);
+            Later(() =>
             {
-                File.WriteAllText(staged, JsonUtility.ToJson(result, true));
-                if (File.Exists(resultPath)) File.Replace(staged, resultPath, null);
-                else File.Move(staged, resultPath);
-                saveError = "";
-                return true;
-            }
-            catch (Exception e)
-            {
-                saveError = "Не вдалося зберегти. Спробуй ще раз.";
-                Debug.LogWarning($"[CheckList] {resultPath} not written: {e.Message}");
-                return false;
-            }
+                try
+                {
+                    File.WriteAllText(staged, text);
+                    if (File.Exists(to)) File.Replace(staged, to, null);
+                    else File.Move(staged, to);
+                    saveError = "";
+                }
+                catch (Exception e)
+                {
+                    saveError = "Не вдалося зберегти. Спробуй ще раз.";
+                    Debug.LogWarning($"[CheckList] {to} not written: {e.Message}");
+                }
+            });
+            return true;
         }
 
         static bool Send(string message)
@@ -223,8 +230,12 @@ namespace SailingGame.UI
                 return false;
             }
             string notification = MessageText(n - 1).Replace("\r\n", " ").Replace('\n', ' ').Replace('\r', ' ');
-            try { File.AppendAllText(messagesPath, $"{DateTime.Now:HH:mm:ss} {notification}\n"); }
-            catch (Exception e) { Debug.LogWarning($"[CheckList] {messagesPath} not written: {e.Message}"); }
+            string line = $"{DateTime.Now:HH:mm:ss} {notification}\n", log = messagesPath;
+            Later(() =>
+            {
+                try { File.AppendAllText(log, line); }
+                catch (Exception e) { Debug.LogWarning($"[CheckList] {log} not written: {e.Message}"); }
+            });
             Attach(null);
             scroll.y = float.MaxValue;   // the newest message and the line in sight
             return true;
@@ -235,13 +246,12 @@ namespace SailingGame.UI
         {
             string path = Path.ChangeExtension(resultPath, null);   // <file>.result
             path = Path.ChangeExtension(path, $".shot{n}.png");
-            try { File.WriteAllBytes(path, attached.image.EncodeToPNG()); }
-            catch (Exception e)
+            var png = attached.image.EncodeToPNG();
+            Later(() =>
             {
-                saveError = "Не вдалося зберегти знімок. Спробуй ще раз.";
-                Debug.LogWarning($"[CheckList] {path} not written: {e.Message}");
-                return false;
-            }
+                try { File.WriteAllBytes(path, png); }
+                catch (Exception e) { Debug.LogWarning($"[CheckList] {path} not written: {e.Message}"); }
+            });
             result.shots.Add(new Shot
             {
                 n = n, file = Path.GetFileName(path),
@@ -403,7 +413,9 @@ namespace SailingGame.UI
 
         static float ShotHeight(float lh) => attached != null ? lh * 4f + 4f : 0f;
 
-        static float FooterHeight(float width, float lh) => lh * 3f + ShotHeight(lh) + InputHeight(width, lh) + 14f;
+        static float FooterHeight(float width, float lh) => lh * 3f + ShotHeight(lh) + InputHeight(width, lh) + 14f + RecordHeight(lh);
+
+        static float RecordHeight(float lh) => World.BlinkCapture.On ? lh * 1.3f + 6f : 0f;
 
         static float HistoryHeight(float width, float lh)
         {
@@ -492,8 +504,19 @@ namespace SailingGame.UI
             // Tab is the game's (the focus on a ship): IMGUI would move the keys into the line with it (user 2026-12-14)
             if (!Typing && e.isKey && (e.keyCode == KeyCode.Tab || e.character == '\t')) e.Use();
             DrawInput(input);
-            if (GUI.Button(new Rect(footerX, input.yMax + 6f, lh * 6f, lh * 1.3f), "Закрити гру", button)) Application.Quit();
-            if (GUI.Button(new Rect(input.xMax - lh * 6f, input.yMax + 6f, lh * 6f, lh * 1.3f), "Знімок", button)) snapshots.Take(Attach);
+            float buttons = input.yMax + 6f;
+            if (World.BlinkCapture.On)
+            {
+                bool runs = World.BlinkCapture.Recording;
+                if (GUI.Button(new Rect(footerX, buttons, input.width, lh * 1.3f), runs ? "● Щось сталось — зберегти останню хвилину" : "Хвилину збережено · писати далі", button))
+                {
+                    if (!runs) World.BlinkCapture.Resume();
+                    else Send($"[Запис] Щось сталось, останню хвилину збережено: {Path.GetFileName(World.BlinkCapture.Stop())}");
+                }
+                buttons += RecordHeight(lh);
+            }
+            if (GUI.Button(new Rect(footerX, buttons, lh * 6f, lh * 1.3f), "Закрити гру", button)) Application.Quit();
+            if (GUI.Button(new Rect(input.xMax - lh * 6f, buttons, lh * 6f, lh * 1.3f), "Знімок", button)) snapshots.Take(Attach);
             GUI.color = keep;
         }
 

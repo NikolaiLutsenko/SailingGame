@@ -1505,10 +1505,18 @@ namespace SailingGame.Core
             list.Add(new Step { name = "islandMirrorShape", off = () => GameSettings.ApplyIslandMirror(1), on = () => GameSettings.ApplyIslandMirror(GameSettings.IslandMirror) });
             // #307: the career's far islands, whole and by parts
             void Far(string step, Action<bool> set) => list.Add(new Step { name = step, off = () => set(true), on = () => set(false) });
+            // #358: the ground's finer mesh, % of the screen's height it may err by, against the preset's: a patch changes its mesh in a frame
+            foreach (int tenths in new[] { 6, 4, 2 })
+                Far("landMesh0" + tenths, v => { SailingGame.World.IslandMap.MeshErrorTry = v ? tenths * 0.1f : 0f; SailingGame.World.IslandMap.Instance?.ApplyPixelError(); });
             Far("farIslesOff", v => SailingGame.World.FarIslands.SweepHidden = SailingGame.World.FarIslands.SweepNoShade = v);
             Far("farIslesModelsOff", v => SailingGame.World.FarIslands.SweepNoModels = v);
+            Far("farIslesWoodsOld", v => (SailingGame.World.IslandFlora.WoodsFrom, SailingGame.World.IslandFlora.WoodsFull) = v ? (5500f, 4500f) : (6000f, 3000f));   // #358: the trees' end as it was
+            Far("farIslesEdgeOff", v => SailingGame.World.FarIslands.SweepNoEdge = v);
             Far("farIslesMirrorOff", v => SailingGame.World.FarIslands.SweepNoMirror = v);
             Far("farIslesFlipUnread", v => SailingGame.World.FarIslands.SweepFlipUnread = v);   // drawn, but the sea does not read it
+            bool nearIslandModels = SeaMirrorTuning.NearIslandModels;
+            if (SailingGame.UI.CareerVoyage.Active && nearIslandModels)
+                Far("nearIslandMirrorModels", v => SeaMirrorTuning.SetNearIslandModels(!v));
             Far("farIslesShoalsOff", v => SailingGame.World.FarIslands.SweepNoShoals = v);
             Far("farIslesVapourOff", v => SailingGame.World.FarIslands.SweepNoVapour = v);
             if (SailingGame.UI.CareerVoyage.Active)   // #328: what the career's clock costs a frame, with the time going (ClockBench)

@@ -13,13 +13,13 @@ float3 FloraTufts(float3 foot, float size)
     return float3((float2(cs.x, -cs.y) / w * 0.5 + 0.5) * _ScreenParams.xy, min(metres / (0.9 * clamp(size, 0.5, 3.0)), 0.4));
 }
 
-float FloraTuftHash(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x); }
+#include "CellHash.hlsl"
 
 float FloraTuft(float2 p)
 {
     float2 c = floor(p), f = frac(p);
     f = f * f * (3.0 - 2.0 * f);
-    return lerp(lerp(FloraTuftHash(c), FloraTuftHash(c + float2(1, 0)), f.x), lerp(FloraTuftHash(c + float2(0, 1)), FloraTuftHash(c + float2(1, 1)), f.x), f.y);
+    return lerp(lerp(CellHash(c), CellHash(c + float2(1, 0)), f.x), lerp(CellHash(c + float2(0, 1)), CellHash(c + float2(1, 1)), f.x), f.y);
 }
 
 void FloraDissolve(half2 fade, float2 px, float3 tufts)

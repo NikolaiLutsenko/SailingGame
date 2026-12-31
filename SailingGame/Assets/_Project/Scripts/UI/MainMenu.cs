@@ -151,7 +151,9 @@ namespace SailingGame.UI
             }
             bool ice = biome != null && biome.name == "Northern";
             if (islands != null) islands.StartShowcase(ice, MapSide);
-            if (!ShowShip()) { Abandon(); yield break; }
+            int first = Random.Range(0, window.ships.Length);
+            yield return window.ships[first].Load();
+            if (!ShowShip(first)) { Abandon(); yield break; }
             RollWeather(db, biome);
 
             // the map (made on the worker), then a moment for the plants and the first frames, under the curtain
@@ -185,27 +187,15 @@ namespace SailingGame.UI
         }
 
         /// <summary>One random ship of the game on the menu's sea, sailing by herself under the menu's camera.</summary>
-        bool ShowShip()
+        bool ShowShip(int k)
         {
             var ships = window.ships;
-            var can = new List<int>();
-            for (int i = 0; i < ships.Length; i++) if (ships[i] != null && ships[i].player != null) can.Add(i);
-            if (can.Count == 0) return false;
-            int k = can[Random.Range(0, can.Count)];
-            for (int i = 0; i < ships.Length; i++)
-            {
-                if (ships[i] == null) continue;
-                if (ships[i].player != null) ships[i].player.gameObject.SetActive(i == k);
-                // nobody else on the menu's sea: the bots' copies and the target dummy (the battle sets them again)
-                if (ships[i].enemy1 != null) ships[i].enemy1.gameObject.SetActive(false);
-                if (ships[i].enemy2 != null) ships[i].enemy2.gameObject.SetActive(false);
-                if (ships[i].ally != null) ships[i].ally.gameObject.SetActive(false);
-            }
-            if (window.battle != null && window.battle.dummy != null) window.battle.dummy.SetActive(false);
+            if (ships[k].player == null) return false;
+            foreach (var e in ships) e.Hide();
             cards = new ShipCard[ships.Length];
             for (int i = 0; i < ships.Length; i++)
             {
-                if (ships[i] == null || ships[i].player == null) continue;
+                if (ships[i] == null) continue;
                 var c = cards[i] = ShipCard.Of(ships[i]);
                 maxTons = Mathf.Max(maxTons, c.tons); maxKnots = Mathf.Max(maxKnots, c.knots); maxTurn = Mathf.Max(maxTurn, c.turn);
                 maxGuns = Mathf.Max(maxGuns, c.guns); maxCrew = Mathf.Max(maxCrew, c.crew);
@@ -254,6 +244,7 @@ namespace SailingGame.UI
         {
             swapping = true;
             while (veil < 1f) { veil = Mathf.Min(1f, veil + Mathf.Min(Time.unscaledDeltaTime, 0.05f) / VeilIn); yield return null; }
+            yield return window.ships[k].Load();
             var old = ship;
             Vector3 p = old.transform.position;
             var oldHull = old.GetComponent<ShipHull>();

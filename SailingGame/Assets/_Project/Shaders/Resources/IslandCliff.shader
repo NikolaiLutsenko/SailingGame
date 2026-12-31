@@ -93,7 +93,8 @@ Shader "SailingGame/IslandCliff"
                 return o;
             }
 
-            float Hash21(float2 p) { p = frac(p * float2(0.1031, 0.1030)); p += dot(p, p.yx + 33.33); return frac((p.x + p.y) * p.x) * 2.0 - 1.0; }
+            #include "../CellHash.hlsl"
+            float Hash21(float2 cell) { return CellHash(cell) * 2.0 - 1.0; }
             float ValueNoise(float2 p)
             {
                 float2 c = floor(p), f = frac(p);
@@ -146,12 +147,12 @@ Shader "SailingGame/IslandCliff"
                 }
                 Triplanar(rl, sa, p, n, w, rock, rockN);
                 float3 lt = max(_IslandLayerTint[rl].rgb, 1e-3);
-                if (sa != rl) rock.rgb *= (half3)(_IslandAltTint[(sa - 16u) & 15u].rgb / lt);
+                if (sa != rl) rock.rgb *= (half3)(_IslandAltTint[sa & 15u].rgb / lt);
                 [branch] if (sb != sa)
                 {
                     half4 rb; half3 nb;
                     Triplanar(rl, sb, p, n, w, rb, nb);
-                    if (sb != rl) rb.rgb *= (half3)(_IslandAltTint[(sb - 16u) & 15u].rgb / lt);
+                    if (sb != rl) rb.rgb *= (half3)(_IslandAltTint[sb & 15u].rgb / lt);
                     float tb = saturate((tc - 0.3) / 0.4);
                     tb = saturate(tb + (rb.a - rock.a) * 0.6 * saturate(tb * (1.0 - tb) * 4.0));
                     rock = lerp(rock, rb, tb);

@@ -17,9 +17,6 @@ namespace SailingGame.MapGen
         readonly float[] rock;    // per grid corner: how rocky (0 soft ground … 1 cliff)
         readonly byte[] kind;     // geology per corner (RockRelief.Limestone/Basalt/Sandstone)
         readonly ulong seed;
-        // tilted sandstone beds (v11, RockRelief.Strata) of the island nearest each corner: direction and tan(dip)
-        readonly short[] near;
-        readonly float[] stDx, stDz, stTan;
 
         public TerrainDetail(MapData map, byte[] rockKind)
         {
@@ -42,28 +39,6 @@ namespace SailingGame.MapGen
                     r = Math.Max(r, 0.9f * Smooth(0.45f, 1.1f, slope));   // any steep slope is rock showing through
                     raw[k] = r;
                 }
-            // the nearest island of each corner (as IslandFlora.RockKindMap) and its strata
-            int ni = map.islands.Count;
-            near = new short[res * res];
-            stDx = new float[ni]; stDz = new float[ni]; stTan = new float[ni];
-            for (int q = 0; q < ni; q++) RockRelief.Strata(map, q, out stDx[q], out stDz[q], out stTan[q]);
-            bool anyTilt = false;
-            foreach (float t in stTan) anyTilt |= t > 0f;
-            if (anyTilt)
-                for (int j = 0; j < res; j++)
-                    for (int i = 0; i < res; i++)
-                    {
-                        int k = j * res + i;
-                        if (h[k] < 0.5f) continue;
-                        float x = map.WorldX(i), z = map.WorldZ(j), best = float.MaxValue;
-                        for (int q = 0; q < ni; q++)
-                        {
-                            var isl = map.islands[q];
-                            float ddx = x - isl.x, ddz = z - isl.z;
-                            float d = (ddx * ddx + ddz * ddz) / Math.Max(1f, isl.radius * isl.radius);
-                            if (d < best) { best = d; near[k] = (short)q; }
-                        }
-                    }
             // a little blur so the detail does not stop at cell edges
             rock = new float[res * res];
             for (int j = 1; j < res - 1; j++)
@@ -100,20 +75,17 @@ namespace SailingGame.MapGen
             int k = j * res + i;
             float fade = Smooth(0.8f, 3f, lin);
             if (fade <= 0f) return baseH;   // #356: nothing that counts for nothing is worked out, here and in Detail
-            int nq = near[k];
-            float Tilt(byte g) => g == RockRelief.Sandstone && nq < stTan.Length && stTan[nq] > 0f
-                ? stTan[nq] * ((x - m.islands[nq].x) * stDx[nq] + (z - m.islands[nq].z) * stDz[nq]) : 0f;
-            if (kind == null) return baseH + fade * r * Detail(x + m.noiseX, z + m.noiseZ, RockRelief.Limestone, baseH, 0f, r);
+            if (kind == null) return baseH + fade * r * Detail(x + m.noiseX, z + m.noiseZ, RockRelief.Limestone, baseH, r);
             // M19.17: the geology of the four corners, blended bilinearly where they differ — taking the nearest corner's
             // made the detail jump along the grid lines between two islands' rocks (straight steps 16 m apart)
             byte g00 = kind[k], g10 = kind[k + 1], g01 = kind[k + res], g11 = kind[k + res + 1];
-            if (g00 == g10 && g00 == g01 && g00 == g11) return baseH + fade * r * Detail(x + m.noiseX, z + m.noiseZ, g00, baseH, Tilt(g00), r);
+            if (g00 == g10 && g00 == g01 && g00 == g11) return baseH + fade * r * Detail(x + m.noiseX, z + m.noiseZ, g00, baseH, r);
             float sum = 0f;
             for (byte g = 0; g <= 2; g++)
             {
                 float w = (g00 == g ? (1f - tx) * (1f - tz) : 0f) + (g10 == g ? tx * (1f - tz) : 0f)
                         + (g01 == g ? (1f - tx) * tz : 0f) + (g11 == g ? tx * tz : 0f);
-                if (w > 0.001f) sum += w * Detail(x + m.noiseX, z + m.noiseZ, g, baseH, Tilt(g), r);
+                if (w > 0.001f) sum += w * Detail(x + m.noiseX, z + m.noiseZ, g, baseH, r);
             }
             return baseH + fade * r * sum;
         }
@@ -205,7 +177,7 @@ namespace SailingGame.MapGen
             return cut;
         }
 
-        float Detail(float x, float z, byte g, float h, float tilt, float r)   // r: how rocky, 0 soft ground … 1 cliff
+        float Detail(float x, float z, byte g, float h, float r)   // r: how rocky, 0 soft ground … 1 cliff
         {
             // domain warp: no straight noise rows
             float wx = x + 10f * QuickNoise.Simplex(seed + 11, x / 50f, z / 50f);
@@ -244,13 +216,8 @@ namespace SailingGame.MapGen
                 }
                 case RockRelief.Sandstone:
                 {
-                    // strata: the slope as steps (≈ 3 units a bed) with blocky ledges
-                    float n = 2.5f * QuickNoise.Fbm(seed + 2, wx / 30f, wz / 30f, 3) + blocks;
-                    // tilted beds (v11): the steps follow the dipping bed plane
-                    float hh = h + n - tilt, step = tilt != 0f ? 7f : 5f;
-                    float q = (float)Math.Floor(hh / step) * step, f = (hh - q) / step;
-                    float terr = q + step * Smooth(0.6f, 0.95f, f);
-                    d = n + (terr - hh) * (tilt != 0f ? 0.95f : 0.85f);
+                    // no beds cut into the slope: the rocks are meshes (#379, the user, 2026-12-30: steps on the slope)
+                    d = 2.5f * QuickNoise.Fbm(seed + 2, wx / 30f, wz / 30f, 3) + blocks;
                     break;
                 }
                 default:

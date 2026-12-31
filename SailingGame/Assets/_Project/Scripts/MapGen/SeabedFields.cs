@@ -263,7 +263,7 @@ namespace SailingGame.MapGen
         public static float[] Away(bool[] site, int n)
         {
             var d = new float[n * n];
-            DistanceField.Compute(site, n, d, new int[n * n]);
+            DistanceField.Compute(site, n, d);
             return d;
         }
 

@@ -305,6 +305,7 @@ namespace SailingGame.Audio
             e.lastPlayed = now;
             if (spatial && speedOfSound > 0f) delay += Mathf.Min(maxDelay, dist / speedOfSound * delayScale);
 
+            using var perf = SailingGame.Core.PerfTimer.Measure("Audio.Play");
             var clip = e.Pick();
             var v = TakeVoice(e.id, e.maxVoices);
             var s = v.src;

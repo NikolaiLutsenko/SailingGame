@@ -13,9 +13,10 @@ namespace SailingGame.World
         public float size;         // its side, m
         public Vector3[] tops;     // from its corner: the piece in squares, xz the middle, y the highest there
         public float square;       // their side, m
-        /// <summary>As the mesh keeps it, 16 bytes: the place from the piece's corner; how open the place is.</summary>
+        /// <summary>As the mesh keeps it, 16 bytes: the place from the piece's corner; how open the place is; 32767: under the ground
+        /// (RockSkin.shader draws it down with the land while that is in another shape: the rock does not hang in the air).</summary>
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
-        public struct Corner { public Vector3 at; public short open, none; }
+        public struct Corner { public Vector3 at; public short open, under; }
         public Corner[] v;
         public Vector3 low, high;  // round it
         public ushort[] tris;
@@ -112,9 +113,11 @@ namespace SailingGame.World
         {
             if (Relief == null) return null;
             if (map.world) Forget(map);
-            var flat = new float[heights.Length];   // Mono reads a row of one array much quicker than [,] (#356)
+            var flat = Reuse.Take<float>(heights.Length);   // Mono reads a row of one array much quicker than [,] (#356)
             System.Buffer.BlockCopy(heights, 0, flat, 0, flat.Length * sizeof(float));
-            return new RockSkin(map, rockKind, flat, minH, span).Everything().ToArray();
+            var rocks = new RockSkin(map, rockKind, flat, minH, span).Everything().ToArray();
+            Reuse.Give(ref flat);
+            return rocks;
         }
 
         // the career: the tiles no edge of a window touches, for the next windows
@@ -582,11 +585,11 @@ namespace SailingGame.World
                 var list = quarters[qz * 2 + qx] ??= new List<int>();
                 for (int e = 0; e < 3; e++) list.Add(tris[t + e]);
             }
-            for (int q = 0; q < 4; q++) if (quarters[q] != null) Pack(where, quarters[q], open, kind, 2 * x + q % 2, 2 * z + q / 2, new Vector3(q % 2, 0f, q / 2) * (size * 0.5f), all);
+            for (int q = 0; q < 4; q++) if (quarters[q] != null) Pack(where, new Frame(this, x * (double)size, z * (double)size), quarters[q], open, kind, 2 * x + q % 2, 2 * z + q / 2, new Vector3(q % 2, 0f, q / 2) * (size * 0.5f), all);
             return all;
         }
 
-        void Pack(Vector3[] where, List<int> tris, List<float> open, int kind, int x, int z, Vector3 corner, List<Rock> all)
+        void Pack(Vector3[] where, Frame f, List<int> tris, List<float> open, int kind, int x, int z, Vector3 corner, List<Rock> all)
         {
             for (int from = 0; from < tris.Count; from += 60000)   // corners by 16 bits
             {
@@ -601,7 +604,7 @@ namespace SailingGame.World
                     {
                         place[i] = at = v.Count;
                         Vector3 own = where[i] - corner;
-                        v.Add(new Rock.Corner { at = own, open = (short)Mathf.RoundToInt(Mathf.Clamp01(open[i]) * 32767f) });
+                        v.Add(new Rock.Corner { at = own, open = (short)Mathf.RoundToInt(Mathf.Clamp01(open[i]) * 32767f), under = where[i].y < Ground(f, where[i].x, where[i].z) ? short.MaxValue : (short)0 });
                         low = Vector3.Min(low, own); high = Vector3.Max(high, own);
                         tall.Add(own);
                     }
@@ -1188,6 +1191,23 @@ namespace SailingGame.World
             return (u - System.Math.Floor(u), v - System.Math.Floor(v));
         }
 
+        /// <summary>The colours of a rock, for its own shader and the far islands' (FarIsland.shader).</summary>
+        internal static void Paint(Material mat, int kind)
+        {
+            mat.SetVector("_RockTint", Tint[kind]);
+            float a = Roll[kind] * Mathf.Deg2Rad, c = Mathf.Cos(a), s = Mathf.Sin(a);
+            mat.SetVector("_RockTurn", new Vector4((float)(c / Wide), (float)(s / Wide), (float)(-s / Tall), (float)(c / Tall)));
+            mat.SetVector("_RockLook", new Vector4(Look[kind].x, Look[kind].y, Look[kind].z, 0f));
+        }
+
+        /// <summary>Where the shader's zero lies in the patches: the world's place x, z, m.</summary>
+        internal static void Lay(Material mat, int kind, double x, double z)
+        {
+            var (u0, v0) = Patch(z, 0.0, 0, kind); var (u1, v1) = Patch(x, 0.0, 1, kind); var (u2, v2) = Patch(0.8 * x + 0.6 * z, 0.8 * z - 0.6 * x, 2, kind);
+            mat.SetVector("_RockSides", new Vector4((float)u0, (float)v0, (float)u1, (float)v1));
+            mat.SetVector("_RockTop", new Vector4((float)u2, (float)v2, 0f, 0f));
+        }
+
         /// <summary>The patches' relief, m.</summary>
         static float Scan(double along, float up, int side, int kind)
         {
@@ -1347,9 +1367,13 @@ namespace SailingGame.World
                 public float square;
                 public bool behind;               // a hill
                 public int asked = -1;
+                public int wait;                  // of its rocks, not on the card yet
+                public float up = -1e9f;          // since when it rises out of the ground, s
+                public Node before;               // the same place's from the last window: drawn till all of this one's are there (#379: they were gone for a frame)
             }
 
-            static readonly int LookId = Shader.PropertyToID("_RockLook"), ZeroId = Shader.PropertyToID("_RockZero"), GrainId = Shader.PropertyToID("_RockGrainAt");
+            static readonly int LookId = Shader.PropertyToID("_RockLook"), ZeroId = Shader.PropertyToID("_RockZero"), GrainId = Shader.PropertyToID("_RockGrainAt"), UpId = Shader.PropertyToID("_RockUp");
+            readonly MaterialPropertyBlock rises = new MaterialPropertyBlock();
             readonly Queue<(Rock rock, Node node)> coming = new Queue<(Rock, Node)>();
             readonly Material[] plain = new Material[3];   // by the rock
             static readonly UnityEngine.Rendering.VertexAttributeDescriptor[] layout =
@@ -1374,12 +1398,9 @@ namespace SailingGame.World
                 for (int k = 0; k < 3; k++)
                 {
                     var mat = plain[k] = new Material(shader) { name = $"Rock skin {k} (runtime)", hideFlags = HideFlags.DontSave };
+                    Paint(mat, k);
                     mat.SetTexture("_Scan", Resources.Load<Texture2D>("RockScan/RockPatches"));
                     mat.SetTexture("_Grain", Resources.Load<Texture2D>("RockScan/RockGrain"));
-                    mat.SetVector("_RockTint", Tint[k]);
-                    float a = Roll[k] * Mathf.Deg2Rad, c = Mathf.Cos(a), s = Mathf.Sin(a);
-                    mat.SetVector("_RockTurn", new Vector4((float)(c / Wide), (float)(s / Wide), (float)(-s / Tall), (float)(c / Tall)));
-                    mat.SetVector(LookId, new Vector4(Look[k].x, Look[k].y, Look[k].z, 0f));
                     Core.LandDepth.Take(mat);
                 }
                 Wear(map, rocks);
@@ -1405,29 +1426,36 @@ namespace SailingGame.World
                     for (int q = 0; q < of.Count; q++) if (!ReferenceEquals(of[q], node.of[q])) return false;
                     return true;
                 }
+                var stay = new Dictionary<(int, int, int), Node>();
                 foreach (var key in new List<(int, int, int)>(nodes.Keys))
                 {
                     var node = nodes[key];
                     now.TryGetValue(key, out var of);
-                    if (Same(node, of)) { Place(node); now.Remove(key); continue; }
-                    Drop(node);
+                    if (Same(node, of))
+                    {
+                        Place(node);
+                        if (node.before != null) Place(node.before);
+                        now.Remove(key);
+                        continue;
+                    }
                     nodes.Remove(key);
+                    var last = node.before ?? node;   // the one that is drawn
+                    if (of == null || last.meshes.Count == 0) { Drop(node); continue; }
+                    if (last != node) { node.before = null; Drop(node); }
+                    Place(last);
+                    stay[key] = last;
                 }
                 foreach (var e in now)
                 {
-                    var node = nodes[e.Key] = new Node { kind = e.Key.Item1, x = e.Key.Item2, z = e.Key.Item3 };
+                    var node = nodes[e.Key] = new Node { kind = e.Key.Item1, x = e.Key.Item2, z = e.Key.Item3, wait = e.Value.Count };
+                    stay.TryGetValue(e.Key, out node.before);
                     Place(node);
                     foreach (var rock in e.Value) { node.of.Add(rock); count += rock.tris.Length / 3; coming.Enqueue((rock, node)); }
                 }
 
                 // where the scans' patches and the grain (13 m) lie in the world, by the shader's three sides
                 double X = midX, Z = midZ, U = 0.8 * X + 0.6 * Z, V = 0.8 * Z - 0.6 * X;
-                for (int k = 0; k < 3; k++)
-                {
-                    var (u0, v0) = Patch(Z, 0.0, 0, k); var (u1, v1) = Patch(X, 0.0, 1, k); var (u2, v2) = Patch(U, V, 2, k);
-                    plain[k].SetVector("_RockSides", new Vector4((float)u0, (float)v0, (float)u1, (float)v1));
-                    plain[k].SetVector("_RockTop", new Vector4((float)u2, (float)v2, 0f, 0f));
-                }
+                for (int k = 0; k < 3; k++) Lay(plain[k], k, X, Z);
                 float Grain(double u) => (float)(u / 13.0 - System.Math.Floor(u / 13.0));
                 grain = new Vector4(Grain(Z), Grain(X), Grain(U), Grain(V));
             }
@@ -1442,6 +1470,8 @@ namespace SailingGame.World
             {
                 node.gone = true;
                 foreach (var m in node.meshes) Object.Destroy(m);
+                if (node.before != null) Drop(node.before);
+                node.before = null;
             }
 
             public void Free()
@@ -1466,6 +1496,9 @@ namespace SailingGame.World
                     if (node.meshes.Count == 0) node.box = m.bounds; else node.box.Encapsulate(m.bounds);
                     m.UploadMeshData(true);
                     node.meshes.Add(m); node.tops.AddRange(rock.tops); node.square = rock.square; node.asked = -1;
+                    if (--node.wait > 0) continue;
+                    if (FarIslands.RockRise > 0f) node.up = Time.unscaledTime;
+                    if (node.before != null) { Drop(node.before); node.before = null; }
                 }
                 if (coming.Count > 0 || told) return;
                 told = true;
@@ -1506,11 +1539,44 @@ namespace SailingGame.World
             // the camera's frustum leaves pieces out by the bounds
             void Submit(Node node)
             {
+                if (node.before != null) { Submit(node.before); return; }
                 if (node.meshes.Count == 0 || BehindHill(node)) return;
                 var rp = new RenderParams(plain[node.kind]) { layer = layer, receiveShadows = true, shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off };
                 rp.worldBounds = new Bounds(node.box.center + node.at + offset, node.box.size);
+                // on the land that has just come: out of the ground as soon as it is there, whatever shape the land has yet (the user, 2026-12-30)
+                float rise = FarIslands.RockRise, left = rise > 0f ? 1f - (Time.unscaledTime - node.up) / rise : 0f;
+                if (left > 0f) { rises.SetFloat(UpId, Mathf.SmoothStep(0f, 1f, left)); rp.matProps = rises; }
                 var at = Matrix4x4.Translate(node.at + offset);
                 foreach (var mesh in node.meshes) Graphics.RenderMesh(rp, mesh, 0, at);
+            }
+
+            internal void DrawMirror(UnityEngine.Rendering.RasterCommandBuffer cmd, Vector3 camera, Plane[] planes,
+                MaterialPropertyBlock properties)
+            {
+                if (Hidden || plain[0] == null) return;
+                foreach (var part in nodes.Values)
+                {
+                    var node = part;
+                    while (node.before != null) node = node.before;
+                    if (node.meshes.Count == 0) continue;
+                    Vector3 origin = node.at + offset;
+                    Vector3 center = node.box.center + origin;
+                    center.y = -center.y;
+                    var bounds = new Bounds(center, node.box.size);
+                    bounds.Expand(8f);
+                    Vector3 closest = bounds.ClosestPoint(new Vector3(camera.x, center.y, camera.z));
+                    if ((new Vector2(closest.x - camera.x, closest.z - camera.z)).sqrMagnitude >= 2400f * 2400f ||
+                        !GeometryUtility.TestPlanesAABB(planes, bounds)) continue;
+
+                    var material = plain[node.kind];
+                    int pass = material.FindPass("FlippedRock");
+                    if (pass < 0) continue;
+                    float rise = FarIslands.RockRise;
+                    float left = rise > 0f ? 1f - (Time.unscaledTime - node.up) / rise : 0f;
+                    properties.SetFloat(UpId, Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(left)));
+                    var matrix = Matrix4x4.Translate(origin);
+                    foreach (var mesh in node.meshes) cmd.DrawMesh(mesh, matrix, material, 0, pass, properties);
+                }
             }
         }
 

@@ -50,7 +50,7 @@ namespace SailingGame.MapGen
         /// <summary>The rim of a square where its land goes under water, m.</summary>
         internal static float RimWidth(MapGenSettings s) => (Rim + 1) * Cell(s);
 
-        static int Node(float world, MapGenSettings s) => (int)Math.Round(world / Cell(s));
+        internal static int Node(float world, MapGenSettings s) => (int)Math.Round(world / Cell(s));
 
         static ulong SeabedSeed(WorldData w) => MapHash.Hash((ulong)(uint)w.seed, MapStream.World, 0x5EAUL);
 
@@ -250,7 +250,7 @@ namespace SailingGame.MapGen
             bool any = false;
             for (int k = 0; k < n; k++) any |= land[k] = h[k] > 0f;
             var off = new float[n];   // from the nearest coast, cells
-            if (any) DistanceField.Compute(land, res, off, new int[n]);
+            if (any) DistanceField.Compute(land, res, off);
             ulong swell = MapHash.Hash(seed, MapStream.Seabed, 2), heads = MapHash.Hash(seed, MapStream.Seabed, 3);
             var raised = new bool[n];
             var reef = new bool[n];

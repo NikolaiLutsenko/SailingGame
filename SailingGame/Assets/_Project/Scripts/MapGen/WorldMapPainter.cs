@@ -363,7 +363,7 @@ namespace SailingGame.MapGen
                 var water = new bool[cells.Length];
                 for (int q = 0; q < cells.Length; q++) water[q] = cells[q] == 0;
                 var inland = new float[cells.Length];
-                DistanceField.Compute(water, Coarse, inland, new int[cells.Length]);
+                DistanceField.Compute(water, Coarse, inland);
                 float cell = w.size / Coarse;
                 ulong seed = MapHash.Hash((ulong)(uint)w.seed, 0x3A1DUL);
                 Parallel.For(0, res, MapThreads.Options, j =>

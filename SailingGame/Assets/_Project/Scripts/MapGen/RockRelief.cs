@@ -9,7 +9,7 @@ namespace SailingGame.MapGen
     /// biomes, in generator units (× worldScale 2.7 = game m; a cell is 6 u = 16 m in the game):
     /// - basalt: crests sharpened (unsharp mask) and the slopes fluted by gullies — knife-edge ridges;
     /// - limestone karst: towers with near-vertical walls, flat or domed tops, on the land and out of the shallows;
-    /// - sandstone: terraces — flat treads and steep risers;
+    /// - sandstone: nothing of its own: the terraces are gone, the rocks are meshes now (#379, the user, 2026-12-30);
     /// - every rocky island: cliffs on the headlands (convex coast), the bays keep their beaches;
     /// - basalt and limestone: sea stacks in the shallows off the coast.
     /// </summary>
@@ -33,25 +33,6 @@ namespace SailingGame.MapGen
             : map.islands[index].home ? Geology(map.islands[index].homeSeed, map.islands[index].homeTheme, 0)
             : Geology(map.seed, map.theme, index);
 
-        /// <summary>
-        /// v11 (PLAN_MapGen next step 1, the user's Skellig reference): half of the sandstone islands have their beds
-        /// tilted — dipping 17…35° toward (dx, dz). Their terraces are then inclined planes: long dip slopes on one side,
-        /// steep scarps on the other (cuestas, like Skellig Michael), instead of level steps. tanDip 0 = level beds.
-        /// The same answer in generator units and in metres (a slope has no unit).
-        /// </summary>
-        public static void Strata(MapData map, int index, out float dx, out float dz, out float tanDip)
-        {
-            dx = 1f; dz = 0f; tanDip = 0f;
-            if (index < 0 || index >= map.islands.Count || Geology(map, index) != Sandstone) return;
-            var isl = map.islands[index];
-            ulong hsh = isl.home ? MapHash.Hash((ulong)(uint)isl.homeSeed, 0x57A7A, 0UL) : MapHash.Hash((ulong)(uint)map.seed, 0x57A7A, (ulong)index);
-            float r0 = (hsh & 0xFFFF) / 65535f, r1 = ((hsh >> 16) & 0xFFFF) / 65535f, r2 = ((hsh >> 32) & 0xFFFF) / 65535f;
-            if (r0 >= 0.5f) return;
-            float a = r1 * 6.2831853f;
-            dx = (float)Math.Cos(a); dz = (float)Math.Sin(a);
-            tanDip = 0.3f + 0.4f * r2;
-        }
-
         /// <summary>Islands with rock of their own (towers, ridges, cliffs, beaches by geology); cays, atolls and banks are coral.</summary>
         public static bool Rocky(IslandArchetype t) =>
             t == IslandArchetype.Mountain || t == IslandArchetype.Ridge || t == IslandArchetype.Crescent ||
@@ -60,7 +41,6 @@ namespace SailingGame.MapGen
         // generator units
         const float TowerGrid = 85f;       // karst: one tower candidate per 85 u (≈ 230 m)
         const float StackGrid = 40f;       // sea stacks (≈ 110 m)
-        const float TerraceStep = 7f;      // sandstone: ≈ 19 m a step
         // v19 (#222): sea stacks in groups — the chance inside a group (was 14 % anywhere), the group noise's scale
         // (≈ 600 m) and threshold (Fbm above it is a group, fully 0.2 higher; ≈ 40 % of the coast). Seeds 1–32: 312
         // stacks, 203 of them off a gentle shore → 45, none
@@ -78,10 +58,8 @@ namespace SailingGame.MapGen
             if (ni == 0) return;
             var geo = new byte[ni];
             var rocky = new bool[ni];
-            var sDx = new float[ni]; var sDz = new float[ni]; var sTan = new float[ni];
             for (int i = 0; i < ni; i++)
             {
-                Strata(map, i, out sDx[i], out sDz[i], out sTan[i]);
                 geo[i] = Geology(map, i);
                 rocky[i] = Rocky(map.islands[i].type);
             }
@@ -93,7 +71,7 @@ namespace SailingGame.MapGen
             bool anyWater = false;
             for (int k = 0; k < n; k++) { water[k] = h0[k] < 0f; anyWater |= water[k]; }
             var inland = new float[n];
-            if (anyWater) DistanceField.Compute(water, res, inland, new int[n]);
+            if (anyWater) DistanceField.Compute(water, res, inland);
             var landFrac = new float[n];
             for (int k = 0; k < n; k++) landFrac[k] = h0[k] >= 0f ? 1f : 0f;
             GridFilter.MeanHeld(landFrac, res, 7);
@@ -123,7 +101,7 @@ namespace SailingGame.MapGen
                 }
             });
 
-            ulong sFlute = MapHash.Hash(seed, 0xB0C1), sTer = MapHash.Hash(seed, 0xB0C2), sCliff = MapHash.Hash(seed, 0xB0C3);
+            ulong sFlute = MapHash.Hash(seed, 0xB0C1), sCliff = MapHash.Hash(seed, 0xB0C3);
             ulong sTower = MapHash.Hash(seed, 0xB0C4), sStack = MapHash.Hash(seed, 0xB0C5), sWall = MapHash.Hash(seed, 0xB0C6);
             ulong sPlunge = MapHash.Hash(seed, 0xB0C7);
 
@@ -181,16 +159,6 @@ namespace SailingGame.MapGen
                             float slope = (float)Math.Sqrt(gx * gx + gz * gz);
                             float rg = Noise2D.Ridged(sFlute, x / 40f, z / 40f, 3);
                             v -= 4.5f * (1f - rg) * MapMath.Saturate(slope / 0.5f) * m;   // gullies between knife crests
-                        }
-                        else if (g == Sandstone && h0[k] > 5f)
-                        {
-                            float warp = 2.5f * Noise2D.Fbm(sTer, x / 90f, z / 90f, 2);
-                            // tilted beds (v11): step the height above the dipping bed plane, not the height itself
-                            float tilt = sTan[o] * ((x - map.islands[o].x) * sDx[o] + (z - map.islands[o].z) * sDz[o]);
-                            float stepH = sTan[o] > 0f ? TerraceStep * 1.4f : TerraceStep;
-                            float q = (v + warp - tilt) / stepH, f = q - (float)Math.Floor(q);
-                            float stepped = ((float)Math.Floor(q) + MapMath.Smoothstep(0.55f, 0.92f, f)) * stepH - warp + tilt;
-                            v = MapMath.Lerp(v, stepped, MapMath.Smoothstep(5f, 12f, h0[k]) * (sTan[o] > 0f ? 0.95f : 0.85f));
                         }
                         v = Math.Max(0.05f, v);
                     }

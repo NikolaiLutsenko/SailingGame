@@ -12,12 +12,20 @@ namespace SailingGame.MapGen
     {
         const double Inf = 1e20;
 
+        /// <summary>The distances alone.</summary>
+        public static void Compute(bool[] site, int res, float[] dist)
+        {
+            var nearest = Reuse.Take<int>(res * res);
+            Compute(site, res, dist, nearest);
+            Reuse.Give(ref nearest);
+        }
+
         /// <param name="site">true for site cells (distance 0)</param>
         /// <param name="dist">out: distance to the nearest site, in cells</param>
         /// <param name="nearest">out: index of the nearest site, −1 if there are no sites</param>
         public static void Compute(bool[] site, int res, float[] dist, int[] nearest)
         {
-            var colRow = new int[res * res];   // the nearest site in the cell's own column (of two as near the lower), −1: none
+            var colRow = Reuse.Take<int>(res * res);   // the nearest site in the cell's own column (of two as near the lower), −1: none
 
             // pass 1: the columns, swept row by row (the grid lies by rows in memory); in parallel by strips of columns
             const int Strip = 64;
@@ -64,6 +72,7 @@ namespace SailingGame.MapGen
                 }
                 return line;
             }, _ => { });
+            Reuse.Give(ref colRow);
         }
 
         /// <summary>One thread's scratch for a line of the grid.</summary>

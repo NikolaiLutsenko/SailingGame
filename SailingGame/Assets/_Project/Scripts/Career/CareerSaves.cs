@@ -169,6 +169,16 @@ namespace SailingGame.Career
         [Serializable] sealed class Ring { public float[] xz; }
         static Coast Lines(float[][] rings) => new Coast { rings = Array.ConvertAll(rings, r => new Ring { xz = r }) };
 
+        /// <summary>The career as its file has it, and back; null: it is not a good one.</summary>
+        internal static string Text(CareerState c) => JsonUtility.ToJson(new SaveFile
+        {
+            format = Format,
+            career = c,
+            coasts = c.world.islands.ConvertAll(i => Lines(i.outline)).ToArray(),
+            shores = Lines(c.world.shores),
+        });
+        internal static CareerState FromText(string text) => Parse(text, out var career, out _) == SlotStatus.Good ? career : null;
+
         static bool Write(int slot, CareerState c)
         {
             string path = PathOf(slot), tmp = path + ".tmp";
@@ -183,14 +193,7 @@ namespace SailingGame.Career
             try
             {
                 c.savedAt = DateTime.UtcNow.ToString("o", CultureInfo.InvariantCulture);
-                var file = new SaveFile
-                {
-                    format = Format,
-                    career = c,
-                    coasts = c.world.islands.ConvertAll(i => Lines(i.outline)).ToArray(),
-                    shores = Lines(c.world.shores),
-                };
-                byte[] bytes = new UTF8Encoding(false).GetBytes(JsonUtility.ToJson(file));
+                byte[] bytes = new UTF8Encoding(false).GetBytes(Text(c));
                 Directory.CreateDirectory(Folder);
                 using (var f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
                 {

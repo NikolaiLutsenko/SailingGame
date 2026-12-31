@@ -74,7 +74,7 @@ namespace SailingGame.MapGen
             // only gentle ground (under the angle of repose) within ≈ 80 m of a wall: else the cones of the steep upper
             // cells of a long concave mountainside filled the whole flank to 34° (first try: 16 % of seed 16's land)
             var toWall = new float[n];
-            DistanceField.Compute(isWall, res, toWall, new int[n]);
+            DistanceField.Compute(isWall, res, toWall);
             var talus = new float[n];
             ulong sN = MapHash.Hash(seed, 0x7A1U);
             for (int j = 0; j < res; j++)

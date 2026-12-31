@@ -51,7 +51,7 @@ namespace SailingGame.UI
         List<(float x, float z)> way;
         int next;                // the point of the way ahead of her
         float left;              // m to the end of the way
-        ShipHelmControl helm;    // the active ship's prefab: her speed in this wind
+        ShipSelectWindow.Entry helm;    // the active ship's prefab: her speed in this wind
         string helmOf;
         float daysFirst, daysAll, nextDays;   // to the first stop and to the end, in the wind of now; counted 4 times a second
         int daysPoints, daysStops;
@@ -132,9 +132,7 @@ namespace SailingGame.UI
         Task<WorldRoute> Chart()
         {
             var w = world;
-            var ship = ShipCard.Find(career.ActiveShip.shipClass)?.player;
-            var hull = ship != null ? ship.GetComponent<ShipHull>() : null;
-            float depth = hull != null ? ShipCollisions.SafeDepth(hull) : 0f;
+            float depth = ShipCard.Find(career.ActiveShip.shipClass)?.safeDepth ?? 0f;
             return Task.Run(() => new WorldRoute(w, depth));
         }
 
@@ -590,6 +588,7 @@ namespace SailingGame.UI
         /// <summary>Looks for the island nearby and prepares the terrain where she stands or is about to come.</summary>
         void LookForIsland()
         {
+            if (IslandMap.Instance != null) IslandMap.Instance.AheadOnMap(world, (float)career.x, (float)career.z);
             if (Time.unscaledTime < nextLook) return;
             nextLook = Time.unscaledTime + 0.25f;
             float x = (float)career.x, z = (float)career.z;
@@ -739,10 +738,9 @@ namespace SailingGame.UI
             if (helmOf != career.ActiveShip.shipClass)
             {
                 helmOf = career.ActiveShip.shipClass;
-                var ship = ShipCard.Find(helmOf)?.player;
-                helm = ship != null ? ship.GetComponent<ShipHelmControl>() : null;
+                helm = ShipCard.Find(helmOf);
             }
-            float v = helm != null ? helm.AsleepPolarSpeed(Mathf.Abs(Mathf.DeltaAngle(course, now.windFrom)), now.windSpeed) : 15f;
+            float v = helm != null ? helm.polar.TargetSpeed(Mathf.Abs(Mathf.DeltaAngle(course, now.windFrom)), now.windSpeed) * helm.classSpeed * Core.CombatTune.Get(Core.Knob.Speed) : 15f;
             return Mathf.Max(v, 0.5f) * Faster;
         }
 

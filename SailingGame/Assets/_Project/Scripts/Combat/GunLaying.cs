@@ -420,28 +420,30 @@ namespace SailingGame.Combat
                 if (maxAimHeight >= 0f) return maxAimHeight;
                 float best = 0f;
                 string who = "-";
-                foreach (var hull in FindObjectsByType<ShipHull>(FindObjectsInactive.Include, FindObjectsSortMode.None))
-                {
-                    Transform t = hull.transform;
-                    float top = float.NegativeInfinity;
-                    foreach (var masts in hull.GetComponentsInChildren<ShipMasts>(true))
-                        foreach (var m in masts.masts)
-                            if (m != null && m.pivot != null)
-                                top = Mathf.Max(top, t.InverseTransformPoint(m.pivot.position + m.pivot.up * m.length).y);
-                    var zones = hull.GetComponentInChildren<ShipHitZones>(true);
-                    float above = zones != null ? zones.mastAboveTopYard : 2.5f;
-                    foreach (var sails in hull.GetComponentsInChildren<ShipSails>(true))
-                        if (sails.yards != null)
-                            foreach (var y in sails.yards)
-                                if (y != null) top = Mathf.Max(top, t.InverseTransformPoint(y.position).y + above);
-                    if (float.IsInfinity(top)) continue;
-                    float h = (top - hull.waterlineY) * Mathf.Abs(t.lossyScale.y);
-                    if (h > best) { best = h; who = hull.name; }
-                }
+                foreach (var e in UI.ShipCard.All)
+                    if (e.mastTop > best) { best = e.mastTop; who = e.title; }
                 maxAimHeight = Mathf.Max(1f, Mathf.Floor(best));
                 Debug.Log($"[GunLaying] the tallest mast top: {best:F1} m over the water ({who}) — the aim's height limit {maxAimHeight:F0} m");
                 return maxAimHeight;
             }
+        }
+
+        /// <summary>Her tallest mast top over the water, m.</summary>
+        public static float MastTop(ShipHull hull)
+        {
+            Transform t = hull.transform;
+            float top = float.NegativeInfinity;
+            foreach (var masts in hull.GetComponentsInChildren<ShipMasts>(true))
+                foreach (var m in masts.masts)
+                    if (m != null && m.pivot != null)
+                        top = Mathf.Max(top, t.InverseTransformPoint(m.pivot.position + m.pivot.up * m.length).y);
+            var zones = hull.GetComponentInChildren<ShipHitZones>(true);
+            float above = zones != null ? zones.mastAboveTopYard : 2.5f;
+            foreach (var sails in hull.GetComponentsInChildren<ShipSails>(true))
+                if (sails.yards != null)
+                    foreach (var y in sails.yards)
+                        if (y != null) top = Mathf.Max(top, t.InverseTransformPoint(y.position).y + above);
+            return float.IsInfinity(top) ? 0f : (top - hull.waterlineY) * Mathf.Abs(t.lossyScale.y);
         }
 
         // ------------------------------------------------------------------ every frame

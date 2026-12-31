@@ -91,6 +91,7 @@ namespace SailingGame.UI
         void Awake()
         {
             (showDiagnostics, showShipDistance) = QuickStart.Diagnostics;
+            worldLoad.Shown = QuickStart.WorldLoadShown;
             GuiPainter.Add(this, () => IsOpen, DrawGui);
             pages = new[]
             {
@@ -135,12 +136,15 @@ namespace SailingGame.UI
         void OnEnable()
         {
             if (showDiagnostics) HudRoot.Late(UpdateDiagnosticsHud);
+            HudRoot.Late(worldLoad.Tick);
         }
 
         void OnDisable()
         {
             IsOpen = false;
             HudRoot.Unlate(UpdateDiagnosticsHud);
+            HudRoot.Unlate(worldLoad.Tick);
+            worldLoad.Hide();
             diagnosticsHud?.Show(false);
         }
 
@@ -182,8 +186,13 @@ namespace SailingGame.UI
                     diagnosticsHud?.Show(false);
                 }
             }
+            y += Lh + 4f;
+            bool load = PadNav.Toggle(new Rect(x, y, width, Lh), worldLoad.Shown, "Показувати завантаження світу кар'єри: етап, острови, процесор, пам'ять, спайки кадрів", GUI.skin.toggle);
+            if (load != worldLoad.Shown) { worldLoad.Shown = load; QuickStart.WorldLoadShown = load; }
             return y + Lh;
         }
+
+        readonly WorldLoadHud worldLoad = new WorldLoadHud();
 
         void UpdateDiagnosticsHud()
         {
@@ -256,9 +265,9 @@ namespace SailingGame.UI
             string chosen = null;
             foreach (var e in ShipCard.All)
             {
-                if (e?.player == null || !e.player.TryGetComponent(out Ship.ShipHull hull)) continue;
-                var style = hull.shipClass == career.ActiveShip.shipClass ? lastSlotButton : slotButton;
-                if (PadNav.Button(new Rect(x, y, width, Lh + 4f), $"{e.title}  ·  осадка {hull.Draft:0.0} м, сідає там, де менше {Ship.ShipCollisions.SafeDepth(hull):0.0} м", style)) chosen = hull.shipClass;
+                if (e == null) continue;
+                var style = e.shipClass == career.ActiveShip.shipClass ? lastSlotButton : slotButton;
+                if (PadNav.Button(new Rect(x, y, width, Lh + 4f), $"{e.title}  ·  осадка {e.draft:0.0} м, сідає там, де менше {e.safeDepth:0.0} м", style)) chosen = e.shipClass;
                 y += Lh + 8f;
             }
             if (chosen != null && chosen != career.ActiveShip.shipClass) CareerScreen.ChangeShip(chosen);
@@ -682,5 +691,82 @@ namespace SailingGame.UI
 
         /// <summary>Where the wind comes FROM (what a sailor says), from the direction it blows toward.</summary>
         static float From(float toward) => Mathf.Repeat(toward + 180f, 360f);
+    }
+
+    /// <summary>
+    /// F11, "Дев-фічі" (#379, the user): what is being made of the career's world, small, under the FPS; below, the last seconds' frames, a
+    /// bar each: red — garbage was collected in it, blue — it brought the next window, grey — neither. The line across is 33 ms.
+    /// </summary>
+    sealed class WorldLoadHud
+    {
+        const int W = 300, H = 40;
+        const float Top = 78f, Lines = 72f, TopMs = 200f;   // a bar's height by the square root of the time: the small ones are seen too
+        static readonly Color32 Clear = new Color32(0, 0, 0, 90), Line = new Color32(255, 255, 255, 70), Usual = new Color32(190, 195, 200, 255),
+            Collects = new Color32(255, 80, 60, 255), Brings = new Color32(70, 160, 255, 255);
+        public bool Shown;
+        UnityEngine.UIElements.VisualElement box;
+        HudLabel label;
+        UnityEngine.UIElements.Image graph;
+        Texture2D bars;
+        int at, collections;
+        float told, longest;
+        long heap, made;
+
+        public void Hide() => box?.Show(false);
+
+        public void Tick()
+        {
+            if (!Shown || Looks.Off || !IslandMap.Loads(out var s) || CareerScreen.OnMap) { box?.Show(false); return; }
+            using var perf = PerfTimer.Measure("HUD.DevDiagnostics");
+            if (box == null)
+            {
+                var layer = HudRoot.Layer(HudLayer.Popups);
+                if (layer == null) return;
+                box = Ui.Box(layer, new Color(0.05f, 0.06f, 0.08f, 0.8f), "dev-world-load");
+                label = Ui.Text(box, 12);
+                bars = new Texture2D(W, H, TextureFormat.RGBA32, false) { filterMode = FilterMode.Point, hideFlags = HideFlags.HideAndDontSave };
+                var none = bars.GetRawTextureData<Color32>();
+                for (int i = 0; i < none.Length; i++) none[i] = Clear;
+                graph = Ui.Picture(box, bars);
+                collections = System.GC.CollectionCount(0);
+            }
+            box.Show(true);
+            box.Place(12f, Top, W + 16f, Lines + H + 14f);
+            label.Place(8f, 4f, W, Lines);
+            graph.Place(8f, Lines + 6f, W, H);
+
+            // the frame that has just ended
+            float ms = Time.unscaledDeltaTime * 1000f;
+            int n = System.GC.CollectionCount(0);
+            bool collected = n != collections || Time.frameCount - GarbagePace.SteppedAt <= 1;
+            collections = n;
+            var pixels = bars.GetRawTextureData<Color32>();
+            int high = Mathf.Clamp(Mathf.RoundToInt(Mathf.Sqrt(ms / TopMs) * H), 1, H), line = Mathf.RoundToInt(Mathf.Sqrt(33.3f / TopMs) * H), next = (at + 1) % W;
+            var bar = collected ? Collects : IslandMap.WorkedNow > 1f ? Brings : Usual;
+            for (int y = 0; y < H; y++)
+            {
+                pixels[y * W + at] = y < high ? bar : y == line ? Line : Clear;
+                pixels[y * W + next] = Line;   // where it writes now
+            }
+            at = next;
+            bars.Apply(false);
+
+            longest = Mathf.Max(longest, ms);
+            long used = System.GC.GetTotalMemory(false);
+            if (used > heap) made += used - heap;
+            heap = used;
+            float since = Time.unscaledTime - told;
+            if (since < 0.5f) return;
+            string isles = s.all == 0 ? "—" : $"{s.have} з {s.all}{(s.near ? ", робиться ближній" : s.far ? ", робиться дальній" : "")}";
+            string left = s.speed > 1f && s.edge > 0f ? $", {s.edge / s.speed:0} с ходу" : "";
+            label.Set($"Світ: {s.stage}{(s.took > 0f ? $", {s.took:0} с" : "")}\n" +
+                      $"До краю {s.edge:0} м{left}   ·   ядер {IdleCores.Near.MaxDegreeOfParallelism}\n" +
+                      $"Острови наперед: {isles}\n" +
+                      $"Процесор {IdleCores.Busy() * 100f:0}%   ·   пам'ять {used >> 20} МБ, +{made / since / 1048576f:0} МБ/с\n" +
+                      $"Найдовший кадр {longest:0} мс", s.edge < 1000f ? new Color(1f, 0.75f, 0.4f) : Color.white);
+            told = Time.unscaledTime;
+            longest = 0f;
+            made = 0;
+        }
     }
 }

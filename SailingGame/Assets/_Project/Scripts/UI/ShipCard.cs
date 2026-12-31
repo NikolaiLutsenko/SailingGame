@@ -56,16 +56,12 @@ namespace SailingGame.UI
                 card.year = m.Groups[1].Value;
                 card.name = card.name.Substring(0, m.Index);
             }
-            if (e.player == null) return card;
-            card.nation = NationName(e.player.nation);
-            var hull = e.player.GetComponent<ShipHull>();
-            var damage = e.player.GetComponent<ShipDamage>();
-            var cannons = e.player.GetComponent<ShipCannons>();
-            var helm = e.player.GetComponent<ShipHelmControl>();
-            card.guns = cannons != null ? cannons.cannons.Length : 0;
-            card.crew = damage != null ? damage.crewMax : 0;
-            if (helm != null) helm.CardNumbers(CardWind, out card.knots, out card.turn);
-            string cls = hull != null ? hull.shipClass : "";
+            card.nation = NationName(e.nation);
+            card.guns = e.guns;
+            card.crew = e.crew;
+            card.knots = e.knots;
+            card.turn = e.turn;
+            string cls = e.shipClass;
             if (!string.IsNullOrEmpty(cls))
             {
                 if (Tons.TryGetValue(cls, out var t)) { card.tons = t.tons; card.tonsRough = t.rough; }
@@ -85,7 +81,7 @@ namespace SailingGame.UI
                 foreach (var e in window.ships)
                 {
                     if (e == null || string.IsNullOrEmpty(e.title)) continue;
-                    if (!SameClass(e.player, hull) && !SameClass(e.enemy1, hull) && !SameClass(e.enemy2, hull) && !SameClass(e.ally, hull)) continue;
+                    if (e.shipClass != hull.shipClass) continue;
                     var m = YearInTitle.Match(e.title);
                     return m.Success ? e.title.Substring(0, m.Index) : e.title;
                 }
@@ -105,7 +101,7 @@ namespace SailingGame.UI
             var window = Object.FindAnyObjectByType<ShipSelectWindow>(FindObjectsInactive.Include);
             if (window != null)
                 foreach (var e in window.ships)
-                    if (e?.player != null && e.player.TryGetComponent(out ShipHull h) && h.shipClass == shipClass) return e;
+                    if (e != null && e.shipClass == shipClass) return e;
             return null;
         }
 
@@ -118,9 +114,6 @@ namespace SailingGame.UI
                 return window != null ? window.ships : new ShipSelectWindow.Entry[0];
             }
         }
-
-        static bool SameClass(Component c, ShipHull hull) =>
-            c != null && c.TryGetComponent(out ShipHull h) && h.shipClass == hull.shipClass;
 
         internal static string NationName(Nation n) => n switch
         {
