@@ -47,7 +47,7 @@ namespace SailingGame.Ship
             if (sails != null)
             {
                 float w = wind != null ? wind.Speed : 7f;
-                int tier = w < 12f ? ShipSails.TierCount : w < 18f ? ShipSails.TierCount - 1 : 1;
+                int tier = w < 12f ? sails.FullTier : w < 18f ? sails.FullTier - 1 : 1;
                 if (sails.Tier != tier) sails.SetTier(tier);
             }
             if (Time.time >= thinkAt)

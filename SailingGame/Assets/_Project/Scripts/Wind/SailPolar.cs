@@ -52,6 +52,41 @@ namespace SailingGame.Wind
             return Mathf.Max(Saturated(Mathf.Clamp01(speedByAngle.Evaluate(a)), windSpeed), Floor(a) * Saturated(1f, windSpeed));
         }
 
+        // #386 (M7.2): the sails by kind, the player's ship. The nearest each works to the wind, degrees (the knobs' ×1)
+        public const float ForeAftFrom = 45f, SquareFrom = 55f, SpritFrom = 95f;
+        const float ForeAftDrawn = 30f, SquareDrawn = 42f;   // where the curves themselves begin; moved to the angles above (Shift)
+        // Best across the wind, poor before it (the squares: the other way): a rig's make-up gives the ship her character
+        static readonly Vector2[] foreAft =
+        {
+            new(30f, 0f), new(38f, 0.3f), new(45f, 0.52f), new(60f, 0.8f), new(75f, 0.95f), new(90f, 1f), new(110f, 1f), new(130f, 0.88f), new(155f, 0.65f), new(180f, 0.5f),
+        };
+
+        /// <summary>The best speed on any course in this wind, m/s.</summary>
+        public float BestSpeed(float windSpeed) => Saturated(1f, windSpeed);
+
+        /// <summary>The speed the squares alone would give were they all her canvas: the curve above, no upwind floor,
+        /// drawn from <paramref name="from"/> degrees instead of its 42 (SquareDrawn).</summary>
+        public float SquareSpeed(float angle, float windSpeed, float from) =>
+            angle <= from ? 0f : Saturated(Mathf.Clamp01(speedByAngle.Evaluate(Shift(angle, from, SquareDrawn))), windSpeed);
+
+        /// <summary>The same of the fore-and-aft sails: nearer the wind, less before it (the squares take their wind).</summary>
+        public float ForeAftSpeed(float angle, float windSpeed, float from)
+        {
+            if (angle <= from) return 0f;
+            float a = Shift(angle, from, ForeAftDrawn);
+            int i = 1;
+            while (i < foreAft.Length - 1 && a > foreAft[i].x) i++;
+            Vector2 p = foreAft[i - 1], q = foreAft[i];
+            return Saturated(Mathf.Lerp(p.y, q.y, Mathf.InverseLerp(p.x, q.x, a)), windSpeed);
+        }
+
+        /// <summary>The same of the bowsprit's squares: their yards are not braced, so they draw with the wind abaft only.</summary>
+        public float SpritSpeed(float angle, float windSpeed, float from) =>
+            Saturated(Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(from, from + 45f, angle)), windSpeed);
+
+        static float Shift(float angle, float from, float drawnFrom) =>
+            angle >= 90f || from >= 89f ? angle : Mathf.Lerp(drawnFrom, 90f, (angle - from) / (90f - from));
+
         /// <summary>Fraction of the best speed for a true wind angle, 0..1 (in a light wind; a strong one flattens the top).</summary>
         public float Efficiency(float trueWindAngle)
         {

@@ -95,7 +95,7 @@ namespace SailingGame.World
                 var body = ship.GetComponent<Rigidbody>();
                 if (body != null) body.isKinematic = true;   // upright and still: no waves, no heel in the picture
                 var sails = ship.GetComponent<ShipSails>();
-                if (sails != null) sails.SetTier(ShipSails.TierCount);
+                if (sails != null) sails.SetTier(sails.FullTier);
                 float until = Time.realtimeSinceStartup + 25f;
                 while (sails != null && sails.Deployed < 0.97f && Time.realtimeSinceStartup < until)
                 {

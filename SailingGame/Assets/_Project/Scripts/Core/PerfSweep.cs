@@ -865,7 +865,7 @@ namespace SailingGame.Core
             int sync = QualitySettings.vSyncCount, rate = Application.targetFrameRate;
             QualitySettings.vSyncCount = 0;
             Application.targetFrameRate = -1;
-            foreach (var s in ships) s.SetNow(ShipSails.TierCount);
+            foreach (var s in ships) s.SetNow(s.FullTier);
             var rng = new System.Random(265);
 
             // (name, seconds measured, what starts it)
@@ -873,7 +873,7 @@ namespace SailingGame.Core
             {
                 ("base", 12f, null),
                 ("furl", 18f, () => StartCoroutine(Staggered(ships, 0.2f, (i, s) => s.SetTier(0)))),
-                ("set", 14f, () => StartCoroutine(Staggered(ships, 0.2f, (i, s) => s.SetTier(ShipSails.TierCount)))),
+                ("set", 14f, () => StartCoroutine(Staggered(ships, 0.2f, (i, s) => s.SetTier(s.FullTier)))),
                 ("holes", 12f, () =>
                 {
                     for (int i = 0; i < ships.Count; i++)

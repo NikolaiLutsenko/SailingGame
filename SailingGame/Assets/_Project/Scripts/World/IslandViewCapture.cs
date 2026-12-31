@@ -1149,7 +1149,7 @@ namespace SailingGame.World
                 if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureShipMirrorAB") >= 0)
                 {
                     // every sail set (2026-12-14, the user: the canvas' colour in the mirror shows only with the sails set)
-                    foreach (var ss in FindObjectsByType<SailingGame.Ship.ShipSails>(FindObjectsSortMode.None)) ss.SetNow(SailingGame.Ship.ShipSails.TierCount);
+                    foreach (var ss in FindObjectsByType<SailingGame.Ship.ShipSails>(FindObjectsSortMode.None)) ss.SetNow(ss.FullTier);
                     views.Add(("m1_low_sunside", c + sun * 70f + across * 25f - Vector3.up * 2f, c));
                     views.Add(("m2_low_downsun", c - sun * 70f + across * 25f - Vector3.up * 2f, c));
                     views.Add(("m3_game_cam", c - fwd * 45f + Vector3.up * 14f, c + fwd * 30f - Vector3.up * 6f));

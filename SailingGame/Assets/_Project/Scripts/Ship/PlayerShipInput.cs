@@ -38,7 +38,9 @@ namespace SailingGame.Ship
         ShipDamage damage;
         ShipCrewOrders crew;
         HudShape gauges;   // #293: the helm and the sail gauge, a mesh of UI Toolkit
-        Label bannerLabel;
+        Label bannerLabel, wayLabel, yardsLabel;
+        float noAsternUntil;           // X did nothing: said so till then
+        int wayShown = int.MinValue;   // m/s × 10
         float steerInput;   // the helm as moved with A / D, -1..1: stays where it was left
         const float PadHelmDead = 0.25f;   // the left stick moves the helm past this (#155)
         const float PadAmmoSettle = 0.5f;  // s with no D-pad ← / → before the guns draw their charge for the shot chosen
@@ -228,6 +230,7 @@ namespace SailingGame.Ship
             if (sails == null) return;
             if (keyboard.wKey.wasPressedThisFrame) sails.SetTier(sails.Tier + 1);
             if (keyboard.sKey.wasPressedThisFrame) sails.SetTier(sails.Tier - 1);
+            if (keyboard.xKey.wasPressedThisFrame && !helm.ToggleYardsAback()) noAsternUntil = Time.unscaledTime + 2f;
         }
 
         // ------------------------------------------------------------------ HUD
@@ -264,9 +267,25 @@ namespace SailingGame.Ship
             gauges.Fill(new Rect(x, y, w, h), HelmBack);
             float out_ = Mathf.Clamp01(sails.Deployed) * h;
             gauges.Fill(new Rect(x + 3f, y + h - out_, w - 6f, out_), new Color(1f, 1f, 1f, 0.55f));
-            for (int k = 1; k < ShipSails.TierCount; k++) gauges.Fill(new Rect(x - 3f, y + h * k / ShipSails.TierCount, 3f, 1f), new Color(1f, 1f, 1f, 0.35f));
+            for (int k = 1; k < sails.FullTier; k++) gauges.Fill(new Rect(x - 3f, y + h * k / sails.FullTier, 3f, 1f), new Color(1f, 1f, 1f, 0.35f));
             float o = y + h - Mathf.Clamp01(sails.Level) * h;
             gauges.Fill(new Rect(x - 2f, o - 2f, w + 4f, 4f), HelmGold);
+            // Her way (#386): the number changes sign and colour as she goes astern
+            int way = Mathf.RoundToInt(helm.Speed * 10f);
+            if (way != wayShown)
+            {
+                wayShown = way;
+                wayLabel.text = $"{(way < 0 ? "назад" : "хід")} {Mathf.Abs(way) * 0.1f:0.0}";
+                wayLabel.style.color = way < 0 ? new Color(1f, 0.45f, 0.35f) : new Color(1f, 1f, 1f, 0.85f);
+            }
+            Ui.Place(wayLabel, new Rect(x - 88f, y + h - 20f, 80f, 20f));
+            bool refused = !sails.HoldAback && Time.unscaledTime < noAsternUntil;
+            yardsLabel.Show(sails.HoldAback || refused);
+            if (sails.HoldAback || refused)
+            {
+                Ui.Set(yardsLabel, refused ? "тут задній хід неможливий" : "реї проти вітру (X)", refused ? new Color(1f, 1f, 1f, 0.85f) : HelmGold);
+                Ui.Place(yardsLabel, new Rect(x - 228f, y + h - 40f, 220f, 20f));
+            }
         }
 
         /// <summary>All hands on one job: a banner above the helm indicator; otherwise a hint while she takes water.</summary>
@@ -377,10 +396,10 @@ namespace SailingGame.Ship
         void OnDisable()
         {
             HudRoot.Unlate(TickHud);
-            if (gauges != null) { gauges.Show(false); bannerLabel.Show(false); }
+            if (gauges != null) { gauges.Show(false); bannerLabel.Show(false); wayLabel.Show(false); yardsLabel.Show(false); }
         }
 
-        void OnDestroy() { gauges?.RemoveFromHierarchy(); bannerLabel?.RemoveFromHierarchy(); }
+        void OnDestroy() { gauges?.RemoveFromHierarchy(); bannerLabel?.RemoveFromHierarchy(); wayLabel?.RemoveFromHierarchy(); yardsLabel?.RemoveFromHierarchy(); }
 
         void TickHud()
         {
@@ -393,9 +412,13 @@ namespace SailingGame.Ship
                 if (layer == null) return;
                 gauges = new HudShape(layer, "Helm and sails");
                 bannerLabel = Ui.Text(layer, 16, true, TextAnchor.MiddleCenter);
+                wayLabel = Ui.Text(layer, 14, true, TextAnchor.MiddleRight);
+                yardsLabel = Ui.Text(layer, 14, true, TextAnchor.MiddleRight);
             }
             bool shown = WindSystem.Instance != null;
             gauges.Show(shown);
+            wayLabel.Show(shown && sails != null);
+            if (!shown || sails == null) yardsLabel.Show(false);
             if (!shown) { bannerLabel.Show(false); return; }
             gauges.Clear();
             DrawHelm();

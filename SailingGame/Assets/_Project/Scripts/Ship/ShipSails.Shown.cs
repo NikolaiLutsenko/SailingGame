@@ -102,7 +102,7 @@ namespace SailingGame.Ship
             for (int i = 0; i < sails.Length; i++)
             {
                 if (frozen != null && frozen[i]) continue;
-                float order = Tier >= sailTier[i] ? 1f : 0f;
+                float order = Tier >= sailStep[i] ? 1f : 0f;
                 if (order != shownGoal[i])
                 {
                     // A new order for this sail: its moment (a new order before it started cancels the old one)

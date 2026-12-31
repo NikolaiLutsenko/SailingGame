@@ -93,6 +93,10 @@ namespace SailingGame.Core
         public const float TurnRadiusLengths = 4f;
         /// <summary>A swing builds and dies in the time she sails this many of her lengths.</summary>
         public const float SwingLengths = 1.5f;
+        /// <summary>#386 (M7.2): the squares aback push her astern with this share of the push they give before the wind.</summary>
+        public const float AbackShare = 0.24f;
+        /// <summary>#386 (M7.3): without way the wind turns her bow off itself at this, degrees a second; none from LeeFallWay m/s.</summary>
+        public const float LeeFall = 2f, LeeFallWay = 3f;
         /// <summary>The point she turns about, hull lengths ahead of her centre of mass: the keel holds her sideways by it.</summary>
         public const float PivotLengths = 0.3f;
         /// <summary>Her way: mass over the water's resistance, hull lengths — the change is (target² − way²) / this.</summary>

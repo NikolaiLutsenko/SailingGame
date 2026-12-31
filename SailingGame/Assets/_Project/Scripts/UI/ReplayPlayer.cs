@@ -529,7 +529,12 @@ namespace SailingGame.UI
                 var at = new Vector3(Mathf.Lerp(p.x, q.x, f), 0f, Mathf.Lerp(p.z, q.z, f));
                 at.y = Mathf.Lerp(p.rise, q.rise, f) + Water(at, rot * Vector3.forward, a.length);
                 a.team.transform.SetPositionAndRotation(at, rot);
-                if (a.sails != null && a.sails.Tier != p.st) { if (jump) a.sails.SetNow(p.st); else a.sails.SetTier(p.st); }
+                if (a.sails != null)
+                {
+                    a.sails.OrderByKind(p.st >= 10);   // #386
+                    int st = p.st % 10;
+                    if (a.sails.Tier != st) { if (jump) a.sails.SetNow(st); else a.sails.SetTier(st); }
+                }
                 if (a.masts != null) Masts(a, p.md);
             }
         }

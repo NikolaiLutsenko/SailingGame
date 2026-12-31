@@ -106,6 +106,22 @@ namespace SailingGame.Ship
         [NonSerialized] public float TrimSlack;
         /// <summary>Share of the speed the yards give as they are braced now: 1 = where the wind wants them (M7.6).</summary>
         public float TrimFactor { get; private set; } = 1f;
+        /// <summary>The yards are kept against the wind, to push her astern (#386, X; ShipHelmControl.YardsAback lets them go).</summary>
+        [NonSerialized] public bool HoldAback;
+        /// <summary>How far the yards are from there, degrees; 180 when they are not kept so.</summary>
+        public float HeldOff { get; private set; } = 180f;
+        /// <summary>A square on a mast is ordered set.</summary>
+        public bool SquaresOrdered
+        {
+            get
+            {
+                EnsureTiers();
+                for (int i = 0; i < sails.Length; i++) if (sails[i].kind == SailKind.Square && !sprit[i] && Tier >= sailStep[i]) return true;
+                return false;
+            }
+        }
+        /// <summary>How far the yards are from where the wind wants them now, degrees (over 90: the wind is on the wrong side).</summary>
+        public float BraceOff { get; private set; }
 
         [Header("Look")]
         [Tooltip("Depth of a square sail's belly in a good wind, fraction of the canvas that is out (grows as the sail unrolls)")]
@@ -167,14 +183,62 @@ namespace SailingGame.Ship
         /// </summary>
         public int Tier { get; private set; }
         public const int TierCount = 3;
-        /// <summary>Commanded sail level, 0..1 (= Tier / TierCount).</summary>
-        public float Level => (float)Tier / TierCount;
+        /// <summary>
+        /// The player's ship (#386, M7.4): her orders go by the kind of sail — the fore-and-aft ones, then the upper, the
+        /// middle and the lower squares, then the bowsprit's squares; a group she has none of is no step. The others' orders
+        /// are the three tiers above.
+        /// </summary>
+        public bool ByKind { get { EnsureTiers(); return byKind; } }
+        /// <summary>The order with every sail set.</summary>
+        public int FullTier { get { EnsureTiers(); return fullTier; } }
+        /// <summary>Whose orders these are, if not by her input (a replay); the canvas follows the next order.</summary>
+        public void OrderByKind(bool on)
+        {
+            EnsureTiers();
+            if (on != byKind) { byKind = on; SortSteps(); }
+        }
+        /// <summary>Commanded sail level, 0..1 (= Tier / FullTier).</summary>
+        public float Level => (float)Tier / Mathf.Max(FullTier, 1);
+        /// <summary>Canvas out now by kind, shares of all but the bowsprit's squares: fore-and-aft, the masts' squares, and the
+        /// bowsprit's on top of them (ShipHelmControl.DriveByKind).</summary>
+        public float ForeAftSet { get; private set; }
+        public float SquareSet { get; private set; }
+        public float SpritSet { get; private set; }
         /// <summary>Actually set sail, 0..1: the share of the full canvas area out now (each sail follows its tier at the crew's speed). Thrust uses this.</summary>
         public float Deployed { get; private set; }
         /// <summary>Tier each sail belongs to (1 upper, 2 middle, 3 lower), measured from the rig.</summary>
         public int SailTier(int i) { EnsureTiers(); return sailTier[i]; }
 
         int[] sailTier;
+        int[] sailStep;      // the order that sets each sail: its tier, or by kind (SortSteps)
+        bool[] sprit;        // a square whose yard is not braced: the bowsprit's
+        bool byKind;
+        int fullTier = TierCount;
+
+        void SortSteps()
+        {
+            int n = sails.Length;
+            sailStep = new int[n];
+            sprit = new bool[n];
+            for (int i = 0; i < n; i++) sprit[i] = sails[i].kind == SailKind.Square && sails[i].frame != null && Array.IndexOf(yards, sails[i].frame) < 0;
+            fullTier = TierCount;
+            if (byKind)
+            {
+                float fore = 0f, all = 0f, bow = 0f;
+                for (int i = 0; i < n; i++)
+                    if (sprit[i]) bow += sailArea[i];
+                    else { all += sailArea[i]; if (sails[i].kind != SailKind.Square) fore += sailArea[i]; }
+                if (all > 0f) Debug.Log($"[Sails] {name}: fore-and-aft {fore / all * 100f:F0}% of the canvas, the bowsprit's squares +{bow / all * 100f:F0}%");
+            }
+            if (!byKind) { Array.Copy(sailTier, sailStep, n); return; }
+            const int Groups = 5;
+            var has = new bool[Groups + 1];
+            for (int i = 0; i < n; i++) has[sailStep[i] = sails[i].kind != SailKind.Square ? 1 : sprit[i] ? Groups : 1 + sailTier[i]] = true;
+            var step = new int[Groups + 1];
+            fullTier = 0;
+            for (int g = 1; g <= Groups; g++) if (has[g]) step[g] = ++fullTier;
+            for (int i = 0; i < n; i++) sailStep[i] = step[sailStep[i]];
+        }
         float[] sailOut, sailArea, uvOut;
 
         /// <summary>
@@ -223,11 +287,12 @@ namespace SailingGame.Ship
             }
             for (int i = 0; i < n; i++) if (sails[i].tier >= 1 && sails[i].tier <= TierCount) sailTier[i] = sails[i].tier;
             WeighTiers();
-            float start = Mathf.Clamp01(startLevel);
-            Tier = Mathf.RoundToInt(start * TierCount);
+            byKind = TryGetComponent<PlayerShipInput>(out _);
+            SortSteps();
+            Tier = StartTier;
             // uvOut = -1: the UVs are not written yet. A sail that starts rolled up never changed its amount, so its mesh
             // kept whatever was in memory for UVs and the roll drew black or plain (2026-12-10)
-            for (int i = 0; i < n; i++) { sailOut[i] = Tier >= sailTier[i] ? 1f : 0f; uvOut[i] = -1f; }
+            for (int i = 0; i < n; i++) { sailOut[i] = Tier >= sailStep[i] ? 1f : 0f; uvOut[i] = -1f; }
             UpdateDeployedShare();
         }
 
@@ -264,9 +329,18 @@ namespace SailingGame.Ship
 
         void UpdateDeployedShare()
         {
-            float total = 0f, set = 0f;
-            for (int i = 0; i < sails.Length; i++) { total += sailArea[i]; set += sailArea[i] * sailOut[i]; }
+            float total = 0f, set = 0f, fore = 0f, square = 0f, bow = 0f, main = 0f;
+            for (int i = 0; i < sails.Length; i++)
+            {
+                float area = sailArea[i], out_ = area * sailOut[i];
+                total += area; set += out_;
+                if (sprit[i]) { bow += out_; continue; }
+                main += area;
+                if (sails[i].kind == SailKind.Square) square += out_; else fore += out_;
+            }
             Deployed = total > 0f ? set / total : 0f;
+            float per = main > 0f ? 1f / main : 0f;
+            ForeAftSet = fore * per; SquareSet = square * per; SpritSet = bow * per;
         }
         /// <summary>Sail handling takes this many times longer (the crew is busy elsewhere: ShipCrewOrders).</summary>
         public float CrewTimeScale { get; set; } = 1f;
@@ -1004,7 +1078,7 @@ namespace SailingGame.Ship
             for (int i = 0; i < sails.Length; i++)
             {
                 if (frozen != null && frozen[i]) continue;
-                float target = Tier >= sailTier[i] ? 1f : 0f;
+                float target = Tier >= sailStep[i] ? 1f : 0f;
                 if (target > sailOut[i]) goingOut += sailArea[i];
                 else if (target < sailOut[i]) goingIn += sailArea[i];
                 float rate = (target > sailOut[i] ? 1f / Mathf.Max(setTime, 0.1f) : 1f / Mathf.Max(furlTime, 0.1f)) / crew;
@@ -1179,6 +1253,7 @@ namespace SailingGame.Ship
         void UpdateWind(bool instant)
         {
             var wind = WindSystem.Instance;
+            float held = float.NaN;
             float targetFill = 1f, targetBrace = 0f, targetGust = 1f, targetLee = leeward;
             if (wind != null)
             {
@@ -1189,6 +1264,7 @@ namespace SailingGame.Ship
                 // Head to wind the sails can't fill: they go slack and flog
                 targetFill = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(36f, 56f, twa));
                 float targetAback = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(40f, 18f, twa));
+                if (HoldAback) { targetAback = Mathf.Max(targetAback, Mathf.InverseLerp(40f, 10f, HeldOff)); targetFill *= 1f - targetAback; }
                 aback = instant ? targetAback : Mathf.Lerp(aback, targetAback, 1f - Mathf.Exp(-Time.deltaTime * 2f));
                 targetGust = Mathf.Clamp(wind.Speed / Mathf.Max(wind.baseSpeed, 0.1f), 0.7f, 1.4f) *
                              Mathf.Clamp(wind.baseSpeed / 8f, 0.5f, 1.2f);
@@ -1207,9 +1283,11 @@ namespace SailingGame.Ship
                     float off = Vector3.SignedAngle(BowLocal, windTo, Vector3.up);
                     // Head to wind the side the wind comes from flips back and forth with every wave: the crew keeps
                     // the yards and sheets where they are until the wind is clearly on the other side
-                    float braceSide = Mathf.Abs(off) > 150f && Mathf.Abs(brace) > 1f ? Mathf.Sign(brace) : Mathf.Sign(off);
+                    float braceSide = Mathf.Abs(off) > (byKind ? 160f : 150f) && Mathf.Abs(brace) > 1f ? Mathf.Sign(brace) : Mathf.Sign(off);
                     targetBrace = braceSide * braceByWind.Evaluate(Mathf.Abs(off));
                     if (Mathf.Abs(windTo.x) > 0.3f) targetLee = Mathf.Sign(windTo.x);
+                    // Halfway between square and edge-on, the other way round: the most push astern the wind can give there
+                    if (HoldAback) held = -Mathf.Sign(off) * 0.5f * (180f - Mathf.Abs(off));
                 }
             }
             float k = instant ? 1f : 1f - Mathf.Exp(-Time.deltaTime * 2f);
@@ -1221,9 +1299,12 @@ namespace SailingGame.Ship
             float ideal = targetBrace;
             if (TrimSlack > 0f)
                 targetBrace = Mathf.Abs(ideal) > TrimSlack ? ideal - Mathf.Sign(ideal) * TrimSlack : ideal + (ideal >= 0f ? TrimSlack : -TrimSlack);
+            if (!float.IsNaN(held)) targetBrace = held;
             braceTarget = targetBrace;
             brace = instant ? targetBrace : Mathf.MoveTowardsAngle(brace, targetBrace, braceSpeed * Mathf.Max(BraceSpeedScale, 0.1f) * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.SailWork) * Time.deltaTime);
-            float err = Mathf.Min(Mathf.Abs(Mathf.DeltaAngle(brace, ideal)), 80f);
+            HeldOff = float.IsNaN(held) ? 180f : Mathf.Abs(Mathf.DeltaAngle(brace, held));
+            BraceOff = Mathf.Abs(Mathf.DeltaAngle(brace, ideal));
+            float err = Mathf.Min(BraceOff, 80f);
             // at most 30% lost: the yards swung across the deck after a tack still drive her somewhat (head to wind they don't anyway)
             TrimFactor = wind != null ? Mathf.Max(Mathf.Pow(Mathf.Cos(err * Mathf.Deg2Rad), Mathf.Max(trimLossPower, 0f)), 0.7f) : 1f;
         }
@@ -1686,24 +1767,24 @@ namespace SailingGame.Ship
         public void SetLevel(float level)
         {
             level = Mathf.Clamp01(level);
-            SetTier(level > 0.02f ? Mathf.Max(1, Mathf.RoundToInt(level * TierCount)) : 0);
+            SetTier(level > 0.02f ? Mathf.Max(1, Mathf.RoundToInt(level * FullTier)) : 0);
         }
 
-        /// <summary>Sail order in tiers, 0..3 (W adds one, S takes one away).</summary>
-        public void SetTier(int tier) => Tier = Mathf.Clamp(tier, 0, TierCount);
+        /// <summary>Sail order in tiers, 0..FullTier (W adds one, S takes one away).</summary>
+        public void SetTier(int tier) => Tier = Mathf.Clamp(tier, 0, FullTier);
 
         /// <summary>Sail order in tiers with the canvas already there, no crew work (#165: the capture runs' set sails).</summary>
         public void SetNow(int tier)
         {
             EnsureTiers();
             SetTier(tier);
-            for (int i = 0; i < sails.Length; i++) { sailOut[i] = Tier >= sailTier[i] ? 1f : 0f; uvOut[i] = -1f; }
+            for (int i = 0; i < sails.Length; i++) { sailOut[i] = Tier >= sailStep[i] ? 1f : 0f; uvOut[i] = -1f; }
             SyncShown();
             UpdateDeployedShare();
         }
 
         /// <summary>The tier the ship starts a battle with (<see cref="startLevel"/>).</summary>
-        public int StartTier => Mathf.RoundToInt(Mathf.Clamp01(startLevel) * TierCount);
+        public int StartTier => Mathf.RoundToInt(Mathf.Clamp01(startLevel) * FullTier);
 
         /// <summary>
         /// A new battle (BattleManager.Begin, #75): the order back to <see cref="StartTier"/> and the canvas already as
@@ -1713,10 +1794,11 @@ namespace SailingGame.Ship
         {
             EnsureTiers();
             Tier = StartTier;
-            for (int i = 0; i < sails.Length; i++) { sailOut[i] = Tier >= sailTier[i] ? 1f : 0f; uvOut[i] = -1f; }
+            for (int i = 0; i < sails.Length; i++) { sailOut[i] = Tier >= sailStep[i] ? 1f : 0f; uvOut[i] = -1f; }
             SyncShown();
             UpdateDeployedShare();
             Handling = false;
+            HoldAback = false;
             // Nothing of the last battle (issue 96): the canvas is shaped anew, the smoothed wind (fill, brace — up to
             // -30% of the drive) starts from this battle's heading and wind, not from where the last one ended
             shapedOnce = false;

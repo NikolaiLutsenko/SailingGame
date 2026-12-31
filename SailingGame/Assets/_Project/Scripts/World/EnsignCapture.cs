@@ -83,7 +83,7 @@ namespace SailingGame.World
                 if (r.gameObject.name == "Ensign") { flag = r; break; }
             if (flag == null) { Debug.LogWarning("[EnsignCapture] no ensign"); Application.Quit(); yield break; }
             var sails = ship.GetComponent<SailingGame.Ship.ShipSails>();
-            if (sails != null) sails.SetNow(SailingGame.Ship.ShipSails.TierCount);
+            if (sails != null) sails.SetNow(sails.FullTier);
             var wind = WindSystem.Instance;
             if (wind == null) { Debug.LogWarning("[EnsignCapture] no wind"); Application.Quit(); yield break; }
             wind.directionDrift = 0f;   // the case's wind stays where it is put (the gusts are kept: they are part of it)
@@ -113,7 +113,7 @@ namespace SailingGame.World
                         foreach (var r in ship.GetComponentsInChildren<MeshRenderer>(true))
                             if (r.gameObject.name == "Ensign") { flag = r; break; }
                         sails = ship.GetComponent<SailingGame.Ship.ShipSails>();
-                        if (sails != null) sails.SetNow(SailingGame.Ship.ShipSails.TierCount);
+                        if (sails != null) sails.SetNow(sails.FullTier);
                         if (shipCam != null) shipCam.enabled = false;
                     }
                     if (flag == null) { Debug.LogWarning($"[EnsignCapture] {ship.name}: no ensign"); continue; }

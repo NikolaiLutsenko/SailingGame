@@ -138,6 +138,12 @@ namespace SailingGame.UI
             Slider(x, ref y, w, "Межа швидкості повороту", Knob.TurnRate, helm != null ? $"{helm.TurnRateNow:F1}°/с зараз" : "");
             Slider(x, ref y, w, "Інерція повороту", Knob.TurnInertia, helm != null ? $"{1f / helm.SwingGain(helm.Speed):F1} с зараз" : "");
             Slider(x, ref y, w, "Точка обертання", Knob.Pivot, helm != null ? $"{helm.PivotAhead:F0} м до носа" : "");
+            Section(x, ref y, w, "Вітрила гравця: найгостріший кут до вітру");
+            Slider(x, ref y, w, "Косі", Knob.ForeAftAngle, $"від {SailingGame.Wind.SailPolar.ForeAftFrom * CombatTune.Get(Knob.ForeAftAngle):F0}°");
+            Slider(x, ref y, w, "Прямі", Knob.SquareAngle, $"від {SailingGame.Wind.SailPolar.SquareFrom * CombatTune.Get(Knob.SquareAngle):F0}°");
+            Slider(x, ref y, w, "Прямі бушприта", Knob.SpritAngle, $"від {SailingGame.Wind.SailPolar.SpritFrom * CombatTune.Get(Knob.SpritAngle):F0}°");
+            Slider(x, ref y, w, "Задня тяга прямих", Knob.SternWay);
+            Slider(x, ref y, w, "Відвал носа без ходу", Knob.LeeFall, $"{RealSea.LeeFall * CombatTune.Get(Knob.LeeFall):F1}°/с");
             return y;
         }
 

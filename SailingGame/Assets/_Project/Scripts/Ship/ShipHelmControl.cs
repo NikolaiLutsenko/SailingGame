@@ -258,7 +258,7 @@ namespace SailingGame.Ship
 
         float TurnRateAt(float speed, float sailSet, float crewTurn, float damageTurn, float shoalTurnNow)
         {
-            float steerSpeed = Mathf.Max(Mathf.Abs(speed), SteerFloor);
+            float steerSpeed = Mathf.Max(Mathf.Abs(speed), ByKind ? 0f : SteerFloor);
             Vector2 sailTurn = Vector2.Lerp(noSailTurn, fullSailTurn, sailSet);
             float rate = Mathf.Min(steerSpeed / Mathf.Max(TurnRadiusAt(speed, sailSet), 1f), maxTurnRate * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.TurnRate) * sailTurn.y * Mathf.Deg2Rad) *
                          crewTurn * damageTurn * shoalTurnNow;
@@ -334,9 +334,10 @@ namespace SailingGame.Ship
             Vector3 bow = Bow;
             ApplyWindHeel(wind, bow);
             float speed = Vector3.Dot(rb.linearVelocity, bow);
-            targetSpeed = wind != null ? PolarSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailSet * (damage != null ? damage.SailPower : 1f) *
+            if (sails != null && sails.HoldAback && !CanGoAstern) sails.HoldAback = false;
+            bool byKind = ByKind;   // #386: the player's ship; the others' sails are one lump with an upwind floor (M7.2)
+            targetSpeed = wind != null ? (byKind ? DriveByKind(wind.TrueWindAngle(bow), wind.Speed, sails.BraceOff, sails.HeldOff) : PolarSpeed(wind.TrueWindAngle(bow), wind.Speed) * SailSet * (sails != null ? sails.TrimFactor : 1f)) * (damage != null ? damage.SailPower : 1f) *
                           Mathf.Lerp(speedWithRaggedSails, 1f, Canvas) *
-                          (sails != null ? sails.TrimFactor : 1f) *   // yards braced where the wind wants them (M7.6)
                           (crew != null ? crew.SpeedFactor : 1f) * ShoalSpeedFactor * IceSpeedFactor : 0f;
 
             // --- Keel: kills sideways drift, so after a turn the ship goes where the bow points
@@ -353,7 +354,7 @@ namespace SailingGame.Ship
             float turnRate = TurnRateAt(speed, SailSet) * Mathf.Deg2Rad;
             // Only a ship clearly going astern steers reversed (stopped head to wind it still answers the helm, slowly)
             bool refloating = Refloating;
-            float desiredYawRate = refloating ? RefloatYawRate(bow) : rudder * turnRate * (speed < -0.5f ? -1f : 1f) + WaveYawRate();
+            float desiredYawRate = refloating ? RefloatYawRate(bow) : rudder * turnRate * (speed < (byKind ? 0f : -0.5f) ? -1f : 1f) + WaveYawRate() + (byKind ? LeeFallRate(wind, bow, speed) : 0f);
             float yawRate = rb.angularVelocity.y;
             // #386: the swing closes on the asked rate, up or down, in the time she sails SwingLengths of her length; the
             // water's resistance (angular damping) on the swing she has is paid back on top, so the rate asked is reached
@@ -372,16 +373,17 @@ namespace SailingGame.Ship
                 return;
             }
 
-            float target = Mathf.Max(targetSpeed, 0f);
+            float target = byKind ? targetSpeed : Mathf.Max(targetSpeed, 0f);
             // Her way is kept through the water (M8.13): over the ground it breathes with the waves' flow
             float way = Vector3.Dot(through, bow);
-            if (target <= 0f && way <= 0f) return;
+            if (!byKind && target <= 0f && way <= 0f) return;
             // The water's drag on her way (rb.linearDamping, taken off after the push in a physics step) is paid back, and
             // her way changes by WayRate: what the sails and the water would make of it, slower — the hull carries its way
             // (M7.7). At the target the push is the drag at the target, as before: the same top speed
             float damp = rb.linearDamping;
             bool carry = !Touching && ShoalSpeedFactor >= 1f && IceSpeedFactor >= 1f;   // ground, ships, ice stop her as they did
-            float accel = Mathf.Max(0f, WaterTake(damp) * way + WayRate(way, target, damp, carry));
+            float accel = WaterTake(damp) * way + WayRate(way, target, damp, carry || target < 0f && way <= 0f);
+            if (!byKind || !carry && target >= 0f) accel = Mathf.Max(0f, accel);   // the squares aback push her astern (M7.2)
             rb.AddForce(bow * accel, ForceMode.Acceleration);
         }
 
@@ -422,8 +424,7 @@ namespace SailingGame.Ship
 
         float WayRate(float speed, float target, float drag, float accelFactor, float take, bool carry)
         {
-            target = Mathf.Max(target, 0f);
-            float net = (target * target - speed * Mathf.Abs(speed)) / (HullLength * SailingGame.Core.RealSea.WayLengths) *
+            float net = (target * Mathf.Abs(target) - speed * Mathf.Abs(speed)) / (HullLength * SailingGame.Core.RealSea.WayLengths) *
                         SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.Acceleration);
             if (net > 0f) return net * accelFactor;   // slowing down is the water's work: not less with a wrecked rig
             return carry ? net : target * drag + Mathf.Max((target - speed) * 0.5f, -maxAcceleration) - take * speed;
@@ -566,6 +567,63 @@ namespace SailingGame.Ship
             if (speed <= 0f) time = SailingGame.Core.RealSea.RudderTime;
             return Mathf.Clamp(time, SailingGame.Core.RealSea.RudderEaseMin, SailingGame.Core.RealSea.RudderTime) /
                    SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.HelmEase);
+        }
+
+        /// <summary>#386: her sails draw by kind and nothing drives her head to wind (the player's ship, M7.2).</summary>
+        bool ByKind => sails != null && sails.ByKind;
+
+        /// <summary>
+        /// The speed her canvas would settle at, m/s, negative = astern (M7.2). Each kind pushes with its share of the canvas ×
+        /// the square of the speed it would give alone (the water resists by the square); the squares lose by the yards' error
+        /// (cos³), and with the wind ahead of them or on the wrong side they push her back.
+        /// </summary>
+        float DriveByKind(float twa, float windSpeed, float braceOff, float heldOff)
+        {
+            static float Sq(float v) => v * v;
+            float squareFrom = SailPolar.SquareFrom * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.SquareAngle);
+            float trim = Mathf.Cos(braceOff * Mathf.Deg2Rad);
+            // The yards kept against the wind (X): halfway between square and edge-on to it, cos² of half its angle
+            float held = Mathf.Max(Mathf.Cos(heldOff * Mathf.Deg2Rad), 0f) * Sq(Mathf.Cos(twa * 0.5f * Mathf.Deg2Rad));
+            float ahead = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(squareFrom * 0.55f, squareFrom, twa));
+            float aback = Mathf.Max(ahead, Mathf.Max(-trim, held)) * SailingGame.Core.RealSea.AbackShare * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.SternWay);
+            float push =
+                sails.ForeAftSet * Sq(polar.ForeAftSpeed(twa, windSpeed, SailPolar.ForeAftFrom * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.ForeAftAngle))) +
+                sails.SquareSet * (Sq(polar.SquareSpeed(twa, windSpeed, squareFrom)) * Mathf.Pow(Mathf.Max(trim, 0f), 2f * sails.trimLossPower) - aback * Sq(polar.BestSpeed(windSpeed))) +
+                sails.SpritSet * Sq(polar.SpritSpeed(twa, windSpeed, SailPolar.SpritFrom * SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.SpritAngle)));
+            return Mathf.Sign(push) * Mathf.Sqrt(Mathf.Abs(push)) * ClassSpeed;
+        }
+
+        /// <summary>The yards against the wind would push her astern here: the fore-and-aft sails do not outpull them (#386).</summary>
+        public bool CanGoAstern
+        {
+            get
+            {
+                var wind = WindSystem.Instance;
+                return wind != null && ByKind && sails.SquaresOrdered && DriveByKind(wind.TrueWindAngle(Bow), wind.Speed, 90f, 0f) <= 0f;
+            }
+        }
+
+        /// <summary>X (#386): the yards kept against the wind, or let go. They are let go by themselves once she can no longer
+        /// be pushed astern so. False if that is so already.</summary>
+        public bool ToggleYardsAback()
+        {
+            if (sails == null || !sails.HoldAback && !CanGoAstern) return false;
+            sails.HoldAback = !sails.HoldAback;
+            return true;
+        }
+
+        /// <summary>Near the wind without way the wind turns her bow off itself, rad/s: she never lies in irons for good (M7.3).</summary>
+        float LeeFallRate(WindSystem wind, Vector3 bow, float speed)
+        {
+            if (wind == null) return 0f;
+            float signed = wind.SignedTrueWindAngle(bow);
+            float near = 1f - Mathf.InverseLerp(45f, 60f, Mathf.Abs(signed));
+            float still = 1f - Mathf.Clamp01(Mathf.Abs(speed) / SailingGame.Core.RealSea.LeeFallWay);
+            float side = signed > 0f ? -1f : 1f;
+            // The yards kept against the wind (X): they turn her the way her helm does, not back where she came from
+            if (sails.HoldAback) side = speed < 0f ? -rudder : rudder;
+            return side * near * still * SailingGame.Core.RealSea.LeeFall * Mathf.Deg2Rad *
+                   SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.LeeFall);
         }
 
         /// <summary>The way the helm works at when she has less, m/s (at the game's pace).</summary>

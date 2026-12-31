@@ -24,6 +24,8 @@ namespace SailingGame.Core
         HelmEase, HelmEaseWay,   // #386: the rudder home; how much by her way
         TurnInertia, Pivot,
         Pace,   // #386: how many times quicker than life she sails and manoeuvres (×1 = SailPolar.gameSpeedMultiplier)
+        ForeAftAngle, SquareAngle, SpritAngle,   // #386: the nearest each kind of sail works to the wind (the player's ship)
+        SternWay, LeeFall,   // the squares aback; the bow falling off the wind without way
         Harm, Magazine,   // switches: 1 = on (the game as it is), 0 = off
     }
 
@@ -55,7 +57,7 @@ namespace SailingGame.Core
         /// <summary>The number to reckon with: a manoeuvre's rates go with <see cref="Knob.Pace"/> too (M7.3).</summary>
         public static float Get(Knob k) => k switch
         {
-            Knob.Speed or Knob.TurnRate or Knob.Helm or Knob.HelmEase or Knob.SailWork => values[(int)k] * values[(int)Knob.Pace],
+            Knob.Speed or Knob.TurnRate or Knob.Helm or Knob.HelmEase or Knob.SailWork or Knob.LeeFall => values[(int)k] * values[(int)Knob.Pace],
             _ => values[(int)k],
         };
         /// <summary>The knob itself, as its slider stands.</summary>
@@ -198,7 +200,8 @@ namespace SailingGame.Core
         public static float Min(Knob k) => k switch
         {
             Knob.CrewKills or Knob.Through or Knob.FireChance or Knob.Ram or Knob.AimLoss or Knob.AimFreeRate => 0f,
-            Knob.HelmEaseWay => 0f,
+            Knob.HelmEaseWay or Knob.SternWay or Knob.LeeFall => 0f,
+            Knob.ForeAftAngle or Knob.SquareAngle or Knob.SpritAngle => 0.5f,
             Knob.Flood or Knob.Harm or Knob.Magazine => 0f,
             Knob.RoundFall or Knob.ChainFall or Knob.GrapeFall => 0f,
             Knob.RoundSpreadGrowth or Knob.ChainSpreadGrowth or Knob.GrapeSpreadGrowth => 0f,
@@ -211,6 +214,7 @@ namespace SailingGame.Core
         {
             Knob.RoundRange or Knob.ChainRange or Knob.GrapeRange => 2f,
             Knob.Harm or Knob.Magazine => 1f,
+            Knob.ForeAftAngle or Knob.SquareAngle or Knob.SpritAngle => 1.5f,
             _ => Min(k) == 0f ? 3f : 4f,
         };
 

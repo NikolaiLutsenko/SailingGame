@@ -245,7 +245,7 @@ namespace SailingGame.AI
             Num("x", p.x); Num("y", p.y); Num("z", p.z); Num("w", ocean != null ? ocean.GetWaterHeight(p) : 0f);
             Num("ex", r.x); Num("ey", r.y); Num("ez", r.z);
             if (h != null) { Num("v", h.Speed); Num("h", h.HelmOrder); Num("rd", h.Rudder); }
-            if (s.sails != null) Int("st", s.sails.Tier);
+            if (s.sails != null) Int("st", s.sails.Tier + (s.sails.ByKind ? 10 : 0));   // 10+: the order by kind (#386)
             if (d != null)
             {
                 Num("hp", d.StructureHP); Int("cr", d.Crew); Num("fl", d.Flooding); Num("rg", d.SailPower);

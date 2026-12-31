@@ -543,7 +543,7 @@ namespace SailingGame.AI
             go.transform.SetPositionAndRotation(position, rotation);
             go.SetActive(true);
             if (stationary && team != ShipTeam.PlayerTeam && go.TryGetComponent<ShipSails>(out var sails))
-                sails.SetNow(ShipSails.TierCount);
+                sails.SetNow(sails.FullTier);
             if (d != null)
             {
                 d.SetHome(position, rotation);
