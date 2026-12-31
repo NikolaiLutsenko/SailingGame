@@ -27,6 +27,7 @@ namespace SailingGame.Ship
         void OnEnable()
         {
             helm = GetComponent<ShipHelmControl>();
+            helm.ShowcaseSailing = true;
             sails = GetComponent<ShipSails>();
             var hull = GetComponent<ShipHull>();
             need = Mathf.Max(8f, (hull != null ? hull.Draft : 6f) + 4f);
@@ -37,7 +38,9 @@ namespace SailingGame.Ship
 
         void OnDisable()
         {
-            if (helm != null) helm.HelmOrder = 0f;
+            if (helm == null) return;
+            helm.ShowcaseSailing = false;
+            helm.HelmOrder = 0f;
         }
 
         void Update()

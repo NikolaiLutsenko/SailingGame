@@ -576,8 +576,11 @@ namespace SailingGame.Ship
                    SailingGame.Core.CombatTune.Get(SailingGame.Core.Knob.HelmEase);
         }
 
-        /// <summary>#386: her sails draw by kind and nothing drives her head to wind (the player's ship, M7.2).</summary>
-        bool ByKind => sails != null && sails.ByKind;
+        /// <summary>The menu ship uses the original polar so she keeps forward drive through a turn (M11.8).</summary>
+        internal bool ShowcaseSailing { get; set; }
+
+        /// <summary>Simulator sailing: thrust by sail kind and rudder authority from her actual way (M7.2, M7.3).</summary>
+        bool ByKind => !ShowcaseSailing && sails != null && sails.ByKind;
 
         float SpeedUnderSail(WindSystem wind, Vector3 bow, bool byKind)
         {
@@ -595,7 +598,8 @@ namespace SailingGame.Ship
         {
             sails?.StartUnderWay();
             Vector3 bow = Bow;
-            targetSpeed = SpeedUnderSail(WindSystem.Instance, bow, ByKind);
+            // The menu's helm can still be attached until the battle has finished setting up.
+            targetSpeed = SpeedUnderSail(WindSystem.Instance, bow, sails != null && sails.ByKind);
             helmOrder = rudder = 0f;
             rb.angularVelocity = Vector3.zero;
             rb.linearVelocity = bow * Mathf.Max(targetSpeed, 0f);
