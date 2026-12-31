@@ -13,6 +13,10 @@ namespace SailingGame.EditorTools
 {
     public static partial class GraphicsTestSceneBuilder
     {
+        // Increment when a component's serialized layout or defaults require regenerating existing prefabs
+        // and the change is outside the source files fingerprinted by SharedShipInputs.
+        const int ShipPrefabDataVersion = 1;
+
         [Serializable]
         sealed class ShipRecord
         {
@@ -192,21 +196,27 @@ namespace SailingGame.EditorTools
         {
             var hash = new Hash128();
             hash.Append(Application.unityVersion);
+            hash.Append(ShipPrefabDataVersion);
             hash.Append(ShipSurfaceBuilder.Enabled ? "ship surface" : "original surface");
             const string project = "Assets/_Project/";
-            const string editor = project + "Scripts/Editor/";
             foreach (string file in new[]
             {
-                "GraphicsTestSceneBuilder.ShipGeneration.cs", "GraphicsTestSceneBuilder.Prefabs.cs", "GeneratedAssets.cs",
-                "VictoryRigBuilder.cs", "SailRigBuilder.cs", "SailRigBuilder.Masts.cs", "ShipSurfaceBuilder.cs",
-                "SailRigBuilder.Yardarms.cs", "SailRigBuilder.Cannons.cs", "ShipMerge.cs",
-                "ShipHitZonesBuilder.cs", "ShipMeshLods.cs", "ShipLodRemesh.cs", "GunLodBuilder.cs",
-                "SailRopeLeadsBuilder.cs", "CapstanBarsBuilder.cs",
+                "Editor/GraphicsTestSceneBuilder.ShipGeneration.cs", "Editor/GraphicsTestSceneBuilder.Prefabs.cs",
+                "Editor/GeneratedAssets.cs", "Editor/VictoryRigBuilder.cs", "Editor/SailRigBuilder.cs",
+                "Editor/SailRigBuilder.Masts.cs", "Editor/ShipSurfaceBuilder.cs", "Editor/SailRigBuilder.Yardarms.cs",
+                "Editor/SailRigBuilder.Cannons.cs", "Editor/ShipMerge.cs", "Editor/ShipHitZonesBuilder.cs",
+                "Editor/ShipMeshLods.cs", "Editor/ShipLodRemesh.cs", "Editor/GunLodBuilder.cs",
+                "Editor/SailRopeLeadsBuilder.cs", "Editor/CapstanBarsBuilder.cs",
+                // Runtime sources used by the editor to measure the hull, bake the rig and place rope leads.
+                "Ship/ShipHull.cs", "Ship/ShipSails.cs", "Ship/ShipMasts.cs", "Ship/ShipMasts.Bowsprit.cs",
+                "Ship/ShipMasts.Ropes.cs", "Ship/ShipYardRopes.cs", "Ship/SailRopeLeads.cs",
+                "Combat/ShipCannons.cs", "Combat/ShipGunCrews.cs",
             })
-                hash.Append(FileStamp(editor + file, true));
+            {
+                hash.Append(file);
+                hash.Append(FileStamp(project + "Scripts/" + file, true));
+            }
             AppendDirectory(ref hash, project + "Art/Ships/Shared");
-            // Collision handling runs in the scene and is not baked into the ship prefabs.
-            AppendDirectory(ref hash, project + "Scripts/Ship", excludedAsset: project + "Scripts/Ship/ShipCollisions.cs");
             hash.Append(FileStamp(SailPolarPath, true));
             hash.Append(FileStamp("Packages/packages-lock.json", true));
             hash.Append(EditorUserBuildSettings.activeBuildTarget.ToString());
