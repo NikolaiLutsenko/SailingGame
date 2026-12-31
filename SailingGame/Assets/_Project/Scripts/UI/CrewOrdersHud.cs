@@ -8,8 +8,8 @@ using UnityEngine.UIElements;
 namespace SailingGame.UI
 {
     /// <summary>
-    /// The crew's "all hands" orders as two buttons right of the shot selector: repairs (hammer, G) and fight the fire
-    /// (flame, F); a third, haul her off (anchor, H), only while she is aground. Each shows how long the job would take now; once started it cannot be called off: the button fills up
+    /// The crew's "all hands" orders as two buttons right of the shot selector: repairs (hammer, R) and fight the fire
+    /// (flame, T); a third, haul her off (anchor, Y), only while she is aground. Each shows how long the job would take now; once started it cannot be called off: the button fills up
     /// and counts the seconds down, the other one waits. A button with nothing to do is dimmed; the fire button pulses
     /// red while something burns. Clicks here never fire the guns (<see cref="Blocks"/>).
     /// #293: elements of UI Toolkit; the click is read from the mouse (Input System) over the buttons' rectangles.
@@ -45,10 +45,10 @@ namespace SailingGame.UI
             fire = GetComponent<ShipFire>();
             buttons = new[]
             {
-                new Button { duty = CrewDuty.Leaks, icon = HudIcons.Hammer, key = "G", stop = "G: stop", title = "REPAIR" },
-                new Button { duty = CrewDuty.Fire, icon = HudIcons.Flame, key = "F", stop = "F: stop", title = "FIRE" },
+                new Button { duty = CrewDuty.Leaks, icon = HudIcons.Hammer, key = "R", stop = "R: stop", title = "REPAIR" },
+                new Button { duty = CrewDuty.Fire, icon = HudIcons.Flame, key = "T", stop = "T: stop", title = "FIRE" },
                 // only while she is aground (M16.7)
-                new Button { duty = CrewDuty.Refloat, icon = HudIcons.Anchor, key = "H", stop = "H: stop", title = "HAUL OFF" },
+                new Button { duty = CrewDuty.Refloat, icon = HudIcons.Anchor, key = "Y", stop = "Y: stop", title = "HAUL OFF" },
             };
         }
 

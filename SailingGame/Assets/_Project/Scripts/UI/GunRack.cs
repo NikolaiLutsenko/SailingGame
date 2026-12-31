@@ -23,7 +23,6 @@ namespace SailingGame.UI
         static readonly Color EmptyColor = new Color(0.55f, 0.57f, 0.6f, 0.75f);  // grey: not loaded yet
         static readonly Color WreckColor = new Color(0.92f, 0.2f, 0.14f, 0.95f);  // red: the gun is destroyed
         static readonly Color DrownColor = new Color(0.25f, 0.55f, 1f, 0.95f);    // blue: its port under water, can't fire
-        static readonly Color ChosenColor = new Color(1f, 1f, 1f, 1f);           // the picked gun's outline (blinks)
         static readonly Color BackColor = new Color(0f, 0f, 0f, 0.55f);           // the dark back under the squares
         const float FramePad = 3f;                                                // px: the fire side's frame round the array
 
@@ -102,10 +101,9 @@ namespace SailingGame.UI
             float load = guns.GunLoad(gun);
             if (load >= 1f)
             {
-                // The outline inside the square: the gaps stay. The picked gun (LMB fires it next): a white one, 2 px, blinking
+                // The picked gun keeps its loaded colour and has a thicker outline.
                 float edge = chosen && c >= 6f ? 2f : 1f;
-                bool lit = chosen && Mathf.Repeat(Time.unscaledTime * 2.5f, 1f) < 0.5f;   // blinks (user 2026-12-14: hard to see)
-                Fill(to, x, y, c, c, lit ? ChosenColor : chosen ? LoadedColor : OutlineColor);
+                Fill(to, x, y, c, c, chosen ? LoadedColor : OutlineColor);
                 Fill(to, x + edge, y + edge, c - 2f * edge, c - 2f * edge, LoadedColor);
                 return;
             }

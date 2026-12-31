@@ -14,7 +14,7 @@ namespace SailingGame.CameraControl
         public float holdProgress;
         /// <summary>The right button has just been held long enough (once per press).</summary>
         public bool holdDone;
-        /// <summary>The wheel button is held: the mouse looks round.</summary>
+        /// <summary>The mouse or pad is controlling the camera's look.</summary>
         public bool look;
         /// <summary>Mouse movement while looking, pixels.</summary>
         public Vector2 lookDelta;
@@ -24,8 +24,8 @@ namespace SailingGame.CameraControl
         public float shift;
         /// <summary>Cursor position, pixels from the bottom-left (where it stood when looking began, while looking).</summary>
         public Vector2 cursor;
-        /// <summary>GunLaying (M10.8): Tab — pick the enemy under the cursor / drop the pick / pick the nearest.</summary>
-        public bool tab;
+        /// <summary>F: pick the enemy under the cursor, drop the pick, or pick the nearest.</summary>
+        public bool pickTarget;
         /// <summary>The pad's ○ (#155): the nearest enemy, then the next one out, then none.</summary>
         public bool nextTarget;
         /// <summary>The pad's ✕ tapped (#155): the camera's distance to its next step (near, middle, far, round).</summary>
@@ -51,8 +51,8 @@ namespace SailingGame.CameraControl
     /// <summary>
     /// The only place the camera reads the mouse and keyboard and touches the cursor.
     /// Right button: a short press = click; held = a hold that completes after <see cref="holdTime"/>
-    /// (pressed between the two and let go = nothing). Wheel button held: look round — the cursor is hidden and
-    /// locked, and comes back where it was when the button is let go. Wheel: distance; Shift + wheel: side shift.
+    /// (pressed between the two and let go = nothing). Holding the wheel button enables mouse look temporarily.
+    /// A short wheel click toggles mouse look, or switches the deck view with simulation aim.
     /// </summary>
     [Serializable]
     public class CameraInput
@@ -65,13 +65,13 @@ namespace SailingGame.CameraControl
         float rmbDownTime = -1f;
         float crossDownTime = -1f;   // the pad's ✕ went down (a tap steps the distance, a hold goes to the deck)
         const float PadDeckHold = 0.4f;
-        bool holdFired, looking;
-        // GunLaying (M10.8): a short wheel-button press that hardly moved the mouse is a click (the deck view)
+        bool holdFired, looking, lookToggled;
+        // A short wheel-button press that hardly moved the mouse counts as a click.
         const float WheelClickSlop = 4f;   // px of mouse movement while held
         float mmbDownTime = -1f, mmbMoved;
         Vector2 savedCursor;
 
-        /// <summary>The wheel button is held this frame.</summary>
+        /// <summary>The camera owns the mouse cursor this frame.</summary>
         public bool Looking => looking;
 
         // The pad's right stick at full tilt turns the camera as a mouse moved this many px a second (#155); a const: a
@@ -82,29 +82,36 @@ namespace SailingGame.CameraControl
         {
             var f = new CameraInputFrame { holdProgress = -1f };
             var mouse = Mouse.current;
-            if (mouse == null) { ReadPad(ref f); return f; }
+            if (mouse == null) { Release(); ResetButtons(); ReadPad(ref f); return f; }
             float now = Time.unscaledTime;
             f.cursor = mouse.position.ReadValue();
 
-            // GunLaying (on trial, M10.8): the right button locks the aim point (GunLaying reads it), the deck view is a
-            // wheel-button click, the pick is Tab, the distance Ctrl + wheel (the bare wheel sets the aim's height)
             bool laying = SailingGame.Combat.GunLaying.KeysOn;
-            if (!laying) ReadRightButton(mouse.rightButton, now, ref f);
-            else { rmbDownTime = -1f; f.tab = TabPressed(); }
-            ReadLook(mouse, now, laying, ref f);
+            bool sim = laying && !SailingGame.Combat.AimAssist.Arcade;
+            var kb = Keyboard.current;
+            bool blocked = !Application.isFocused || SailingGame.Combat.GunLaying.WindowOpen() ||
+                SailingGame.UI.StatsWindow.IsOpen || SailingGame.UI.ShipSelectWindow.IsOpen ||
+                SailingGame.UI.WeatherOverlay.Typing;
+            bool mouseBlocked = blocked || (kb != null && kb.altKey.isPressed);
+            bool overUi = !looking && (!SailingGame.Combat.GunLaying.PointerFree(f.cursor) || SailingGame.UI.ReplayPlayer.Blocks(f.cursor));
+            if (!mouseBlocked && !overUi && !sim) ReadRightButton(mouse.rightButton, now, !laying, ref f);
+            else rmbDownTime = -1f;
+            if (laying && !blocked && !SailingGame.UI.CheckList.Typing && kb != null)
+                f.pickTarget = kb.fKey.wasPressedThisFrame;
+            ReadLook(mouse, now, sim, mouseBlocked || overUi, ref f);
 
             // Scroll units differ between setups (±1 or ±120 per notch): only the direction matters.
             // macOS and many mouse / touchpad drivers turn Shift + wheel into a horizontal scroll: take either axis then.
             Vector2 sv = mouse.scroll.ReadValue();
-            var kb = Keyboard.current;
             bool shiftHeld = kb != null && kb.shiftKey.isPressed;
+            bool ctrlHeld = kb != null && kb.ctrlKey.isPressed;
             float scroll = shiftHeld && Mathf.Abs(sv.y) < 0.01f ? sv.x : sv.y;
-            if (Mathf.Abs(scroll) > 0.01f && !SailingGame.UI.CheckListPanel.Blocks(f.cursor) && !SailingGame.UI.StatsWindow.IsOpen &&
+            if (!mouseBlocked && Mathf.Abs(scroll) > 0.01f && !SailingGame.UI.CheckListPanel.Blocks(f.cursor) &&
                 !SailingGame.UI.WeatherOverlay.Blocks(f.cursor) && !SailingGame.UI.BattleSummaryWindow.IsOpen &&
                 !SailingGame.UI.BattleMinimap.Blocks(f.cursor) && !SailingGame.UI.ReplayPlayer.Blocks(f.cursor))   // over the check list the wheel scrolls it; over the minimap it zooms the map; over the weather window or the battle summary nothing
             {
                 if (shiftHeld) f.shift = Mathf.Sign(scroll);
-                else if (!laying || (kb != null && kb.ctrlKey.isPressed)) f.zoom = Mathf.Sign(scroll);
+                else if (!laying || sim == ctrlHeld) f.zoom = Mathf.Sign(scroll);
             }
             ReadPad(ref f);
             return f;
@@ -135,13 +142,14 @@ namespace SailingGame.CameraControl
             if (SailingGame.Core.PadInput.Down(pad.buttonEast)) f.nextTarget = true;
         }
 
-        void ReadRightButton(ButtonControl rmb, float now, ref CameraInputFrame f)
+        void ReadRightButton(ButtonControl rmb, float now, bool targetHold, ref CameraInputFrame f)
         {
             if (rmb.wasPressedThisFrame) { rmbDownTime = now; holdFired = false; }
             if (rmbDownTime < 0f) return;
             float held = now - rmbDownTime;
             if (rmb.isPressed)
             {
+                if (!targetHold) return;
                 if (!holdFired && held >= holdTime) { holdFired = true; f.holdDone = true; }
                 if (!holdFired && held > clickTime)
                     f.holdProgress = Mathf.InverseLerp(clickTime, Mathf.Max(holdTime, clickTime + 0.01f), held);
@@ -152,38 +160,37 @@ namespace SailingGame.CameraControl
             rmbDownTime = -1f;
         }
 
-        static bool TabPressed()
+        void ReadLook(Mouse mouse, float now, bool sim, bool blocked, ref CameraInputFrame f)
         {
-            var kb = Keyboard.current;
-            return kb != null && kb.tabKey.wasPressedThisFrame && !SailingGame.UI.WeatherOverlay.Typing &&
-                   !SailingGame.UI.ShipSelectWindow.IsOpen && !SailingGame.UI.StatsWindow.IsOpen && !SailingGame.UI.GameMenu.IsOpen;
-        }
-
-        void ReadLook(Mouse mouse, float now, bool clickToo, ref CameraInputFrame f)
-        {
-            bool held = mouse.middleButton.isPressed;
-            if (mouse.middleButton.wasPressedThisFrame) { mmbDownTime = now; mmbMoved = 0f; }
-            else if (held && mmbDownTime >= 0f) mmbMoved += mouse.delta.ReadValue().magnitude;
-            if (!held && mmbDownTime >= 0f)
+            var mmb = mouse.middleButton;
+            if (blocked)
             {
-                // Let go: a click if short and still (the cursor comes back where it was, as after a look)
-                if (clickToo && now - mmbDownTime <= clickTime && mmbMoved < WheelClickSlop) f.click = true;
+                lookToggled = false;
                 mmbDownTime = -1f;
             }
-            if (held && !looking)
+            if (sim) lookToggled = false;
+            if (!blocked && mmb.wasPressedThisFrame) { mmbDownTime = now; mmbMoved = 0f; }
+            else if (mmbDownTime >= 0f) mmbMoved += mouse.delta.ReadValue().magnitude;
+            if (!mmb.isPressed && mmbDownTime >= 0f)
+            {
+                if (now - mmbDownTime <= clickTime && mmbMoved < WheelClickSlop)
+                {
+                    if (sim) f.click = true;
+                    else lookToggled = !lookToggled;
+                }
+                mmbDownTime = -1f;
+            }
+            bool wantsLook = lookToggled || (mmb.isPressed && mmbDownTime >= 0f);
+            if (wantsLook && !looking)
             {
                 looking = true;
                 savedCursor = mouse.position.ReadValue();
                 Cursor.lockState = CursorLockMode.Locked;
                 Cursor.visible = false;
             }
-            else if (!held && looking)
-            {
-                Release();
-            }
+            else if (!wantsLook) Release();
+            else f.lookDelta = mouse.delta.ReadValue();
             f.look = looking;
-            // The frame the cursor gets locked it jumps to the centre: that jump is not a look
-            if (looking && !mouse.middleButton.wasPressedThisFrame) f.lookDelta = mouse.delta.ReadValue();
             if (looking) f.cursor = savedCursor;
         }
 
@@ -255,6 +262,7 @@ namespace SailingGame.CameraControl
             rmbDownTime = -1f;
             mmbDownTime = -1f;
             holdFired = false;
+            lookToggled = false;
         }
 
         /// <summary>Stops looking: the cursor shows again where it was. Also call it when the camera is disabled.</summary>

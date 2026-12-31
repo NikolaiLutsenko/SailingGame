@@ -12,13 +12,13 @@ namespace SailingGame.Ship
     /// The player's keyboard as orders to <see cref="ShipHelmControl"/> (the mouse aims through <see cref="ShipAiming"/>).
     /// A / D twice — the helm hard over that way, or amidships first from the other side.
     /// W / S — sail order in 2% steps at the crew's pace. A / D — move the helm; it stays where it was left.
-    /// Q / E — fire the port / starboard broadside. 1 / 2 / 3 — load round shot / chain shot / grapeshot
+    /// 1 / 2 / 3 — load round shot / chain shot / grapeshot
     /// (Shift + 1/2/3 — draw the charge already in the guns and load that kind at once: a whole reload)
     /// (after the next broadside if the guns are loaded). , / . — turn the WIND by 15 degrees (test).
-    /// G — all hands to the leaks and pumps (again: back to normal duties).
-    /// H — aground: all hands to haul her off (M16.7).
-    /// T — TEST: a fire on your deck; Shift+T — on the enemy the camera is locked on; Ctrl+T — put out every fire.
-    /// R — repair every ship (the others go back to where they started). Draws the player's HUD.
+    /// R — all hands to the leaks and pumps; T — all hands to the fire (again: back to normal duties).
+    /// Y — aground: all hands to haul her off (M16.7).
+    /// Alt+T — TEST: a fire on your deck; Shift+T — on the focused enemy; Ctrl+T — put out every fire.
+    /// Shift+R — test repair. Draws the player's HUD.
     /// </summary>
     [RequireComponent(typeof(ShipHelmControl))]
     public class PlayerShipInput : MonoBehaviour
@@ -85,22 +85,27 @@ namespace SailingGame.Ship
                 if (keyboard.commaKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection - windStep, 360f);
                 if (keyboard.periodKey.wasPressedThisFrame) wind.baseDirection = Mathf.Repeat(wind.baseDirection + windStep, 360f);
             }
-            bool held = SailingGame.AI.BattleManager.PlayerFireHeld   // the first seconds of a battle (MECHANICS.md M11.5)
-                        || SailingGame.UI.ActivePause.On;                // no broadsides in the active pause (M11.6)
-            if (keyboard.qKey.wasPressedThisFrame && !held) helm.Fire(Broadside.Port, true);
-            if (keyboard.eKey.wasPressedThisFrame && !held) helm.Fire(Broadside.Starboard, true);
             bool pick = false;
             if (keyboard.digit1Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Round); pick = true; }
             if (keyboard.digit2Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Chain); pick = true; }
             if (keyboard.digit3Key.wasPressedThisFrame) { helm.SelectAmmo(AmmoKind.Grape); pick = true; }
             // A side loaded with another kind draws its charge and loads this one now (a whole reload)
             if (pick) { helm.Redraw(Broadside.Port); helm.Redraw(Broadside.Starboard); }
-            // G / F: start the job, or call it off (only after ShipCrewOrders.cancelAfter seconds)
-            if (keyboard.gKey.wasPressedThisFrame && crew != null) crew.Toggle(CrewDuty.Leaks);
-            if (keyboard.fKey.wasPressedThisFrame && crew != null) crew.Toggle(CrewDuty.Fire);
-            if (keyboard.hKey.wasPressedThisFrame && crew != null) crew.Toggle(CrewDuty.Refloat);   // only aground (M16.7)
-            if (keyboard.rKey.wasPressedThisFrame) ShipDamage.RepairAll(damage);
-            if (keyboard.tKey.wasPressedThisFrame) TestFire(keyboard);
+            // R / G: start the job, or call it off (only after ShipCrewOrders.cancelAfter seconds)
+            if (!GunLaying.WindowOpen() && !SailingGame.UI.StatsWindow.IsOpen && !SailingGame.UI.CheckList.Typing)
+            {
+                if (keyboard.rKey.wasPressedThisFrame)
+                {
+                    if (keyboard.shiftKey.isPressed) ShipDamage.RepairAll(damage);
+                    else crew?.Toggle(CrewDuty.Leaks);
+                }
+                if (keyboard.tKey.wasPressedThisFrame)
+                {
+                    if (keyboard.ctrlKey.isPressed || keyboard.shiftKey.isPressed || keyboard.altKey.isPressed) TestFire(keyboard);
+                    else crew?.Toggle(CrewDuty.Fire);
+                }
+                if (keyboard.yKey.wasPressedThisFrame) crew?.Toggle(CrewDuty.Refloat);
+            }
         }
 
         /// <summary>
@@ -215,7 +220,7 @@ namespace SailingGame.Ship
                 ammoRedrawAt = Time.unscaledTime + PadAmmoSettle;
             }
             // L1 — the wheel (shots, sides, the crew's jobs: PadWheel); R1 — one gun (GunLaying); R2 — the broadside of the
-            // side the aim is on (as Q / E there; no aim point — nothing; user 2026-12-14)
+            // side the aim is on (no aim point — nothing; user 2026-12-14)
             bool held = SailingGame.AI.BattleManager.PlayerFireHeld || SailingGame.UI.ActivePause.On;   // M11.5, M11.6
             var aimSide = SailingGame.Combat.GunLaying.FireSide;
             float r2 = pad.rightTrigger.ReadValue();

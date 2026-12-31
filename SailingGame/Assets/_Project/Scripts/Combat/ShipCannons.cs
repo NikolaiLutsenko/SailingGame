@@ -972,6 +972,9 @@ namespace SailingGame.Combat
         public void LayFor(Cannon c, AmmoType ammo, Vector3 point, out float elevationDeg, out float yaw, float hint = float.NaN) =>
             Lay(ReadGun(c), ammo, point, out elevationDeg, out yaw, out _, hint);
 
+        public void LaySingleFor(Cannon c, AmmoType ammo, Vector3 point, out float elevationDeg, out float yaw, float hint = float.NaN) =>
+            Lay(ReadGun(c, singleShot: true), ammo, point, out elevationDeg, out yaw, out _, hint);
+
         /// <summary>Where a gun stands, points and moves now: read once for all the flights reckoned from it (#250).</summary>
         public struct GunNow
         {
@@ -990,7 +993,7 @@ namespace SailingGame.Combat
                 : rotation * (Quaternion.Euler(-elevationDeg, yaw, 0f) * Vector3.forward);
         }
 
-        public GunNow ReadGun(Cannon c)
+        public GunNow ReadGun(Cannon c, bool singleShot = false)
         {
             Vector3 muzzle = c.MuzzlePosition, fwd = c.pivot.forward;
             var flat = new Vector3(fwd.x, 0f, fwd.z);
@@ -999,7 +1002,7 @@ namespace SailingGame.Combat
             {
                 muzzle = muzzle, gravity = BallGravity, rotation = c.pivot.rotation, toHorizon = holdElevationToHorizon,
                 sea = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f,
-                shipVelocity = body == null ? Vector3.zero : holdElevationToHorizon ? body.linearVelocity : body.GetPointVelocity(muzzle),
+                shipVelocity = MuzzleVelocity(muzzle, singleShot),
                 line = long2 > 1e-8f ? flat.normalized : Vector3.forward,
                 flat = long2 > 1e-6f ? flat.normalized : Vector3.forward,
             };
@@ -1146,14 +1149,15 @@ namespace SailingGame.Combat
             Predict(c, LoadedAmmo(c.side), elevationDeg, pitch, yaw, out hit, out time, points, sampleTime, stopRange);
 
         public void Predict(Cannon c, AmmoType ammo, float elevationDeg, float pitch, float yaw, out Vector3 hit, out float time,
-                            List<Vector3> points = null, float sampleTime = 0.08f, float stopRange = float.PositiveInfinity)
+                            List<Vector3> points = null, float sampleTime = 0.08f, float stopRange = float.PositiveInfinity,
+                            bool singleShot = false)
         {
             const float Step = 0.02f, MaxTime = 12f;
             float sea = OceanFFT.Instance != null ? OceanFFT.Instance.SeaLevel : 0f;
             float dragK = ammo.DragK;
             Vector3 g = BallGravity / ammo.RangeTune;
             Vector3 pos = c.MuzzlePosition, muzzle = pos;
-            Vector3 vel = ShotVelocity(c, ammo, elevationDeg, pitch, yaw);
+            Vector3 vel = ShotVelocity(c, ammo, elevationDeg, pitch, yaw, singleShot);
             Vector3 line = FireLine(c, yaw);
             float t = 0f, nextSample = sampleTime;
             points?.Add(pos);
@@ -1237,13 +1241,20 @@ namespace SailingGame.Combat
         /// Velocity of a shot leaving this gun now, at an elevation (degrees) plus an extra pitch / yaw (degrees, for spread):
         /// the same formula a real shot uses, so aiming can predict it.
         /// </summary>
-        public Vector3 ShotVelocity(Cannon c, AmmoType ammo, float elevationDeg, float pitch = 0f, float yaw = 0f)
+        Vector3 MuzzleVelocity(Vector3 muzzle, bool singleShot)
         {
-            Vector3 dir = ShotDirection(c, elevationDeg, pitch, yaw);
-            // With the gun held to the horizon only the ship's own speed is added, not the swing of the roll
-            Vector3 shipVel = body == null ? Vector3.zero : holdElevationToHorizon ? body.linearVelocity : body.GetPointVelocity(c.MuzzlePosition);
-            return dir * ammo.muzzleSpeed + shipVel;
+            if (body == null) return Vector3.zero;
+            if (!holdElevationToHorizon) return body.GetPointVelocity(muzzle);
+            // Levelled singles still inherit the muzzle's horizontal speed from the ship's turn.
+            Vector3 velocity = body.linearVelocity;
+            if (singleShot)
+                velocity += Vector3.Cross(Vector3.up * body.angularVelocity.y, muzzle - body.worldCenterOfMass);
+            return velocity;
         }
+
+        public Vector3 ShotVelocity(Cannon c, AmmoType ammo, float elevationDeg, float pitch = 0f, float yaw = 0f,
+                                    bool singleShot = false) =>
+            ShotDirection(c, elevationDeg, pitch, yaw) * ammo.muzzleSpeed + MuzzleVelocity(c.MuzzlePosition, singleShot);
 
         Vector3 ShotDirection(Cannon c, float elevationDeg, float pitch, float yaw)
         {
@@ -1766,7 +1777,7 @@ namespace SailingGame.Combat
             for (int p = 0; p < ammo.pellets; p++)
             {
                 Vector2 cone = p == 0 && ammo.pellets == 1 ? Vector2.zero : PelletCone(ship, key, i, p) * ammo.PelletCone;
-                CannonballSystem.Instance?.Launch(muzzle, ShotVelocity(c, ammo, elev, pitch + cone.y, turn + cone.x), this, ammo, p == 0, shotVolley[i],
+                CannonballSystem.Instance?.Launch(muzzle, ShotVelocity(c, ammo, elev, pitch + cone.y, turn + cone.x, single), this, ammo, p == 0, shotVolley[i],
                                                   ship, key, i * 1024 + p);
             }
             CannonballSystem.Instance?.GunFired(shotVolley[i]);

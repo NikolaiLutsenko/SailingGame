@@ -19,9 +19,6 @@ namespace SailingGame.CameraControl
         public float startYaw = 35f;
         [Tooltip("Camera height angle above level at start, degrees")]
         public float startPitch = 14f;
-        [Tooltip("Distance from your ship at start, m")]
-        public float startDistance = 70f;
-
         [Header("Limits")]
         [Tooltip("Lowest the camera goes, degrees above level")]
         [Range(-10f, 89f)] public float minPitch = 2f;
@@ -65,6 +62,14 @@ namespace SailingGame.CameraControl
         /// <summary>The start height angle (M8.9: RealSea.CameraStartPitch, over the scene's startPitch).</summary>
         static float StartPitch => SailingGame.Core.RealSea.CameraStartPitch;
 
+        static float StartDistance(Transform ship)
+        {
+            var hull = ship != null ? ship.GetComponentInChildren<SailingGame.Ship.ShipHull>() : null;
+            if (hull == null || hull.Length <= 0f) return 140f;
+            float length = hull.Length * Mathf.Abs(hull.transform.lossyScale.z);
+            return Mathf.Lerp(120f, 160f, Mathf.InverseLerp(35f, 70f, length));
+        }
+
         /// <summary>The point the camera circles: over the ship, its height smoothed (M8.9).</summary>
         Vector3 Pivot(CameraContext ctx, float dt)
         {
@@ -89,7 +94,7 @@ namespace SailingGame.CameraControl
             relYaw = startYaw;
             pitch = StartPitch;
             SnapPivot(ctx);
-            distance = startDistance;
+            distance = Mathf.Clamp(StartDistance(ctx.Ship), minDistance, maxDistance);
             ctx.Shift = maxShift > 0f ? Mathf.Clamp((screenShip.x - 0.5f) / maxShift, -1f, 1f) : 0f;
             heading = ctx.Heading;
             headingVel = 0f;

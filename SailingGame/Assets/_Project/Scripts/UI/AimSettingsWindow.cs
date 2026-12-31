@@ -88,10 +88,10 @@ namespace SailingGame.UI
             y += 30f;
             float aw = (inner - 6f) / 2f;
             if (PadNav.Button(new Rect(pad, y, aw, rowH), "Аркадний", AimAssist.Arcade ? chosen : button)) AimAssist.Mode = AimAssist.AimMode.Arcade;
-            if (PadNav.Button(new Rect(pad + aw + 6f, y, aw, rowH), "Симуляційний (поки V2)", AimAssist.Arcade ? button : chosen)) AimAssist.Mode = AimAssist.AimMode.Sim;
+            if (PadNav.Button(new Rect(pad + aw + 6f, y, aw, rowH), "Симуляційний (застарілий)", AimAssist.Arcade ? button : chosen)) AimAssist.Mode = AimAssist.AimMode.Sim;
             y += rowH + 4f;
             GUI.Label(new Rect(pad, y, inner, 34f), AimAssist.Arcade
-                ? "Навів — стрельнув: висота за снарядом, ПКМ міняє ширину зони (точка / пів борту / борт)."
+                ? "Висота за снарядом. Ctrl + колесо вгору розширює зону, вниз — звужує."
                 : "Висота колесом, ПКМ закріплює зону, протягування задає її форму.", hint);
             y += 40f;
 
@@ -112,7 +112,7 @@ namespace SailingGame.UI
             y = Toggle(pad, y, inner, AimAssist.Cone, "Конус залпу", v => AimAssist.Cone = v);
             y = Toggle(pad, y, inner, AimAssist.ConeLines, "Лінії конуса на воді й по кораблю", v => AimAssist.ConeLines = v);
             y = Toggle(pad, y, inner, AimAssist.HitFill, "Заливка всього, у що влучить залп", v => AimAssist.HitFill = v);
-            y = Toggle(pad, y, inner, AimAssist.SingleArc, "Дуга польоту одиночної гармати", v => AimAssist.SingleArc = v);
+            y = Toggle(pad, y, inner, AimAssist.SingleArc, "Дуга одиночної гармати з геймпадом", v => AimAssist.SingleArc = v);
             y = Toggle(pad, y, inner, AimAssist.Drift, "Відхилення конуса й дуги від ходу корабля", v => AimAssist.Drift = v);
             const float nameW = 200f;
             GUI.Label(new Rect(pad, y, nameW, rowH), "Шпиль ворога", label);

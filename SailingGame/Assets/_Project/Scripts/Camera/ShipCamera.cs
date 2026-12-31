@@ -229,7 +229,13 @@ namespace SailingGame.CameraControl
             // Aim is entered and left by a click, sharply; free and focus follow the pick, gliding
             // In battle with GunLaying no focus view (user 2026-12-14): the pick stays (the lead, the arrow), the camera on her
             CameraMode orbit = ctx.Target != null && !GunLaying.KeysOn ? CameraMode.Focus : CameraMode.Free;
-            if (frame.click) SwitchTo(Mode == CameraMode.Aim ? orbit : CameraMode.Aim, false);
+            if (frame.click)
+            {
+                input.Release();
+                input.ResetButtons();
+                frame.look = false;
+                SwitchTo(Mode == CameraMode.Aim ? orbit : CameraMode.Aim, false);
+            }
             else if (Mode != CameraMode.Aim && orbit != Mode) SwitchTo(orbit, true);
 
             CameraPose pose = Mode switch
@@ -249,7 +255,7 @@ namespace SailingGame.CameraControl
         /// <summary>Right button held: the selector previews what the hold will do, and acts when it completes.</summary>
         void UpdateTarget(in CameraInputFrame frame)
         {
-            if (frame.tab) selector.Toggle(frame.cursor, cam);   // GunLaying (M10.8): Tab instead of the hold
+            if (frame.pickTarget) selector.Toggle(frame.cursor, cam);
             if (frame.nextTarget) selector.Next();               // the pad's ○ (#155)
             if (frame.holdDone) selector.Commit(frame.cursor, cam);
             else if (frame.holdProgress >= 0f) selector.Hold(frame.holdProgress, frame.cursor, cam);

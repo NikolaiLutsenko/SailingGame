@@ -110,7 +110,7 @@ namespace SailingGame.Combat
         }
 
         /// <summary>
-        /// Tab (GunLaying, M10.8): the enemy under the cursor is picked; none there — the pick is dropped; nothing picked —
+        /// F (GunLaying, M10.8): the enemy under the cursor is picked; none there — the pick is dropped; nothing picked —
         /// the enemy nearest your ship.
         /// </summary>
         public TargetAction Toggle(Vector2 cursor, Camera cam)
@@ -123,7 +123,7 @@ namespace SailingGame.Combat
             CancelHold();
             if (action == TargetAction.Focus || action == TargetAction.Switch) Set(ship);
             else if (action == TargetAction.Release) Set(null);
-            if (action != TargetAction.None) Debug.Log($"[Target] Tab: {action} {(ship != null ? ship.name : "-")}", this);
+            if (action != TargetAction.None) Debug.Log($"[Target] focus: {action} {(ship != null ? ship.name : "-")}", this);
             return action;
         }
 
