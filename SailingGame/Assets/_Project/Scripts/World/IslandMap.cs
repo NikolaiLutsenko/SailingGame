@@ -878,9 +878,22 @@ namespace SailingGame.World
         public string NextStage => pendingProgress != null ? pendingProgress.stage : "";
 
         /// <summary>Makes sure a next map is being made (Play only).</summary>
-        public void EnsureNext()
+        public void EnsureNext() => EnsureNext(null);
+
+        /// <summary>The map to begin with when none is asked for (seed, ice): the player's own (UI/MapHistory, #393); null — a random one.</summary>
+        public static System.Func<(int seed, bool ice)?> NextDefault;
+
+        /// <param name="ice">the kind wanted; null: any</param>
+        void EnsureNext(bool? ice)
         {
-            if (Application.isPlaying && pending == null && !SeededOnly && !nextOpen) StartNext();
+            if (!Application.isPlaying || pending != null || SeededOnly || nextOpen) return;
+            var own = seed == 0 ? NextDefault?.Invoke() : null;
+            if (own.HasValue && (ice == null || ice == own.Value.ice))
+            {
+                nextIce = own.Value.ice;
+                seed = own.Value.seed;
+            }
+            StartNext();
         }
 
         const float NextMapDelay = 30f;
@@ -911,8 +924,16 @@ namespace SailingGame.World
         {
             nextOpen = openSea;
             if (openSea) return;
-            SetNextIce(ice);
-            EnsureNext();
+            if (pending != null) { SetNextIce(ice); return; }
+            nextIce = ice;
+            EnsureNext(ice);
+        }
+
+        /// <summary>This very map for the next battle; if it is the one made (or being made) already, it stays.</summary>
+        public void ChooseNext(int s, bool ice)
+        {
+            if (pending != null && !pending.IsFaulted && pendingSeed == s && nextIce == ice) { nextOpen = false; takeNext = true; }
+            else StartFirst(s, ice);
         }
 
         /// <summary>The next battle's map from this seed (0 = a random one); the next battle takes it.</summary>
@@ -967,12 +988,13 @@ namespace SailingGame.World
         {
             var build = nextOpen ? null : pending;
             var file = nextOpen ? null : pendingGameFile;
+            var fileName = nextOpen ? null : pendingGameName;
             var progress = nextOpen ? null : pendingProgress;
             var sailing = voyageNext;
             int mapSeed = nextOpen ? 0 : pendingSeed;
             bool open = nextOpen, ice = !open && nextIce;
             pending = null;
-            pendingGameFile = null;
+            pendingGameFile = pendingGameName = null;
             pendingProgress = null;
             return map =>
             {
@@ -982,6 +1004,7 @@ namespace SailingGame.World
                 map.pendingSeed = mapSeed;
                 map.pendingProgress = progress;
                 map.pendingGameFile = file;
+                map.pendingGameName = fileName;
                 map.voyageNext = sailing;
                 map.takeNext = true;
             };
@@ -1085,7 +1108,7 @@ namespace SailingGame.World
             seed = 0;   // a seed typed in the inspector is used once
             int s = pendingSeed, hr = heightmapResolution, ar = alphamapResolution;
             var st = settings;
-            pendingGameFile = null;
+            pendingGameFile = pendingGameName = null;
             if (nextIce)
             {
                 var ip = pendingProgress = new BuildProgress();

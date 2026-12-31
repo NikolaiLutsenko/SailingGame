@@ -30,6 +30,14 @@ namespace SailingGame.World
     {
         /// <summary>Folder of the game's map files (QuickStart/maps beside the game); null = no cache.</summary>
         public static string GameCacheDir;
+        /// <summary>The folder this map (seed, ice) is kept in by the player's choice (UI/MapHistory, #393); null: not kept.
+        /// It goes before <see cref="GameCacheDir"/>.</summary>
+        public static Func<int, bool, string> KeptDir;
+        /// <summary>A map file has been written (its path). Called on the worker.</summary>
+        public static Action<string> KeptWritten;
+
+        /// <summary>What a map is made by, but for its seed and settings: another code — the same seed may give another map.</summary>
+        public static string MapCode => $"{MapData.GeneratorVersion}-{CodeTag}";
 
         const int GameCacheFormat = 2;   // 2: a window of the world is kept lean (IslandMap.Lean.cs)
         static readonly byte[] GameMagic = Encoding.ASCII.GetBytes("SGMAPG\r\n");
@@ -37,11 +45,14 @@ namespace SailingGame.World
         /// <summary>The file for this map, or null when the cache is off. Main thread (JsonUtility).</summary>
         string GameCachePath(int s, bool ice, MapGenSettings st, int hr, int ar, int blur, IslandFlora.Settings? fs)
         {
-            if (GameCacheDir == null) return null;
+            pendingGameName = null;
+            if (GameCacheDir == null && KeptDir == null) return null;
             string key = MapKey(st, hr, ar, blur, fs);
             if (key == null) return null;
             ulong h = Fnv(Encoding.UTF8.GetBytes(key), 0, -1);
-            return Path.Combine(GameCacheDir, $"{(ice ? "ice" : "isl")}_{s}_{h:x16}.map");
+            pendingGameName = $"{(ice ? "ice" : "isl")}_{s}_{h:x16}.map";
+            string dir = KeptDir?.Invoke(s, ice) ?? GameCacheDir;
+            return dir != null ? Path.Combine(dir, pendingGameName) : null;
         }
 
         /// <summary>Everything but the seed that a stored map is made of; null when maps are not to be stored.</summary>
@@ -69,6 +80,19 @@ namespace SailingGame.World
 
         /// <summary>The cache file of the map being made (null: the cache is off); written once a battle takes the map.</summary>
         string pendingGameFile;
+        /// <summary>The name its file has or would have; null when maps are not to be stored.</summary>
+        string pendingGameName;
+
+        /// <summary>The player has just chosen this map to be kept (#393): if it is the next battle's, it is written now, or
+        /// once a battle takes it when it is still being made.</summary>
+        public void KeepNext(int s, bool ice)
+        {
+            string dir = KeptDir?.Invoke(s, ice);
+            if (dir == null || pending == null || pendingGameName == null || nextOpen || pendingSeed != s || nextIce != ice) return;
+            string path = Path.Combine(dir, pendingGameName);
+            if (pending.Status == TaskStatus.RanToCompletion) Store(path, pending.Result, s);
+            else pendingGameFile = path;
+        }
 
         /// <summary>Worker thread: the map from its file, or made — written later, when a battle takes it (<see cref="SaveTaken"/>).</summary>
         static Built BuildGameCached(string path, int seed, Func<Built> make, BuildProgress p)
@@ -80,6 +104,9 @@ namespace SailingGame.World
             {
                 try { b = ReadGameCache(path, seed); if (b == null) why = "bad file"; }
                 catch (Exception e) { why = "bad file, " + e.GetType().Name + ": " + e.Message; }
+                if (b == null)   // out of the way, or the map made anew would not be written
+                    try { File.Delete(path); }
+                    catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { }
             }
             if (b != null)
             {
@@ -101,7 +128,12 @@ namespace SailingGame.World
         void SaveTaken(Built b, int seed)
         {
             string path = pendingGameFile;
-            pendingGameFile = null;
+            pendingGameFile = pendingGameName = null;
+            Store(path, b, seed);
+        }
+
+        static void Store(string path, Built b, int seed)
+        {
             if (path == null || b == null || File.Exists(path)) return;
             Task.Run(() =>
             {
@@ -110,6 +142,7 @@ namespace SailingGame.World
                 {
                     Debug.Log($"[Map] seed {seed}: cache {WriteGameCache(path, seed, b)}");
                     if (placesDir != null && Path.GetDirectoryName(path) == placesDir) TrimPlaces(placesDir);
+                    KeptWritten?.Invoke(path);
                 }
                 catch (Exception e) { Debug.LogWarning($"[Map] seed {seed}: cache not written: {e.GetType().Name}: {e.Message}"); }
             });
@@ -141,16 +174,24 @@ namespace SailingGame.World
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             string tmp = $"{path}.{Process.GetCurrentProcess().Id}.{Guid.NewGuid():N}.tmp";
             long total = 0;
-            using (var f = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20))
-            using (var w = new BinaryWriter(f))
+            try
             {
-                w.Write(GameMagic); w.Write(GameCacheFormat); w.Write(seed); w.Write(fields.Length);
-                for (int i = 0; i < fields.Length; i++)
+                using (var f = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 20))
+                using (var w = new BinaryWriter(f))
                 {
-                    w.Write(fields[i].Name); w.Write(chunks[i].Length); w.Write(Fnv(chunks[i], 0, chunks[i].Length));
-                    total += chunks[i].Length;
+                    w.Write(GameMagic); w.Write(GameCacheFormat); w.Write(seed); w.Write(fields.Length);
+                    for (int i = 0; i < fields.Length; i++)
+                    {
+                        w.Write(fields[i].Name); w.Write(chunks[i].Length); w.Write(Fnv(chunks[i], 0, chunks[i].Length));
+                        total += chunks[i].Length;
+                    }
+                    foreach (var c in chunks) w.Write(c);
                 }
-                foreach (var c in chunks) w.Write(c);
+            }
+            catch (IOException)   // no room on the disk: not even the part of it
+            {
+                try { File.Delete(tmp); } catch (IOException) { }
+                throw;
             }
             try { File.Delete(path); } catch (IOException) { }
             try { File.Move(tmp, path); }   // whole or not at all: a reader never sees a half-written file
@@ -272,6 +313,7 @@ namespace SailingGame.World
         static void ResetGameCacheStatics()
         {
             GameCacheDir = placesDir = null;
+            KeptDir = null; KeptWritten = null; NextDefault = null;
             codeHash = null; codeHashDone = false;
         }
 

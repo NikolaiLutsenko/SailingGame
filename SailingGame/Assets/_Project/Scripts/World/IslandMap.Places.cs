@@ -41,6 +41,7 @@ namespace SailingGame.World
             var p = pendingProgress = new BuildProgress();
             int s = pendingSeed = WorldTerrain.SeedOf(world);
             var ports = !channel.HasValue && district == null ? NearbyPorts(world, place, st) : null;
+            pendingGameName = null;
             string file = pendingGameFile = key != null && !channel.HasValue && district == null ? PlaceFile(dir, key, world, place, st, ports) : null;
             pending = file != null ? RunAhead(() => BuildGameCached(file, s, Make, p)) : RunAhead(Make);
             takeNext = true;
@@ -61,7 +62,7 @@ namespace SailingGame.World
         {
             if (PlaceNext == null) return;
             pending = null;
-            pendingGameFile = null;
+            pendingGameFile = pendingGameName = null;
             pendingProgress = null;
             placeNext = null;
             takeNext = false;
