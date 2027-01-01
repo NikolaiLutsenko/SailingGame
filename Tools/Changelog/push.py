@@ -31,16 +31,62 @@ def gh(*args):
 
 
 def board_items():
-    result = json.loads(gh("project", "item-list", PROJECT, "--owner", OWNER,
-                           "--limit", "5000", "--format", "json"))
-    if result["totalCount"] != len(result["items"]):
-        raise RuntimeError("Project item list is incomplete")
-    return result["items"]
+    query = """query($id: ID!, $cursor: String) {
+      node(id: $id) { ... on ProjectV2 {
+        items(first: 100, after: $cursor) {
+          nodes {
+            id
+            content { __typename ... on Issue { number repository { nameWithOwner } }
+                                  ... on DraftIssue { body } }
+            fieldValueByName(name: "Impact") {
+              ... on ProjectV2ItemFieldSingleSelectValue { name }
+            }
+          }
+          pageInfo { hasNextPage endCursor }
+        }
+      } }
+    }"""
+    items = []
+    cursor = None
+    while True:
+        args = ["api", "graphql", "-f", "query=" + query, "-f", "id=" + PROJECT_ID]
+        if cursor:
+            args += ["-f", "cursor=" + cursor]
+        page = json.loads(gh(*args))["data"]["node"]["items"]
+        for node in page["nodes"]:
+            content = node.get("content") or {}
+            content["type"] = content.pop("__typename", "")
+            if content.get("repository"):
+                content["repository"] = content["repository"]["nameWithOwner"]
+            items.append({"id": node["id"], "content": content,
+                          "impact": (node.get("fieldValueByName") or {}).get("name")})
+        if not page["pageInfo"]["hasNextPage"]:
+            return items
+        cursor = page["pageInfo"]["endCursor"]
+        if not cursor:
+            raise RuntimeError("Project pagination returned an empty cursor")
+
+
+def create_draft(title, body):
+    query = """mutation($project: ID!, $title: String!, $body: String!) {
+      addProjectV2DraftIssue(input: {projectId: $project, title: $title, body: $body}) {
+        projectItem { id }
+      }
+    }"""
+    result = json.loads(gh("api", "graphql", "-f", "query=" + query,
+                           "-f", "project=" + PROJECT_ID, "-f", "title=" + title,
+                           "-f", "body=" + body))
+    return result["data"]["addProjectV2DraftIssue"]["projectItem"]
 
 
 def edit(item_id, field, value, text=False):
-    gh("project", "item-edit", "--id", item_id, "--project-id", PROJECT_ID,
-       "--field-id", field, "--text" if text else "--single-select-option-id", value)
+    key = "text" if text else "singleSelectOptionId"
+    query = """mutation($project: ID!, $item: ID!, $field: ID!, $value: String!) {
+      updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item,
+        fieldId: $field, value: {KEY: $value}}) { projectV2Item { id } }
+    }""".replace("KEY", key)
+    gh("api", "graphql", "-f", "query=" + query, "-f", "project=" + PROJECT_ID,
+       "-f", "item=" + item_id, "-f", "field=" + field, "-f", "value=" + value)
 
 
 def parse_commits(messages):
@@ -130,8 +176,7 @@ def apply_issue(repo, after, number, changes, items):
             target = drafts[0]
         else:
             title = f"#{number}: {merged['changelog'] or 'Додаткова зміна'}"
-            target = json.loads(gh("project", "item-create", PROJECT, "--owner", OWNER,
-                                   "--title", title, "--body", marker, "--format", "json"))
+            target = create_draft(title, marker)
             items.append({"id": target["id"], "content": {"type": "DraftIssue", "body": marker}})
         edit(target["id"], STATUS, DONE)
     edit(target["id"], IMPACT, LEVELS[merged["impact"]])

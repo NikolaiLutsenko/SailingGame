@@ -25,7 +25,6 @@ jobs:
           gh api user --jq '"Authenticated as " + .login'
           gh api users/NikolaiLutsenko --jq '"Project owner: " + .login'
           gh api graphql -f 'query=query { user(login: "NikolaiLutsenko") { projectV2(number: 2) { id title } } }'
-          gh project view 2 --owner NikolaiLutsenko --format json --jq '"Project: " + .title'
       - name: Process every commit in the push
         env:
           GH_TOKEN: ${{ secrets.PROJECT_AUTOMATION_TOKEN }}

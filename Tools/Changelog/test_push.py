@@ -68,7 +68,7 @@ class PushTests(unittest.TestCase):
             push.apply_issue("owner/repo", "abc", "12", [{
                 "impact": "Medium", "changelog": "Зміна"}], [item, draft])
         self.assertFalse(any(call[:2] == ("project", "item-create") for call in calls))
-        self.assertTrue(any("draft" in call for call in calls))
+        self.assertTrue(any("item=draft" in call for call in calls))
 
 
 if __name__ == "__main__":
