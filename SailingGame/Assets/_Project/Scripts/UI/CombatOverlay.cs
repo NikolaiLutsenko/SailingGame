@@ -4,6 +4,7 @@ using SailingGame.CameraControl;
 using SailingGame.Combat;
 using SailingGame.Core;
 using SailingGame.Ship;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 
 namespace SailingGame.UI
@@ -18,7 +19,7 @@ namespace SailingGame.UI
 
         const float Lh = 22f, LabelW = 190f, ValueW = 150f, ResetW = 30f, Gap = 24f, LeftW = 540f;
         static readonly Color Gold = new Color(1f, 0.85f, 0.45f), Dim = new Color(0.55f, 0.6f, 0.66f),
-                              Mine = new Color(0.55f, 0.85f, 1f), Hers = new Color(1f, 0.6f, 0.5f), Panel = new Color(0.10f, 0.11f, 0.14f, 1f);
+                              Mine = new Color(0.55f, 0.85f, 1f), Hers = new Color(1f, 0.6f, 0.5f);
         static readonly string[] ShotNames = { "Ядро", "Книпель", "Картеч" };
 
         GUIStyle text, bold, right, button, field;
@@ -58,11 +59,12 @@ namespace SailingGame.UI
         {
             if (text == null)
             {
-                text = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = false, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
+                text = UiKitGui.Label(UiTextRole.Caption, TextAnchor.MiddleLeft);
+                text.padding = new RectOffset();
                 bold = new GUIStyle(text) { fontStyle = FontStyle.Bold };
                 right = new GUIStyle(text) { alignment = TextAnchor.MiddleRight };
-                button = new GUIStyle(GUI.skin.button) { fontSize = 13, padding = new RectOffset(6, 6, 2, 2) };
-                field = new GUIStyle(GUI.skin.textField) { fontSize = 13, alignment = TextAnchor.MiddleLeft };
+                button = UiKitGui.Button(compact: true);
+                field = UiKitGui.TextField(compact: true);
             }
             if (Event.current.type == EventType.Layout || Time.unscaledTime >= nextForecast) Refresh();
 
@@ -154,13 +156,13 @@ namespace SailingGame.UI
             presetName = GUI.TextField(new Rect(x, y, w - saveW - resetW - 12f, Lh), presetName, 40, field);
             bool named = presetName.Trim().Length > 0;
             GUI.enabled = named;
-            if (PadNav.Button(new Rect(x + w - saveW - resetW - 6f, y, saveW, Lh), "Зберегти", button) && named)
+            if (UiKitGui.MenuButton(new Rect(x + w - saveW - resetW - 6f, y, saveW, Lh), "Зберегти", button) && named)
             {
                 CombatTune.Save(presetName);
                 GUIUtility.keyboardControl = 0;
             }
             GUI.enabled = true;
-            if (PadNav.Button(new Rect(x + w - resetW, y, resetW, Lh), "Скинути все до ×1", button)) CombatTune.Reset();
+            if (UiKitGui.MenuButton(new Rect(x + w - resetW, y, resetW, Lh), "Скинути все до ×1", button)) CombatTune.Reset();
             y += Lh + 4f;
 
             CombatTune.Preset load = null, drop = null;
@@ -170,10 +172,10 @@ namespace SailingGame.UI
                 Label(new Rect(x, y, w - loadW - dropW - startW - 18f, Lh), p.name, p.name == CombatTune.PresetName ? bold : text, p.name == CombatTune.PresetName ? Gold : Color.white);
                 GUI.color = Color.white;
                 bool starts = CombatTune.StartWith == p.name;
-                bool now = PadNav.Toggle(new Rect(x + w - loadW - dropW - startW - 12f, y, startW, Lh), starts, "Запускати з цим пресетом", GUI.skin.toggle);
+                bool now = UiKitGui.Checkbox(new Rect(x + w - loadW - dropW - startW - 12f, y, startW, Lh), starts, "Запускати з цим пресетом");
                 if (now != starts) CombatTune.StartWith = now ? p.name : "";
-                if (PadNav.Button(new Rect(x + w - loadW - dropW - 6f, y, loadW, Lh), "Завантажити", button)) load = p;
-                if (PadNav.Button(new Rect(x + w - dropW, y, dropW, Lh), new GUIContent(HudIcons.Trash, "Видалити"), button)) drop = p;
+                if (UiKitGui.MenuButton(new Rect(x + w - loadW - dropW - 6f, y, loadW, Lh), "Завантажити", button)) load = p;
+                if (UiKitGui.DeleteButton(new Rect(x + w - dropW, y, dropW, Lh), button, "Видалити")) drop = p;
                 y += Lh + 2f;
             }
             if (load != null) { CombatTune.Load(load); presetName = load.name; }
@@ -185,8 +187,7 @@ namespace SailingGame.UI
             float bw = (w - 8f) / 3f;
             for (int i = 0; i < 3; i++)
             {
-                GUI.color = (int)shot == i ? Gold : Color.white;
-                if (PadNav.Button(new Rect(x + i * (bw + 4f), y, bw, Lh), ShotNames[i], button) && (int)shot != i) { shot = (AmmoKind)i; nextForecast = 0f; }
+                if (UiKitGui.MenuButton(new Rect(x + i * (bw + 4f), y, bw, Lh), ShotNames[i], button, selected: (int)shot == i) && (int)shot != i) { shot = (AmmoKind)i; nextForecast = 0f; }
             }
             GUI.color = Color.white;
             y += Lh + 4f;
@@ -197,7 +198,7 @@ namespace SailingGame.UI
         {
             bool on = CombatTune.On(knob), tick = on != ticksOff;
             GUI.color = on ? Color.white : Gold;
-            bool now = PadNav.Toggle(new Rect(x, y, w - 6f, Lh), tick, name, GUI.skin.toggle);
+            bool now = UiKitGui.Checkbox(new Rect(x, y, w - 6f, Lh), tick, name);
             GUI.color = Color.white;
             if (now != tick) CombatTune.Set(knob, now != ticksOff ? 1f : 0f);
         }
@@ -210,7 +211,7 @@ namespace SailingGame.UI
             Label(new Rect(x + w - ValueW - ResetW, y, ValueW, Lh), real.Length > 0 ? $"×{v:0.##} · {real}" : $"×{v:0.##}", text, v == 1f ? Color.white : Gold);
             GUI.color = Color.white;
             float at = v <= 1f ? 0.5f * Mathf.InverseLerp(min, 1f, v) : 0.5f + 0.5f * Mathf.InverseLerp(1f, max, v);
-            float now = PadNav.Slider(new Rect(x + LabelW, y + Lh * 0.3f, w - LabelW - ValueW - ResetW - 8f, Lh), at, 0f, 1f);
+            float now = UiKitGui.Slider(new Rect(x + LabelW, y + Lh * 0.3f, w - LabelW - ValueW - ResetW - 8f, Lh), at, 0f, 1f);
             if (Mathf.Abs(now - at) > 1e-4f)
             {
                 float next = now <= 0.5f ? Mathf.Lerp(min, 1f, now * 2f) : Mathf.Lerp(1f, max, now * 2f - 1f);
@@ -218,7 +219,7 @@ namespace SailingGame.UI
                 CombatTune.Set(knob, next);
                 nextForecast = 0f;
             }
-            if (v != 1f && PadNav.Button(new Rect(x + w - ResetW, y, ResetW, Lh - 2f), "×1", button)) { CombatTune.Set(knob, 1f); nextForecast = 0f; }
+            if (v != 1f && UiKitGui.MenuButton(new Rect(x + w - ResetW, y, ResetW, Lh - 2f), "×1", button)) { CombatTune.Set(knob, 1f); nextForecast = 0f; }
             y += Lh + 2f;
         }
 
@@ -228,7 +229,7 @@ namespace SailingGame.UI
             const float high = 90f, foot = 18f;
             float reach = Mathf.Max(ammo.LevelReach, 100f), tune = AmmoType.DamageTune(ammo.kind);
             var box = new Rect(x, y + 2f, w, high);
-            Fill(box, Panel);
+            Fill(box, UiTheme.PanelSection);
             float top = 1f;
             const int steps = 110;
             for (int i = 0; i <= steps; i++) top = Mathf.Max(top, ammo.DistanceForce(reach * i / steps) * tune);
@@ -283,11 +284,11 @@ namespace SailingGame.UI
                 return y + Lh;
             }
             DrawShots(x, ref y, w);
-            bool own = PadNav.Toggle(new Rect(x, y, 130f, Lh), ownDistance, "Своя відстань", GUI.skin.toggle);
+            bool own = UiKitGui.Checkbox(new Rect(x, y, 130f, Lh), ownDistance, "Своя відстань");
             if (own != ownDistance) { ownDistance = own; nextForecast = 0f; }
             if (ownDistance || foe == null)
             {
-                float d = PadNav.Slider(new Rect(x + 140f, y + Lh * 0.3f, w - 220f, Lh), distance, 10f, 800f);
+                float d = UiKitGui.Slider(new Rect(x + 140f, y + Lh * 0.3f, w - 220f, Lh), distance, 10f, 800f);
                 if (Mathf.Abs(d - distance) > 0.5f) { ownDistance = true; distance = Mathf.Round(d / 10f) * 10f; nextForecast = 0f; }
             }
             Label(new Rect(x + w - 70f, y, 70f, Lh), $"{distance:F0} м", right, Color.white);
@@ -319,7 +320,7 @@ namespace SailingGame.UI
             {
                 if (i >= myRows.Count) break;
                 var r = myRows[i];
-                if ((i & 1) == 0) Fill(new Rect(x - 4f, y, w + 8f, Lh), Panel);
+                if ((i & 1) == 0) Fill(new Rect(x - 4f, y, w + 8f, Lh), UiTheme.PanelSection);
                 Label(new Rect(x, y, nameW, Lh), r.name, text, Color.white);
                 Cell(new Rect(x + nameW, y, colW, Lh), r, foeBalls, Mine);
                 if (TryFind(foeRows, r.name, out var f)) Cell(new Rect(x + nameW + colW, y, colW, Lh), f, myBalls, Hers);

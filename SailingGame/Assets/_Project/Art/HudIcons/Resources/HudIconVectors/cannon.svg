@@ -1,0 +1,24 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="12" aria-label="Гармата" role="img" viewBox="0 6 24 12">
+  <g class="layer">
+    <title>Layer 1</title>
+    <g id="barrel" transform="translate(0 .75)">
+      <path fill="#9EACBA" d="m2.65,7.25l1.52,0c0.65,0 1.02,0.33 1.37,0.82l12.91,-1.04c1.06,-0.08 1.98,0.52 2.3,1.51l1.01,0a1.08,1.08 0 1 1 0,2.16l-1.01,0c-0.32,0.99 -1.24,1.59 -2.3,1.51l-12.91,-1.04c-0.35,0.49 -0.72,0.82 -1.37,0.82l-1.52,0l0,-4.74z" id="svg_1" />
+      <path fill="#586c80" d="m2.65,10.5l1.48,0.01c0.64,0 1.03,-0.16 1.41,-0.48l12.9,0.57c0.93,0.04 1.71,-0.13 2.31,-0.53l0,0.63c-0.32,0.99 -1.24,1.59 -2.3,1.51l-12.91,-1.04c-0.35,0.49 -0.72,0.82 -1.37,0.82l-1.52,0l0,-1.49z" id="svg_2" fill-opacity="1" stroke="none" stroke-opacity="1" stroke-width="1" stroke-linecap="butt" stroke-linejoin="miter" />
+      <path fill="#DDE6EB" d="m5.69,8.39l12.78,-1.03c0.56,-0.05 1.15,0.13 1.52,0.48l-14.3,1.43l0,-0.88z" id="svg_3" />
+      <ellipse cx="2.65" cy="9.62" rx="1.11" ry="2.37" fill="#DDE6EB" id="svg_4" />
+      <ellipse cx="2.61" cy="9.62" rx="0.59" ry="1.62" fill="#586C80" id="svg_5" />
+    </g>
+    <g id="carriage">
+      <path id="carriage-front-face" fill="#9EACBA" d="M12.13 10.37l.4-.29-.7 4.18-.4.29z" />
+      <path id="carriage-top-face" fill="#DDE6EB" d="M12.13 10.37H13.02a.8.8 0 0 0 1.6 0H15.5v1.27h3.37v1.27h3.37l.4-.29H19.27v-1.27H15.9v-1.27H14.62a.8.8 0 0 1-1.6 0H12.53z" />
+      <path id="carriage-recess-face" fill="#9EACBA" d="M13.02 10.08a.8.8 0 0 0 1.6 0v.29a.8.8 0 0 1-1.6 0z" />
+      <path id="carriage-rear-face" fill="#9EACBA" d="M22.24 12.91l.4-.29v1.64l-.4.29z" />
+      <path id="carriage-near-face" fill="#586C80" d="M12.13 10.37H13.02a.8.8 0 0 0 1.6 0H15.5v1.27h3.37v1.27h3.37v1.64H11.43z" />
+      <circle id="wheel-1" cx="12.16" cy="15.05" r="1.44" fill="#9EACBA" />
+      <circle id="hub-1" cx="12.16" cy="15.05" r=".45" fill="#586C80" />
+      <circle id="wheel-2" cx="21.56" cy="15.05" r="1.44" fill="#9EACBA" />
+      <circle id="hub-2" cx="21.56" cy="15.05" r=".45" fill="#586C80" />
+    </g>
+  </g>
+</svg>

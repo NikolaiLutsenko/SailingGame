@@ -307,7 +307,7 @@ namespace SailingGame.UI
                 if (layer == null) return;
                 box = Ui.Box(layer, null, "To the map");
                 icon = Ui.Picture(box, picture != null ? picture : picture = PaintIcon());
-                tip = Ui.Box(layer, new Color(0.05f, 0.06f, 0.08f, 0.85f));
+                tip = Ui.Box(layer, UiTheme.Tooltip);
                 label = Ui.Text(tip, 14, false, TextAnchor.MiddleCenter);
                 warning = Ui.Text(HudRoot.Layer(HudLayer.Center), 24, true, TextAnchor.MiddleCenter);
                 warning.Shadow(2f, new Color(0f, 0f, 0f, 0.8f));
@@ -325,9 +325,8 @@ namespace SailingGame.UI
             var mouse = Mouse.current;
             bool over = mouse != null && !pad && Blocks(mouse.position.ReadValue());
             box.Place(button);
-            box.Fill(new Color(0.05f, 0.06f, 0.08f, over ? 0.85f : 0.45f));
             icon.Place(inset, inset, size - 2f * inset, size - 2f * inset);
-            icon.Tint(!can ? new Color(1f, 1f, 1f, 0.25f) : over || held > 0f ? new Color(1f, 0.8f, 0.36f) : new Color(1f, 1f, 1f, 0.8f));
+            icon.Tint(UiTheme.AdjustSurface(UiTheme.Text, 1f, !can ? 0.25f : over || held > 0f ? 1f : UiTheme.TransparentButtonOpacity));
             bool told = over || held > 0f;
             tip.Show(told);
             if (told)
@@ -338,12 +337,12 @@ namespace SailingGame.UI
                 tip.Place(button.x - 4f - w, button.y, w, size);
                 label.Size(px);
                 label.Place(0f, 0f, w, size);
-                label.Set(text, new Color(1f, 1f, 1f, 0.95f));
+                label.Set(text, UiTheme.Text);
             }
             if (edge >= WarnFrom) return;
             warning.Size(Mathf.RoundToInt(24f * u));
             warning.Place(0f, Mathf.Round(Screen.height * 0.16f), Screen.width, Mathf.Round(36f * u));
-            warning.Set(HudText.Num("Вихід у відкрите море: на мапу за ", Mathf.CeilToInt(Mathf.Max(0f, edge) / 10f) * 10, " м").text, new Color(1f, 0.85f, 0.4f));
+            warning.Set(HudText.Num("Вихід у відкрите море: на мапу за ", Mathf.CeilToInt(Mathf.Max(0f, edge) / 10f) * 10, " м").text, UiTheme.Warning);
         }
 
         // ------------------------------------------------------------------ the weather there

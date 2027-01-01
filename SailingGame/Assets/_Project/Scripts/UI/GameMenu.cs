@@ -1,3 +1,4 @@
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 
 namespace SailingGame.UI
@@ -13,12 +14,13 @@ namespace SailingGame.UI
 
         bool otherWasOpen;   // another window was open last frame: its own Esc closed it, not ours to open the menu
         GUIStyle corner, item, title;
-        static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.96f);
+        float cornerHover;
+        static readonly GUIContent MenuIcon = new GUIContent("≡", "Меню");
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
         {
-            if (FindAnyObjectByType<GameMenu>() != null) return;
+            if (UiKitGallery.IsActive || FindAnyObjectByType<GameMenu>() != null) return;
             var go = new GameObject("Game Menu");
             DontDestroyOnLoad(go);
             go.AddComponent<GameMenu>();
@@ -26,13 +28,15 @@ namespace SailingGame.UI
 
         /// <summary>The menu takes this mouse click (open, or over its corner button): guns must not fire on it.</summary>
         public static bool Blocks(Vector2 mouseScreen) =>
-            IsOpen || new Rect(ButtonX, Screen.height - 46f, 100f, 36f).Contains(mouseScreen);   // (GUI y down, mouse y up)
+            IsOpen || CornerButton.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y));
 
-        /// <summary>The corner button's left edge: left of the battle minimap when it shows (M10.5).</summary>
-        static float ButtonX => 12f;   // the top left corner (2026-12-11, the user; was the top right, left of the minimap)
+        static Rect CornerButton => new Rect(12f, 10f, 36f, 36f);
 
         static bool OtherOpen => ShipSelectWindow.IsOpen || StatsWindow.IsOpen || BattleSummaryWindow.IsOpen || ReplayPlayer.ListOpen ||
                                  SnapshotEditor.Busy;
+        static bool MenuVisible => !ShipSelectWindow.IsOpen && !StatsWindow.IsOpen && !SettingsWindow.IsOpen &&
+                                   !ReplayPlayer.ListOpen && !MainMenu.IsOpen && !WeatherOverlay.IsOpen;
+        static bool ShowsGlass() => IsOpen && MenuVisible;
 
         void Update()
         {
@@ -55,9 +59,12 @@ namespace SailingGame.UI
 
         void LateUpdate() => otherWasOpen = OtherOpen;
 
+        void OnEnable() => UiKitGlassBackdrop.Register(ShowsGlass);
+
         void OnDisable()
         {
             if (IsOpen) Close();
+            UiKitGlassBackdrop.Unregister(ShowsGlass);
         }
 
         void Open()
@@ -75,32 +82,32 @@ namespace SailingGame.UI
 
         void Styles()
         {
-            if (corner != null) return;
-            corner = new GUIStyle(GUI.skin.button) { fontSize = 16, fontStyle = FontStyle.Bold };
-            item = new GUIStyle(GUI.skin.button) { fontSize = 18, alignment = TextAnchor.MiddleCenter };
-            title = new GUIStyle(GUI.skin.label) { fontSize = 24, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            title.normal.textColor = new Color(0.95f, 0.9f, 0.78f);
+            if (item != null) return;
+            corner = UiKitGui.Button(surface: UiButtonSurface.Glass);
+            corner.fontSize = UiTheme.FontSize(UiTextRole.Title);
+            corner.fontStyle = FontStyle.Bold;
+            corner.padding = new RectOffset();
+            item = UiKitGui.Button();
+            title = UiKitGui.Label(UiTextRole.Title, TextAnchor.MiddleCenter);
         }
 
         void OnGUI()
         {
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.GameMenu");   // #250: IMGUI is drawn inside the render pipeline
-            if (ShipSelectWindow.IsOpen || StatsWindow.IsOpen || SettingsWindow.IsOpen || ReplayPlayer.ListOpen ||
-                MainMenu.IsOpen || WeatherOverlay.IsOpen) return;
+            if (!MenuVisible) return;
             Styles();
             GUI.depth = -90;
             if (!IsOpen)
             {
-                if (GUI.Button(new Rect(ButtonX, 10f, 100f, 36f), "≡  Меню", corner)) Open();
+                if (UiKitGui.GlassButton(CornerButton, MenuIcon, corner, ref cornerHover)) Open();
                 return;
             }
+            cornerHover = 0f;
 
             bool voyage = CareerVoyage.Active;   // the career at an island: no battles, statistics and replays from there (M22.9)
             float w = 360f, h = voyage ? 300f : 456f;
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
-            var back = GUI.color; GUI.color = Back;
-            GUI.DrawTexture(box, Texture2D.whiteTexture);
-            GUI.color = back;
+            UiKitGui.GlassPanel(box);
             GUI.Label(new Rect(box.x, box.y + 14, w, 34), "Меню", title);
 
             float y = box.y + 66f, bw = w - 60f, bx = box.x + 30f;

@@ -1,3 +1,4 @@
+using SailingGame.UI.Toolkit;
 using System;
 using System.Globalization;
 using System.IO;
@@ -44,6 +45,10 @@ namespace SailingGame.UI
 
         float Left => (float)(closeAt - DateTime.UtcNow).TotalSeconds;
 
+        bool ShowsGlass() => path != null && Left <= WarnSeconds;
+        void OnEnable() => UiKitGlassBackdrop.Register(ShowsGlass);
+        void OnDisable() => UiKitGlassBackdrop.Unregister(ShowsGlass);
+
         void Update()
         {
             if (Left <= 0f) Application.Quit();
@@ -63,16 +68,15 @@ namespace SailingGame.UI
             if (left > WarnSeconds) { window = default; return; }
             GUI.depth = -200;
             float k = Mathf.Max(Screen.height / 1080f, 0.75f);
-            text ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter };
-            button ??= new GUIStyle(GUI.skin.button);
+            text ??= new GUIStyle(UiKitGui.Label(UiTextRole.Caption)) { alignment = TextAnchor.MiddleCenter };
+            button ??= UiKitGui.Button(compact: true);
             text.fontSize = Mathf.RoundToInt(20f * k);
             button.fontSize = Mathf.RoundToInt(15f * k);
 
             float w = 420f * k, h = 130f * k;
             window = new Rect((Screen.width - w) * 0.5f, (Screen.height - h) * 0.5f, w, h);
             Color keep = GUI.color;
-            GUI.color = new Color(0.05f, 0.06f, 0.08f, 0.92f);
-            GUI.DrawTexture(window, HudIcons.White);
+            UiKitGui.GlassPanel(window);
             GUI.color = Color.white;
             GUI.Label(new Rect(window.x, window.y + 14f * k, w, 40f * k), $"Гра закриється через {Mathf.CeilToInt(Mathf.Max(left, 0f))} с", text);
             float bw = 120f * k, bh = 40f * k, gap = 12f * k, x = window.x + (w - 3f * bw - 2f * gap) * 0.5f, y = window.yMax - bh - 18f * k;

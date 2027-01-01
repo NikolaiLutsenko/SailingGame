@@ -240,7 +240,7 @@ namespace SailingGame.Ship
 
         // ------------------------------------------------------------------ HUD
 
-        static readonly Color HelmBack = new Color(0f, 0f, 0f, 0.45f), HelmGold = new Color(1f, 0.82f, 0.35f, 1f);
+        static readonly Color HelmBack = UiTheme.PanelSection, HelmGold = UiTheme.MenuSelectionEdge;
 
         /// <summary>Helm indicator above the shot selector: the centre mark, the helm as ordered (gold), the rudder (white).</summary>
         void DrawHelm()
@@ -250,11 +250,11 @@ namespace SailingGame.Ship
             gauges.Fill(new Rect(x, y, w, h), HelmBack);
             float c = x + w * 0.5f;
             float dz = helmDeadZone * w * 0.5f;
-            gauges.Fill(new Rect(c - dz, y, dz * 2f, h), new Color(1f, 1f, 1f, 0.12f));
-            gauges.Fill(new Rect(c - 0.5f, y - 3f, 1f, h + 6f), new Color(1f, 1f, 1f, 0.6f));
+            gauges.Fill(new Rect(c - dz, y, dz * 2f, h), UiTheme.AdjustSurface(UiTheme.SelectionEdge, 1f, 0.12f));
+            gauges.Fill(new Rect(c - 0.5f, y - 3f, 1f, h + 6f), UiTheme.AdjustSurface(UiTheme.SelectionEdge, 1f, 0.6f));
             // Rudder (where it actually is): a white bar from the centre
             float r = helm.Rudder * w * 0.5f;
-            gauges.Fill(new Rect(Mathf.Min(c, c + r), y + 3f, Mathf.Abs(r), h - 6f), new Color(1f, 1f, 1f, 0.55f));
+            gauges.Fill(new Rect(Mathf.Min(c, c + r), y + 3f, Mathf.Abs(r), h - 6f), UiTheme.AdjustSurface(UiTheme.SelectionEdge, 1f, 0.55f));
             // Helm order: a gold marker
             float o = c + helm.HelmOrder * w * 0.5f;
             gauges.Fill(new Rect(o - 2f, y - 2f, 4f, h + 4f), HelmGold);
@@ -271,8 +271,8 @@ namespace SailingGame.Ship
             float x = Screen.width * 0.5f - selectorHalf - gap - w, y = Screen.height - 26f - h;
             gauges.Fill(new Rect(x, y, w, h), HelmBack);
             float out_ = Mathf.Clamp01(sails.Deployed) * h;
-            gauges.Fill(new Rect(x + 3f, y + h - out_, w - 6f, out_), new Color(1f, 1f, 1f, 0.55f));
-            for (int k = 1; k < sails.FullTier; k++) gauges.Fill(new Rect(x - 3f, y + h * k / sails.FullTier, 3f, 1f), new Color(1f, 1f, 1f, 0.35f));
+            gauges.Fill(new Rect(x + 3f, y + h - out_, w - 6f, out_), UiTheme.AdjustSurface(UiTheme.SelectionEdge, 1f, 0.55f));
+            for (int k = 1; k < sails.FullTier; k++) gauges.Fill(new Rect(x - 3f, y + h * k / sails.FullTier, 3f, 1f), UiTheme.AdjustSurface(UiTheme.SelectionEdge, 1f, 0.35f));
             float o = y + h - Mathf.Clamp01(sails.Level) * h;
             gauges.Fill(new Rect(x - 2f, o - 2f, w + 4f, 4f), HelmGold);
             // Her way (#386): the number changes sign and colour as she goes astern

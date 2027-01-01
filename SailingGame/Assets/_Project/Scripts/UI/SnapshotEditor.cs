@@ -1,3 +1,4 @@
+using SailingGame.UI.Toolkit;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -184,7 +185,7 @@ namespace SailingGame.UI
             GUI.depth = -190;   // over every window but the run's countdown (RunTimer)
             var e = Event.current;
             float k = Mathf.Max(Screen.height / 1080f, 0.75f), bar = 48f * k;
-            button ??= new GUIStyle(GUI.skin.button);
+            button ??= UiKitGui.Button(compact: true);
             button.fontSize = Mathf.RoundToInt(15f * k);
 
             // The bar stands over the picture, not on it: nothing in the frame is out of reach
@@ -209,13 +210,10 @@ namespace SailingGame.UI
             {
                 var r = new Rect(x, 6f * k, width * k, bar - 12f * k);
                 x += r.width + 8f * k;
-                Color back = GUI.backgroundColor;
                 bool was = GUI.enabled;
-                if (picked) GUI.backgroundColor = Color.cyan;
                 GUI.enabled = was && on;
-                bool hit = GUI.Button(r, label, button);
+                bool hit = UiKitGui.MenuButton(r, label, button, selected: picked, pad: false);
                 GUI.enabled = was;
-                GUI.backgroundColor = back;
                 return hit;
             }
             bool whole = shot.crop.width == shot.frame.x && shot.crop.height == shot.frame.y;

@@ -9,7 +9,6 @@ using SailingGame.UI.Toolkit;
 using SailingGame.World;
 using UnityEngine;
 using UnityEngine.InputSystem;
-using UnityEngine.TextCore.Text;
 using UnityEngine.UIElements;
 
 namespace SailingGame.UI
@@ -194,50 +193,29 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ the elements
 
-        /// <summary>A hand of the map's names: a font of the game's own (Art/Fonts), as an SDF font.</summary>
-        sealed class Hand
+        readonly struct Hand
         {
-            readonly string file;
-            /// <summary>The pen's extra width, share of the size, in the same ink; 0 = the letters as they are.</summary>
+            public readonly UiTheme.CartographicFont font;
             public readonly float pen;
             public readonly Color ink;
-            Font font;
-            StyleFontDefinition style;
-            bool made;
 
-            public Hand(string file, float pen, Color ink) { this.file = file; this.pen = pen; this.ink = ink; }
-
-            void Make()
+            public Hand(UiTheme.CartographicFont font, float pen, Color ink)
             {
-                if (made) return;
-                made = true;
-                font = Resources.Load<Font>("Fonts/" + file);
-                var sdf = font != null ? FontAsset.CreateFontAsset(font) : null;
-                if (sdf != null) { sdf.hideFlags = HideFlags.DontSave; style = new StyleFontDefinition(FontDefinition.FromSDFFont(sdf)); }
-                else { Debug.LogWarning($"[Career] no font {file}: the map's names in the HUD's"); font = null; style = HudRoot.Font; }
-            }
-
-            public StyleFontDefinition Style { get { Make(); return style; } }
-
-            public float Width(string text, int size)
-            {
-                Make();
-                if (font == null) return Ui.TextWidth(text, size, false);
-                font.RequestCharactersInTexture(text, size);
-                float w = 0f;
-                foreach (char c in text) w += font.GetCharacterInfo(c, out CharacterInfo i, size) ? i.advance : size * 0.5f;
-                return w;
+                this.font = font;
+                this.pen = pen;
+                this.ink = ink;
             }
         }
+
         /// <summary>The lands as the old map has them, with flourishes; the ports as if somebody wrote them in by hand.</summary>
-        static readonly Hand Script = new Hand("GreatVibes-Regular", 0.035f, new Color(74f / 255f, 47f / 255f, 27f / 255f)),   // the coasts' ink (WorldMapPainter)
-            Written = new Hand("MarckScript-Regular", 0f, new Color(0.04f, 0.09f, 0.30f));
+        static readonly Hand Script = new Hand(UiTheme.CareerLandFont, 0.035f, new Color(74f / 255f, 47f / 255f, 27f / 255f)),   // the coasts' ink (WorldMapPainter)
+            Written = new Hand(UiTheme.CareerPortFont, 0f, new Color(0.04f, 0.09f, 0.30f));
 
         Label Name(VisualElement parent, string text, int size, Hand hand)
         {
             int px = Mathf.Max(8, Mathf.RoundToInt(size * u));
             var l = Ui.Text(parent, px, false, TextAnchor.MiddleCenter);
-            l.style.unityFontDefinition = hand.Style;
+            hand.font.Apply(l);
             l.enableRichText = false;
             if (hand.pen > 0f) l.Outline(px * hand.pen, hand.ink);
             l.Set(text, hand.ink);
@@ -328,7 +306,7 @@ namespace SailingGame.UI
             Mark Add(string text, int size, float x, float z, float below, float from, Hand hand)
             {
                 var l = Name(marks, text, size, hand);
-                var m = new Mark { label = l, x = x, z = z, below = below, from = from, width = hand.Width(text, Mathf.RoundToInt(size * u)) + size * u * 0.6f, height = size * u * 1.5f };
+                var m = new Mark { label = l, x = x, z = z, below = below, from = from, width = hand.font.Width(text, Mathf.RoundToInt(size * u)) + size * u * 0.6f, height = size * u * 1.5f };
                 names.Add(m);
                 return m;
             }
@@ -936,8 +914,7 @@ namespace SailingGame.UI
 
             float hour = (float)career.Hour;
             cabin.Tick(career.Climate, Sailing, dt);
-            light.Picture(cabin.Draw(hour, lies, bare));
-            light.style.backgroundColor = cabin.Tint;
+            UiKit.CartographicLighting(light, cabin.Draw(hour, lies, bare), cabin.Tint);
             DrawDial(hour, dt);
             float ship = ShipSide;
             ink.Clear();
@@ -1032,10 +1009,7 @@ namespace SailingGame.UI
             float km = 1f;
             foreach (float k in new[] { 1f, 2f, 5f, 10f, 20f, 50f }) if (k * 1000f * zoom <= 260f * u) km = k;
             float w = Mathf.Round(km * 1000f * zoom), x = Mathf.Round(Screen.width - 40f * u - w), y = Mathf.Round(Screen.height - 44f * u), h = Mathf.Round(7f * u);
-            ink.Fill(x - 14f * u, y - 34f * u, w + 28f * u, 54f * u, new Color(Paper.r, Paper.g, Paper.b, 0.85f));
-            for (int q = 0; q < 4; q++) ink.Fill(x + w * q / 4f, y, w / 4f, h, q % 2 == 0 ? Ink : new Color(0.8f, 0.7f, 0.5f));
-            scaleText.Set($"{km:0} км", Ink);
-            scaleText.Place(x - 20f * u, y - 30f * u, w + 40f * u, 28f * u);
+            UiKit.CartographicScale(ink, scaleText, new Rect(x, y, w, h), u, km, Paper, Ink);
         }
 
         /// <summary>The names' places at this zoom: those that would lie on others are not shown. Ports first, then the

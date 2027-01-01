@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using SailingGame.Core;
+using SailingGame.UI.Toolkit;
 using SailingGame.Weather;
 using SailingGame.World;
 using UnityEngine;
@@ -13,7 +14,6 @@ namespace SailingGame.UI
     public partial class ShipSelectWindow
     {
         const float MapRowH = 56f, MapFootH = 22f, IconW = 26f;
-        static readonly Color FrameColor = new Color(0.55f, 0.48f, 0.32f, 1f);
         static readonly int MapDragHint = "MapHistoryDrag".GetHashCode();
 
         bool mapsOpen;
@@ -27,17 +27,14 @@ namespace SailingGame.UI
         string nameDraft = "";
         bool focusName, dropFocus;
         Rect nameRect;
-        GUIStyle mapTitle, mapTitleOn, mapIcon, mapIconOn;
+        GUIStyle mapTitle, mapIcon;
         readonly Dictionary<string, Texture2D> mapPictures = new Dictionary<string, Texture2D>();
 
         void MapStyles()
         {
             if (mapTitle != null) return;
             mapTitle = new GUIStyle(popupRow) { fontSize = 15, padding = new RectOffset(0, 0, 0, 0) };
-            mapTitleOn = new GUIStyle(popupRowOn) { fontSize = 15, padding = new RectOffset(0, 0, 0, 0) };
             mapIcon = new GUIStyle(small) { padding = new RectOffset(0, 0, 0, 0) };
-            mapIconOn = new GUIStyle(mapIcon);
-            mapIconOn.normal.textColor = mapIconOn.hover.textColor = Gold;
         }
 
         void ToggleMaps()
@@ -154,8 +151,7 @@ namespace SailingGame.UI
             }
             mapsScroll = Mathf.Clamp(mapsScroll, 0f, maxScroll);
 
-            Fill(new Rect(area.x - 1, area.y - 1, area.width + 2, area.height + 2), FrameColor);
-            Fill(area, PanelBack);
+            UiKitGui.Panel(area);
             if (maps.Count == 0)
                 GUI.Label(new Rect(view.x + 16, view.y, view.width - 32, view.height), "Тут з'являться мапи, на яких ти почнеш бій.", textCenter);
 
@@ -221,13 +217,13 @@ namespace SailingGame.UI
                 var e = maps[i];
                 string key = e.Key;
                 int at = i;
-                var row = new Rect(0f, i * MapRowH - mapsScroll, view.width - 6f, MapRowH);
+                var row = new Rect(0f, i * MapRowH - mapsScroll, view.width - UiTheme.ScrollTrackWidth, MapRowH);
                 bool shown = !islands.NextOpenSea && e.seed == islands.NextSeed && e.ice == islands.NextIce;
                 bool visible = row.Overlaps(seen);
                 if (visible)
                 {
-                    if (shown) Fill(row, new Color(0.32f, 0.24f, 0.1f, 1f));
-                    else if (!draggingMap && row.Contains(mouse)) Fill(row, new Color(0.22f, 0.23f, 0.27f, 1f));
+                    if (!draggingMap && row.Contains(mouse)) Fill(row, UiTheme.Hover);
+                    if (shown) UiKitGui.SelectionFrame(row);
                     if (ev.type == EventType.Repaint)
                     {
                         var pic = MapPicture(key);
@@ -237,14 +233,14 @@ namespace SailingGame.UI
                     }
                 }
 
-                // the buttons at the right: ★, then the name and the cross (no cross on a chosen map), the pad: the order;
+                // the buttons at the right: ★, then rename and delete (except for pinned maps), or the pad's ordering;
                 // three places in every row, so that the signs stand in columns
                 bool pad = PadInput.UsingPad;
                 float bx = row.xMax - 3f * (IconW + 2f), by = row.y + (MapRowH - IconW) * 0.5f;
                 float textW = bx - 60f - 4f;
                 bool Icon(string sign, bool on)
                 {
-                    bool hit = PadNav.Button(Hit(new Rect(bx, by, IconW, IconW)), sign, on ? mapIconOn : mapIcon);
+                    bool hit = UiKitGui.MenuButton(Hit(new Rect(bx, by, IconW, IconW)), sign, mapIcon, selected: on);
                     if (PadNav.LastFocused) ShowRow(at, view.height);
                     bx += IconW + 2f;
                     return hit;
@@ -264,7 +260,12 @@ namespace SailingGame.UI
                     if (Icon("▼", false)) act = () => MapHistory.Move(key, at + 1);
                 }
                 if (!pad && Icon("✎", namingMap == key)) act = () => StartName(e);
-                if (!e.pinned && Icon("✕", false)) act = () => MapHistory.Delete(key);
+                if (!e.pinned)
+                {
+                    if (UiKitGui.DeleteButton(Hit(new Rect(bx, by, IconW, IconW)), mapIcon))
+                        act = () => MapHistory.Delete(key);
+                    if (PadNav.LastFocused) ShowRow(at, view.height);
+                }
 
                 bool named = !string.IsNullOrEmpty(e.name);
                 if (namingMap == key)
@@ -275,7 +276,7 @@ namespace SailingGame.UI
                     nameDraft = GUI.TextField(Hit(r), nameDraft, MapHistory.MaxName, field);
                     if (focusName && ev.type == EventType.Repaint) { GUI.FocusControl("mapname"); focusName = false; }
                 }
-                else if (visible) GUI.Label(new Rect(60f, row.y + 3f, textW, 20f), named ? e.name : MapThemeName(e), shown ? mapTitleOn : mapTitle);
+                else if (visible) GUI.Label(new Rect(60f, row.y + 3f, textW, 20f), named ? e.name : MapThemeName(e), mapTitle);
                 if (visible)
                 {
                     if (namingMap != key)
@@ -303,11 +304,7 @@ namespace SailingGame.UI
             if (draggingMap) Fill(new Rect(0f, Mathf.Clamp(slot * MapRowH - mapsScroll - 1f, 0f, view.height - 2f), view.width, 2f), Gold);
             GUI.EndGroup();
 
-            if (maxScroll > 0f)
-            {
-                float bar = view.height * view.height / (maps.Count * MapRowH);
-                Fill(new Rect(view.xMax - 4f, view.y + mapsScroll / maxScroll * (view.height - bar), 3f, bar), new Color(1f, 1f, 1f, 0.3f));
-            }
+            UiKitGui.ScrollHint(view, mapsScroll, maps.Count * MapRowH);
             string foot = pinned >= MapHistory.Max ? "Усі місця зайняли обрані: нові мапи не записуються."
                 : MapHistory.KeepFiles ? $"Обрані на диску: {MapHistory.KeptBytes / 1048576f:F0} МБ" : "Обрані мапи не зберігаються на диск.";
             GUI.Label(new Rect(area.x + 8f, view.yMax + 1f, area.width - 16f, MapFootH - 2f), foot, noteLine);
@@ -332,11 +329,11 @@ namespace SailingGame.UI
         /// <summary>Under the list: what the window begins with.</summary>
         void MapDefault(Rect r)
         {
-            GUI.Label(new Rect(r.x, r.y, 116f, 30f), "За замовчуванням", noteLine);
+            GUI.Label(new Rect(r.x, r.y, 116f, 30f), "За замовчуванням", noteCenter);
             float w = (r.width - 116f - 6f) * 0.5f;
             bool top = MapHistory.TopFirst;
-            if (PadNav.Button(new Rect(r.x + 116f, r.y, w, 30f), "Нова мапа", !top ? smallChosen : small) && top) MapHistory.TopFirst = false;
-            if (PadNav.Button(new Rect(r.x + 122f + w, r.y, w, 30f), "Верхня", top ? smallChosen : small) && !top) MapHistory.TopFirst = true;
+            if (UiKitGui.MenuButton(new Rect(r.x + 116f, r.y, w, 30f), "Нова мапа", small, selected: !top) && top) MapHistory.TopFirst = false;
+            if (UiKitGui.MenuButton(new Rect(r.x + 122f + w, r.y, w, 30f), "Верхня", small, selected: top) && !top) MapHistory.TopFirst = true;
         }
     }
 }

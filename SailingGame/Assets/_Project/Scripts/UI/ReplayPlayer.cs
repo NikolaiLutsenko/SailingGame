@@ -7,6 +7,7 @@ using SailingGame.Combat;
 using SailingGame.Core;
 using SailingGame.Ocean;
 using SailingGame.Ship;
+using SailingGame.UI.Toolkit;
 using SailingGame.World;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -75,13 +76,20 @@ namespace SailingGame.UI
 
         bool quitting;
 
-        void OnEnable() => BattleManager.Began += OnBattle;
+        static bool ShowsGlass() => ListOpen;
+
+        void OnEnable()
+        {
+            BattleManager.Began += OnBattle;
+            UiKitGlassBackdrop.Register(ShowsGlass);
+        }
 
         void OnApplicationQuit() => quitting = true;
 
         void OnDisable()
         {
             BattleManager.Began -= OnBattle;
+            UiKitGlassBackdrop.Unregister(ShowsGlass);
             CloseList();
             if (!quitting) Leave();   // (the ships are being destroyed: nothing to give back)
         }

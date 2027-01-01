@@ -2012,12 +2012,17 @@ namespace SailingGame.Ship
             v.root = Ui.Box(layer, null, "Ship panel " + name);
             v.plate = Ui.Box(v.root);
             v.shape = new HudShape(v.root);
-            Image Pic(Texture t) => Ui.Picture(v.root, t);
-            v.portGunShadow = Pic(SailingGame.UI.HudIcons.Gun); v.portGun = Pic(SailingGame.UI.HudIcons.Gun);
-            v.starGunShadow = Pic(SailingGame.UI.HudIcons.Gun); v.starGun = Pic(SailingGame.UI.HudIcons.Gun);
+            Image Pic(SailingGame.UI.UiIcon icon)
+            {
+                var image = Ui.Picture(v.root, null);
+                SailingGame.UI.HudIcons.SetVector(image, icon, silhouette: true);
+                return image;
+            }
+            v.portGunShadow = Pic(SailingGame.UI.UiIcon.Gun); v.portGun = Pic(SailingGame.UI.UiIcon.Gun);
+            v.starGunShadow = Pic(SailingGame.UI.UiIcon.Gun); v.starGun = Pic(SailingGame.UI.UiIcon.Gun);
             foreach (var g in new[] { v.portGunShadow, v.portGun, v.starGunShadow, v.starGun }) g.style.scale = new Scale(new Vector2(-1f, 1f));   // muzzle to the right
-            v.crewShadow = Pic(SailingGame.UI.HudIcons.Crew); v.crewIcon = Pic(SailingGame.UI.HudIcons.Crew);
-            v.dropShadow = Pic(SailingGame.UI.HudIcons.Drop); v.drop = Pic(SailingGame.UI.HudIcons.Drop);
+            v.crewShadow = Pic(SailingGame.UI.UiIcon.Crew); v.crewIcon = Pic(SailingGame.UI.UiIcon.Crew);
+            v.dropShadow = Pic(SailingGame.UI.UiIcon.Drop); v.drop = Pic(SailingGame.UI.UiIcon.Drop);
             // her name and whose she is side by side, as wide as their texts: packed left (hers) or right (the enemy's)
             v.nameRow = Ui.Row(v.root);
             v.name = Ui.Text(v.nameRow, 17, true, TextAnchor.LowerLeft).InRow();
@@ -2280,7 +2285,7 @@ namespace SailingGame.Ship
             bool shown = color.a > 0f && r.width > 0f;
             icon.Show(shown); shadow.Show(shown);
             if (!shown) return;
-            color.a *= PanelFade;
+            color.a = 1f;
             shadow.Place(new Rect(r.x + 1f, r.y + 1f, r.width, r.height));
             shadow.Tint(new Color(0f, 0f, 0f, 0.6f * color.a));
             icon.Place(r);

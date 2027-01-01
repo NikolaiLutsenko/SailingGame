@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using SailingGame.AI;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -22,7 +23,7 @@ namespace SailingGame.UI
         readonly Dictionary<BattleStats.Table, float[]> widths = new Dictionary<BattleStats.Table, float[]>();
         int widthsFont;
 
-        static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.96f), Line = new Color(1f, 1f, 1f, 0.07f);
+        static bool ShowsGlass() => IsOpen;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
@@ -43,7 +44,10 @@ namespace SailingGame.UI
         void OnDisable()
         {
             if (IsOpen) Close();
+            UiKitGlassBackdrop.Unregister(ShowsGlass);
         }
+
+        void OnEnable() => UiKitGlassBackdrop.Register(ShowsGlass);
 
         public void Toggle()
         {
@@ -84,40 +88,40 @@ namespace SailingGame.UI
             GUI.depth = -100;
             float k = Mathf.Max(Screen.height / 1080f, 0.7f);
             float lh = Mathf.Round(22f * k);
-            int fs = Mathf.RoundToInt(13f * k);
+            int fs = Mathf.RoundToInt(UiTheme.FontSize(UiTextRole.Caption) * k);
             if (text == null)
             {
-                text = new GUIStyle(GUI.skin.label) { wordWrap = false, clipping = TextClipping.Overflow, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
+                text = UiKitGui.Label(UiTextRole.Caption, TextAnchor.MiddleLeft);
+                text.clipping = TextClipping.Overflow;
+                text.padding = new RectOffset();
                 bold = new GUIStyle(text) { fontStyle = FontStyle.Bold };
                 head = new GUIStyle(text) { fontStyle = FontStyle.Bold };
                 note = new GUIStyle(text) { wordWrap = true, alignment = TextAnchor.UpperLeft };
                 title = new GUIStyle(bold);
-                tab = new GUIStyle(GUI.skin.button) { alignment = TextAnchor.MiddleLeft, padding = new RectOffset(10, 6, 2, 2) };
+                tab = UiKitGui.Button(TextAnchor.MiddleLeft, compact: true);
             }
             text.fontSize = bold.fontSize = head.fontSize = note.fontSize = tab.fontSize = fs;
-            title.fontSize = Mathf.RoundToInt(19f * k);
+            title.fontSize = Mathf.RoundToInt(UiTheme.FontSize(UiTextRole.Heading) * k);
             if (widthsFont != fs) { widths.Clear(); widthsFont = fs; }
 
             var win = new Rect(Screen.width * 0.05f, Screen.height * 0.05f, Screen.width * 0.9f, Screen.height * 0.9f);
             Color keep = GUI.color;
-            GUI.color = Back;
-            GUI.DrawTexture(win, HudIcons.White);
+            UiKitGui.GlassPanel(win);
             GUI.color = Color.white;
 
             PadNav.Layer(PadNav.StatsLayer);   // the pad's focus (#155)
             // Header
             GUI.Label(new Rect(win.x + 16f, win.y + 10f, win.width * 0.6f, lh * 1.3f), $"СТАТИСТИКА БОЇВ  ·  боїв: {battles}", title);
             float bw = 110f * k;
-            if (PadNav.Button(new Rect(win.xMax - 16f - bw, win.y + 10f, bw, lh), "Закрити (F10)", tab)) { Close(); GUI.color = keep; return; }
-            if (PadNav.Button(new Rect(win.xMax - 24f - bw * 2f, win.y + 10f, bw, lh), "Оновити", tab)) Refresh();
+            if (UiKitGui.MenuButton(new Rect(win.xMax - 16f - bw, win.y + 10f, bw, lh), "Закрити (F10)", tab)) { Close(); GUI.color = keep; return; }
+            if (UiKitGui.MenuButton(new Rect(win.xMax - 24f - bw * 2f, win.y + 10f, bw, lh), "Оновити", tab)) Refresh();
 
             // Sections
             float top = win.y + 16f + lh * 1.4f, side = 220f * k;
             for (int i = 0; i < sections.Count; i++)
             {
                 var r = new Rect(win.x + 12f, top + i * (lh + 4f), side, lh);
-                GUI.color = i == current ? new Color(1f, 0.85f, 0.45f) : Color.white;
-                if (PadNav.Button(r, sections[i].title, tab)) { current = i; scroll = Vector2.zero; }
+                if (UiKitGui.MenuButton(r, sections[i].title, tab, selected: i == current)) { current = i; scroll = Vector2.zero; }
             }
             GUI.color = Color.white;
             if (battles == 0)
@@ -137,7 +141,7 @@ namespace SailingGame.UI
             if (!string.IsNullOrEmpty(s.note))
             {
                 float nh = note.CalcHeight(new GUIContent(s.note), inner);
-                GUI.color = new Color(0.65f, 0.7f, 0.76f);
+                GUI.color = UiTheme.Muted;
                 GUI.Label(new Rect(0f, y, inner, nh), s.note, note);
                 y += nh + 8f;
             }
@@ -199,21 +203,20 @@ namespace SailingGame.UI
             foreach (float c in w) total += c;
             if (!string.IsNullOrEmpty(t.title))
             {
-                GUI.color = new Color(1f, 0.85f, 0.45f);
+                GUI.color = UiTheme.MenuSelectionEdge;
                 GUI.Label(new Rect(0f, y, 2000f, lh), t.title, bold);
                 y += lh;
             }
             if (t.headers != null)
             {
                 float x = 0f;
-                GUI.color = new Color(0.62f, 0.67f, 0.74f);
+                GUI.color = UiTheme.Muted;
                 for (int c = 0; c < t.headers.Length && c < w.Length; c++) { GUI.Label(new Rect(x, y, w[c], lh), t.headers[c], head); x += w[c]; }
                 y += lh;
             }
             foreach (var r in t.rows)
             {
-                GUI.color = Line;
-                GUI.DrawTexture(new Rect(0f, y + lh - 1f, total, 1f), HudIcons.White);
+                UiKitGui.Fill(new Rect(0f, y + lh - UiTheme.BorderWidth, total, UiTheme.BorderWidth), UiTheme.DataDivider);
                 float x = 0f;
                 for (int c = 0; c < r.Length && c < w.Length; c++)
                 {
@@ -223,8 +226,8 @@ namespace SailingGame.UI
                     if (cell.bar >= 0f)
                     {
                         float tw = text.CalcSize(new GUIContent(cell.text)).x + 6f;
-                        GUI.color = new Color(0.62f, 0.82f, 1f, 0.85f);
-                        GUI.DrawTexture(new Rect(x + tw, y + lh * 0.35f, Mathf.Clamp01(cell.bar) * lh * 3f, lh * 0.3f), HudIcons.White);
+                        UiKitGui.Fill(new Rect(x + tw, y + lh * 0.35f, Mathf.Clamp01(cell.bar) * lh * 3f, lh * 0.3f),
+                            UiTheme.AdjustSurface(UiTheme.DataPlayer, 1f, 0.85f));
                     }
                     x += w[c];
                 }
@@ -235,13 +238,13 @@ namespace SailingGame.UI
 
         static Color ToneColor(BattleStats.Tone t) => t switch
         {
-            BattleStats.Tone.You => new Color(0.62f, 0.82f, 1f),
-            BattleStats.Tone.AI => new Color(1f, 0.61f, 0.54f),
-            BattleStats.Tone.Good => new Color(0.53f, 0.88f, 0.54f),
-            BattleStats.Tone.Bad => new Color(1f, 0.48f, 0.43f),
-            BattleStats.Tone.Dim => new Color(0.55f, 0.6f, 0.66f),
-            BattleStats.Tone.Head => new Color(1f, 0.85f, 0.45f),
-            _ => new Color(0.87f, 0.89f, 0.92f),
+            BattleStats.Tone.You => UiTheme.DataPlayer,
+            BattleStats.Tone.AI => UiTheme.DataOpponent,
+            BattleStats.Tone.Good => UiTheme.Success,
+            BattleStats.Tone.Bad => UiTheme.Danger,
+            BattleStats.Tone.Dim => UiTheme.Muted,
+            BattleStats.Tone.Head => UiTheme.MenuSelectionEdge,
+            _ => UiTheme.Text,
         };
     }
 }

@@ -73,7 +73,7 @@ namespace SailingGame.UI
         /// <summary>The window's width: a page may ask for more than the usual.</summary>
         float Width => pages[selectedPage].Width;
         static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.9f), Gold = new Color(1f, 0.85f, 0.45f),
-                              Dim = new Color(0.55f, 0.6f, 0.66f), PanelBack = new Color(0.10f, 0.11f, 0.14f, 1f);
+                              Dim = UiTheme.Muted;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
@@ -133,8 +133,11 @@ namespace SailingGame.UI
             }
         }
 
+        static bool ShowsGlass() => IsOpen;
+
         void OnEnable()
         {
+            UiKitGlassBackdrop.Register(ShowsGlass);
             if (showDiagnostics) HudRoot.Late(UpdateDiagnosticsHud);
             HudRoot.Late(worldLoad.Tick);
         }
@@ -142,6 +145,7 @@ namespace SailingGame.UI
         void OnDisable()
         {
             IsOpen = false;
+            UiKitGlassBackdrop.Unregister(ShowsGlass);
             HudRoot.Unlate(UpdateDiagnosticsHud);
             HudRoot.Unlate(worldLoad.Tick);
             worldLoad.Hide();
@@ -161,11 +165,11 @@ namespace SailingGame.UI
 
         float DrawDiagnosticsSettings(float x, float y, float width)
         {
-            bool show = PadNav.Toggle(new Rect(x, y, width, Lh), showDiagnostics,
-                "Показувати FPS і відстань від камери до точки під курсором", GUI.skin.toggle);
+            bool show = UiKitGui.Checkbox(new Rect(x, y, width, Lh), showDiagnostics,
+                "Показувати FPS і відстань від камери до точки під курсором");
             y += Lh + 4f;
-            bool shipDistance = PadNav.Toggle(new Rect(x, y, width, Lh), showShipDistance,
-                "Також показувати відстань від корабля", GUI.skin.toggle);
+            bool shipDistance = UiKitGui.Checkbox(new Rect(x, y, width, Lh), showShipDistance,
+                "Також показувати відстань від корабля");
             if (show != showDiagnostics || shipDistance != showShipDistance)
                 QuickStart.SaveDiagnostics(show, shipDistance);
             showShipDistance = shipDistance;
@@ -187,7 +191,8 @@ namespace SailingGame.UI
                 }
             }
             y += Lh + 4f;
-            bool load = PadNav.Toggle(new Rect(x, y, width, Lh), worldLoad.Shown, "Показувати завантаження світу кар'єри: етап, острови, процесор, пам'ять, спайки кадрів", GUI.skin.toggle);
+            bool load = UiKitGui.Checkbox(new Rect(x, y, width, Lh), worldLoad.Shown,
+                "Показувати завантаження світу кар'єри: етап, острови, процесор, пам'ять, спайки кадрів");
             if (load != worldLoad.Shown) { worldLoad.Shown = load; QuickStart.WorldLoadShown = load; }
             return y + Lh;
         }
@@ -291,10 +296,11 @@ namespace SailingGame.UI
             float k = Mathf.Min(Mathf.Clamp(Screen.height / 1080f, 0.6f, 1.5f), (Screen.width - 32f) / Width);
             if (text == null)
             {
-                text = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = false, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
+                text = UiKitGui.Label(UiTextRole.Caption, TextAnchor.MiddleLeft);
+                text.padding = new RectOffset();
                 bold = new GUIStyle(text) { fontStyle = FontStyle.Bold };
                 title = new GUIStyle(bold) { fontSize = 16 };
-                button = new GUIStyle(GUI.skin.button) { fontSize = 13, padding = new RectOffset(8, 8, 2, 2) };
+                button = UiKitGui.Button(compact: true);
                 slotButton = new GUIStyle(button) { alignment = TextAnchor.MiddleLeft, wordWrap = true };
                 lastSlotButton = new GUIStyle(slotButton) { fontStyle = FontStyle.Bold };
                 lastSlotButton.normal.textColor = lastSlotButton.hover.textColor = Gold;
@@ -305,7 +311,7 @@ namespace SailingGame.UI
             var keep = GUI.color;
             var oldMatrix = GUI.matrix;
             GUI.matrix = Matrix4x4.TRS(new Vector3(x0, y0, 0f), Quaternion.identity, new Vector3(k, k, 1f));
-            Fill(new Rect(0f, 0f, Width, height), Back);
+            UiKitGui.GlassPanel(new Rect(0f, 0f, Width, height));
             Label(new Rect(Pad, Pad, Width - 2f * Pad, Lh), "Дев-налаштування · F11", title, Color.white);
 
             float top = Pad + Lh + Pad;
@@ -318,7 +324,7 @@ namespace SailingGame.UI
             var page = pages[selectedPage];
             float contentWidth = content.width - 18f; // room for the scrollbar when the page grows
             int first = PadNav.Count;
-            page.Scroll = GUI.BeginScrollView(content, page.Scroll, new Rect(0f, 0f, contentWidth, page.Height));
+            page.Scroll = UiKitGui.BeginVerticalScrollView(content, page.Scroll, new Rect(0f, 0f, contentWidth, page.Height));
             page.Height = page.Draw(0f, 0f, contentWidth) + Pad;
             GUI.EndScrollView();
             PadNav.KeepInView(ref page.Scroll, content, first);
@@ -334,13 +340,12 @@ namespace SailingGame.UI
             if (onMap && selectedPage != DiagnosticsPage) selectedPage = CareerPage;
             float innerWidth = area.width - 16f;
             int first = PadNav.Count;
-            pageListScroll = GUI.BeginScrollView(area, pageListScroll, new Rect(0f, 0f, innerWidth, (onMap ? 2 : pages.Length) * row));
+            pageListScroll = UiKitGui.BeginVerticalScrollView(area, pageListScroll, new Rect(0f, 0f, innerWidth, (onMap ? 2 : pages.Length) * row));
             float y = 0f;
             for (int i = 0; i < pages.Length; i++)
             {
                 if (onMap && i != CareerPage && i != DiagnosticsPage) continue;
-                GUI.color = selectedPage == i ? Gold : Color.white;
-                if (PadNav.Button(new Rect(0f, y, innerWidth, row - 4f), pages[i].Name, button) && selectedPage != i)
+                if (UiKitGui.MenuButton(new Rect(0f, y, innerWidth, row - 4f), pages[i].Name, button, selected: selectedPage == i) && selectedPage != i)
                 {
                     selectedPage = i;
                     GUIUtility.keyboardControl = 0;
@@ -354,11 +359,11 @@ namespace SailingGame.UI
 
         float DrawScenes(float x, float y, float width)
         {
-            bool quick = PadNav.Toggle(new Rect(x, y, width, Lh), QuickStart.Enabled, "Швидкий старт з останньої сцени", GUI.skin.toggle);
+            bool quick = UiKitGui.Checkbox(new Rect(x, y, width, Lh), QuickStart.Enabled, "Швидкий старт з останньої сцени");
             if (quick != QuickStart.Enabled) QuickStart.Enabled = quick;
             y += Lh + 4f;
-            bool record = PadNav.Toggle(new Rect(x, y, width, Lh), QuickStart.Recording,
-                $"Зберігати останні бої (до {QuickStart.MaxSlots})", GUI.skin.toggle);
+            bool record = UiKitGui.Checkbox(new Rect(x, y, width, Lh), QuickStart.Recording,
+                $"Зберігати останні бої (до {QuickStart.MaxSlots})");
             if (record != QuickStart.Recording) QuickStart.Recording = record;
             y += Lh + Pad;
 
@@ -435,7 +440,7 @@ namespace SailingGame.UI
             Label(new Rect(x, y, labelWidth, Lh), name, text, Dim);
             Label(new Rect(x + width - ValueW, y, ValueW, Lh), shown, text, Color.white);
             var slider = new Rect(x + labelWidth, y + Lh * 0.3f, width - labelWidth - ValueW - 8f, Lh);
-            float next = PadNav.Slider(slider, value, min, max);
+            float next = UiKitGui.Slider(slider, value, min, max);
             y += Lh + 2f;
             return next;
         }
@@ -499,9 +504,9 @@ namespace SailingGame.UI
                 dials.precipitation = PrecipitationRules.Of(fell, lies);
             if (fell == RainMode.None && lies == FogLevel.None) dials.FitPrecipitation();   // the weather may have changed outside the dials
             float pw = (width - Pad) * 0.5f;
-            var p1 = new Rect(x, y, pw, 300f);
-            var p2 = new Rect(x + pw + Pad, y, pw, 300f);
-            Fill(p1, PanelBack); Fill(p2, PanelBack);
+            var p1 = new Rect(x, y, pw, WeatherDials.PanelHeight);
+            var p2 = new Rect(x + pw + Pad, y, pw, WeatherDials.PanelHeight);
+            UiKitGui.Fill(p1, UiTheme.PanelSection); UiKitGui.Fill(p2, UiTheme.PanelSection);
             PadNav.Layer(PadNav.NoLayer);   // a debug overlay: its dials stay the mouse's (#155)
             dials.TimeDial(p1, db);
             dials.WeatherDial(p2, db);
@@ -528,7 +533,7 @@ namespace SailingGame.UI
                     Record(ws, "weather");
                 }
             }
-            y += 300f + Lh * 0.6f;
+            y += WeatherDials.PanelHeight + Lh * 0.6f;
 
             // The rain: one knob for all of it (2026-12-10, the user); which rain — the ring above
             if (rain != null) Tuned(x, ref y, width, "Rain strength", ref rain.strength, 0f, 2f, v => $"{v * 100f:F0}%");
@@ -646,7 +651,7 @@ namespace SailingGame.UI
             Label(new Rect(x, y, LabelW, Lh), name, text, Dim);
             Label(new Rect(x + width - ValueW, y, ValueW, Lh), shown, text, Color.white);
             GUI.color = Color.white;
-            v = GUI.HorizontalSlider(new Rect(x + LabelW, y + Lh * 0.3f, width - LabelW - ValueW - 8f, Lh), v, lo, hi);
+            v = UiKitGui.Slider(new Rect(x + LabelW, y + Lh * 0.3f, width - LabelW - ValueW - 8f, Lh), v, lo, hi, pad: false);
             y += Lh + 2f;
             return v;
         }
@@ -685,8 +690,10 @@ namespace SailingGame.UI
 
         static void Label(Rect r, string s, GUIStyle style, Color c)
         {
+            var previous = GUI.color;
             GUI.color = c;
             GUI.Label(r, s, style);
+            GUI.color = previous;
         }
 
         /// <summary>Where the wind comes FROM (what a sailor says), from the direction it blows toward.</summary>

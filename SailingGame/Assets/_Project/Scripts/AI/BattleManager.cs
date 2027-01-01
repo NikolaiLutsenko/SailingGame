@@ -1,3 +1,4 @@
+using SailingGame.UI.Toolkit;
 using SailingGame.Combat;
 using SailingGame.Ship;
 using UnityEngine;
@@ -835,7 +836,7 @@ namespace SailingGame.AI
             GUI.color = Color.black;
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
             GUI.color = Color.white;
-            loadingStyle ??= new GUIStyle(GUI.skin.label) { fontSize = 30, alignment = TextAnchor.MiddleCenter };
+            loadingStyle ??= new GUIStyle(UiKitGui.Label(UiTextRole.Caption)) { fontSize = 30, alignment = TextAnchor.MiddleCenter };
             loadingStyle.normal.textColor = new Color(1f, 1f, 1f, 0.85f);
             GUI.Label(new Rect(0, 0, Screen.width, Screen.height), Mode == BattleMode.Voyage ? "Завантаження островів навколо…" : "Завантаження…", loadingStyle);
         }

@@ -1,5 +1,6 @@
 using SailingGame.AI;
 using SailingGame.Core;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 
 namespace SailingGame.UI
@@ -30,8 +31,7 @@ namespace SailingGame.UI
         static readonly string[] SmokeQualityNames = { "Низька", "Середня", "Висока" };
         static readonly string[] ShadowQualityNames = { "Низька (без тіней на вітрилах)", "Середня (2К)", "Висока (4К)" };
         static readonly string[] SmokeMirrorNames = { "Нема", "Силует" };
-        static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.97f);
-        static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
+        static readonly Color Gold = UiTheme.MenuSelectionEdge;
 
         static readonly string[] TabNames = { "Графіка", "Аудіо", "Гра", "Керування", "Dev" };
         const int Graphics = 0, Audio = 1, Play = 2, ControlsTab = 3, Dev = 4;
@@ -44,7 +44,8 @@ namespace SailingGame.UI
         int guideSeenTab = -1;         // the tab last drawn: the guide opens on the device in use
         Vector2 scroll;
         static int tab = -1;   // the last tab chosen, remembered between launches (PlayerPrefs)
-        GUIStyle title, label, value, button, chosen, done, toggle, hint, section, tabStyle, tabChosen;
+        GUIStyle title, label, value, button, choice, done, hint, section, tabStyle;
+        static bool ShowsGlass() => IsOpen && !StatsWindow.IsOpen && !AimSettingsWindow.IsOpen;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Make()
@@ -101,28 +102,24 @@ namespace SailingGame.UI
         void Styles()
         {
             if (title != null) return;
-            title = new GUIStyle(GUI.skin.label) { fontSize = 24, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            title.normal.textColor = new Color(0.95f, 0.9f, 0.78f);
-            label = new GUIStyle(GUI.skin.label) { fontSize = 17, alignment = TextAnchor.MiddleLeft };
-            label.normal.textColor = new Color(0.88f, 0.88f, 0.88f);
+            title = UiKitGui.Label(UiTextRole.Title, TextAnchor.MiddleCenter);
+            label = UiKitGui.Label(UiTextRole.Body, TextAnchor.MiddleLeft);
             value = new GUIStyle(label) { alignment = TextAnchor.MiddleRight };
-            button = new GUIStyle(GUI.skin.button) { fontSize = 16 };
-            chosen = new GUIStyle(button) { fontStyle = FontStyle.Bold };
-            chosen.normal.textColor = chosen.hover.textColor = Gold;
-            done = new GUIStyle(GUI.skin.button) { fontSize = 18 };
-            toggle = new GUIStyle(GUI.skin.toggle) { fontSize = 17 };
-            toggle.normal.textColor = toggle.onNormal.textColor = toggle.hover.textColor = toggle.onHover.textColor = new Color(0.88f, 0.88f, 0.88f);
-            hint = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
-            hint.normal.textColor = new Color(0.65f, 0.65f, 0.62f);
+            button = UiKitGui.Button();
+            choice = UiKitGui.Button(compact: true);
+            choice.wordWrap = true;
+            choice.clipping = TextClipping.Clip;
+            done = UiKitGui.Button();
+            done.fontStyle = FontStyle.Bold;
+            hint = UiKitGui.Label(UiTextRole.Caption, tone: UiTone.Muted, wrap: true);
             section = new GUIStyle(label) { fontStyle = FontStyle.Bold };
             section.normal.textColor = Gold;
-            tabStyle = new GUIStyle(GUI.skin.button) { fontSize = 17 };
-            tabChosen = new GUIStyle(tabStyle) { fontStyle = FontStyle.Bold };
-            tabChosen.normal.textColor = tabChosen.hover.textColor = Gold;
-            tabChosen.normal.background = tabChosen.hover.background = tabChosen.active.background;   // looks pressed
+            tabStyle = UiKitGui.Button();
         }
 
         void Awake() => SailingGame.Core.GuiPainter.Add(this, () => open, DrawGui);
+        void OnEnable() => UiKitGlassBackdrop.Register(ShowsGlass);
+        void OnDisable() => UiKitGlassBackdrop.Unregister(ShowsGlass);
 
         void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
@@ -141,9 +138,7 @@ namespace SailingGame.UI
             for (int i = 0; i < TabNames.Length; i++) tallest = Mathf.Max(tallest, TabHeight(i, inner));
             float h = Mathf.Min(top + tallest + 10f + bottom, Screen.height - 20f);
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
-            var color = GUI.color; GUI.color = Back;
-            GUI.DrawTexture(box, Texture2D.whiteTexture);
-            GUI.color = color;
+            UiKitGui.GlassPanel(box);
             GUI.Label(new Rect(box.x, box.y + 14f, w, 34f), "Налаштування", title);
             PadNav.Layer(PadNav.SettingsLayer);   // the pad's focus (#155)
 
@@ -163,7 +158,7 @@ namespace SailingGame.UI
             const float tabGap = 6f;
             float tw = (inner - tabGap * (TabNames.Length - 1)) / TabNames.Length;
             for (int i = 0; i < TabNames.Length; i++)
-                if (PadNav.Button(new Rect(box.x + pad + i * (tw + tabGap), box.y + tabsAt, tw, tabH), TabNames[i], i == tab ? tabChosen : tabStyle) && i != tab)
+                if (UiKitGui.MenuButton(new Rect(box.x + pad + i * (tw + tabGap), box.y + tabsAt, tw, tabH), TabNames[i], tabStyle, selected: i == tab) && i != tab)
                 {
                     tab = i;
                     scroll = Vector2.zero;
@@ -185,7 +180,7 @@ namespace SailingGame.UI
             GUI.EndScrollView();
             PadNav.KeepInView(ref scroll, view, firstInScroll);
 
-            if (PadNav.Button(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), PadInput.UsingPad ? "Назад  (○)" : "Назад  (Esc)", done)) Close();
+            if (UiKitGui.MenuButton(new Rect(box.x + pad, box.yMax - 62f, w - 2f * pad, 44f), PadInput.UsingPad ? "Назад  (○)" : "Назад  (Esc)", done)) Close();
 
             // nothing beneath the window takes its clicks
             var ev = Event.current;
@@ -218,11 +213,11 @@ namespace SailingGame.UI
         {
             if (guideSeenTab != ControlsTab) padGuide = PadInput.UsingPad;   // opened on the device in use
             // the aiming aids' button first: the pad reaches it without scrolling past the text (the right stick scrolls it)
-            if (PadNav.Button(row, "Налаштування прицілювання…", button)) AimSettingsWindow.Open();
+            if (UiKitGui.MenuButton(row, "Налаштування прицілювання…", button)) AimSettingsWindow.Open();
             row.y += step;
             float half = (inner - 6f) / 2f;
-            if (PadNav.Button(new Rect(row.x, row.y, half, rowH), "Клавіатура й миша", padGuide ? button : chosen)) padGuide = false;
-            if (PadNav.Button(new Rect(row.x + half + 6f, row.y, half, rowH), "Геймпад PS", padGuide ? chosen : button)) padGuide = true;
+            if (UiKitGui.MenuButton(new Rect(row.x, row.y, half, rowH), "Клавіатура й миша", button, selected: !padGuide)) padGuide = false;
+            if (UiKitGui.MenuButton(new Rect(row.x + half + 6f, row.y, half, rowH), "Геймпад PS", button, selected: padGuide)) padGuide = true;
             row.y += step;
             if (padGuide)
             {
@@ -236,7 +231,7 @@ namespace SailingGame.UI
         void AudioTab(Rect row)
         {
             var right = Right(row, "Гучність");
-            float volume = PadNav.Slider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.Volume, 0f, 1f);
+            float volume = UiKitGui.Slider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.Volume, 0f, 1f);
             if (volume != GameSettings.Volume) GameSettings.Volume = volume;
             GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.Volume * 100f:F0}%", value);
         }
@@ -352,7 +347,7 @@ namespace SailingGame.UI
             // #189: the ship's status panel (hull, guns, masts, crew) bigger or smaller
             row.y += rowH + 46f;
             var right = Right(row, "Розмір панелі корабля");
-            float size = PadNav.Slider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.ShipPanelScale, GameSettings.ShipPanelMin, GameSettings.ShipPanelMax);
+            float size = UiKitGui.Slider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.ShipPanelScale, GameSettings.ShipPanelMin, GameSettings.ShipPanelMax);
             if (size != GameSettings.ShipPanelScale) GameSettings.ShipPanelScale = size;
             GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.ShipPanelScale * 100f:F0}%", value);
             GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
@@ -361,7 +356,7 @@ namespace SailingGame.UI
             // #193: the panel under the picked enemy, its own size
             row.y += rowH + 46f;
             right = Right(row, "Розмір панелі ворога");
-            size = PadNav.Slider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.EnemyPanelScale, GameSettings.ShipPanelMin, GameSettings.ShipPanelMax);
+            size = UiKitGui.Slider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.EnemyPanelScale, GameSettings.ShipPanelMin, GameSettings.ShipPanelMax);
             if (size != GameSettings.EnemyPanelScale) GameSettings.EnemyPanelScale = size;
             GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.EnemyPanelScale * 100f:F0}%", value);
             GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
@@ -370,7 +365,7 @@ namespace SailingGame.UI
             // #190: the battle minimap bigger or smaller
             row.y += rowH + 46f;
             right = Right(row, "Розмір мінімапи");
-            size = PadNav.Slider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.MinimapScale, GameSettings.ShipPanelMin, GameSettings.ShipPanelMax);
+            size = UiKitGui.Slider(new Rect(right.x, right.y + 12f, right.width - 64f, 16f), GameSettings.MinimapScale, GameSettings.ShipPanelMin, GameSettings.ShipPanelMax);
             if (size != GameSettings.MinimapScale) GameSettings.MinimapScale = size;
             GUI.Label(new Rect(right.xMax - 60f, right.y, 60f, rowH), $"{GameSettings.MinimapScale * 100f:F0}%", value);
             GUI.Label(new Rect(row.x, row.y + rowH, row.width, 40f),
@@ -421,7 +416,7 @@ namespace SailingGame.UI
                 {
                     bool was = GUI.enabled;
                     GUI.enabled = was && !ShipAI.FixesByKey;
-                    bool now = PadNav.Toggle(new Rect(x, y, width, rowH), on, name, toggle);
+                    bool now = UiKitGui.Checkbox(new Rect(x, y, width, rowH), on, name);
                     GUI.enabled = was;
                     if (now != on && !ShipAI.FixesByKey) ShipAI.ChosenFixes = now ? ShipAI.ChosenFixes | f : ShipAI.ChosenFixes & ~f;
                 }
@@ -453,7 +448,7 @@ namespace SailingGame.UI
             var r = Right(row, name, nameWidth);
             float bw = (r.width - gap * (options.Length - 1)) / options.Length;
             for (int i = 0; i < options.Length; i++)
-                if (PadNav.Button(new Rect(r.x + i * (bw + gap), r.y, bw, r.height), options[i], i == current ? chosen : button)) current = i;
+                if (UiKitGui.MenuButton(new Rect(r.x + i * (bw + gap), r.y, bw, r.height), options[i], choice, selected: i == current)) current = i;
             return current;
         }
     }

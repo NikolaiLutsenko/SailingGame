@@ -254,10 +254,11 @@ namespace SailingGame.UI
             if (y != 0f) scroll.y = Mathf.Max(0f, scroll.y - y * 900f * Time.unscaledDeltaTime);
         }
 
-        public static float Slider(Rect r, float value, float min, float max)
+        public static float Slider(Rect r, float value, float min, float max, GUIStyle track = null, GUIStyle thumb = null)
         {
             bool focused = Register(r, Kind.Slider);
-            float now = GUI.HorizontalSlider(r, value, min, max);
+            float now = track == null ? GUI.HorizontalSlider(r, value, min, max)
+                : GUI.HorizontalSlider(r, value, min, max, track, thumb);
             if (focused && sliderMove != 0f && Event.current.type == EventType.Repaint)
             {
                 now = Mathf.Clamp(value + sliderMove * (max - min), min, max);

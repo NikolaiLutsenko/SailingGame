@@ -32,7 +32,7 @@ namespace SailingGame.UI
             public ShipDamage ship;
             public Tally t;
             public float shown;
-            public List<(Texture2D icon, string text)> parts;   // made once: the broadside is over (#250)
+            public List<(UiIcon? icon, string text)> parts;   // made once: the broadside is over (#250)
             public VisualElement root;   // #293: its elements of UI Toolkit, laid out for font size textFont
             public readonly List<Image> icons = new List<Image>();
             public readonly List<Label> texts = new List<Label>();
@@ -118,11 +118,11 @@ namespace SailingGame.UI
             return top;
         }
 
-        static List<(Texture2D icon, string text)> Parts(Tally t)
+        static List<(UiIcon? icon, string text)> Parts(Tally t)
         {
-            var parts = new List<(Texture2D icon, string text)>();
-            if (t.guns > 0) parts.Add((HudIcons.Gun, $"-{t.guns}"));
-            if (t.crew > 0) parts.Add((HudIcons.Crew, $"-{t.crew}"));
+            var parts = new List<(UiIcon? icon, string text)>();
+            if (t.guns > 0) parts.Add((UiIcon.Gun, $"-{t.guns}"));
+            if (t.crew > 0) parts.Add((UiIcon.Crew, $"-{t.crew}"));
             if (t.hp >= 0.5f) parts.Add((null, $"-{t.hp:F0} HP"));
             if (t.masts > 0) parts.Add((null, $"-{t.masts} {(t.masts == 1 ? "mast" : "masts")}"));
             if (parts.Count == 0) parts.Add((null, $"{t.hits} {(t.hits == 1 ? "hit" : "hits")}, no harm"));
@@ -175,16 +175,17 @@ namespace SailingGame.UI
             row.style.height = lh + 4f;
             row.style.paddingLeft = 6f; row.style.paddingRight = 2f;   // after the last text its own margin, as the backing was
             row.style.translate = new Translate(Length.Percent(-50f), -2f);
-            row.Fill(new Color(0f, 0f, 0f, 0.45f));
+            row.Fill(UiTheme.Hud);
             bool ours = p.ship.GetComponent<PlayerShipInput>() != null;
             Color tint = ours ? new Color(1f, 0.55f, 0.45f) : new Color(1f, 0.95f, 0.75f);
             var parts = p.parts ??= Parts(p.t);
             foreach (var part in parts)
             {
-                if (part.icon != null)
+                if (part.icon.HasValue)
                 {
-                    float w = lh * part.icon.width / (float)part.icon.height * 0.9f;
-                    var icon = Ui.Picture(row, part.icon, ScaleMode.ScaleToFit);
+                    float w = lh * (part.icon == UiIcon.Gun ? 2f : 1f) * 0.9f;
+                    var icon = Ui.Picture(row, null, ScaleMode.ScaleToFit);
+                    HudIcons.SetVector(icon, part.icon.Value, silhouette: true);
                     icon.style.position = Position.Relative;
                     icon.style.width = w; icon.style.height = lh * 0.9f;
                     icon.style.marginRight = 4f;

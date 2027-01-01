@@ -1,3 +1,4 @@
+using SailingGame.UI.Toolkit;
 using System;
 using System.Collections.Generic;
 using SailingGame.Core;
@@ -619,9 +620,11 @@ namespace SailingGame.World
             Vector2 at = Cursor.lockState == CursorLockMode.Locked || Mouse.current == null
                 ? new Vector2(Screen.width, Screen.height) * 0.5f : Mouse.current.position.ReadValue();
             float far = CursorRayDistance(cam.ScreenPointToRay(at));
-            style ??= new GUIStyle(GUI.skin.box) { fontSize = 18, alignment = TextAnchor.MiddleCenter };
+            style ??= UiKitGui.Label(UiTextRole.Body, TextAnchor.MiddleCenter);
             string text = far < 0f ? "—" : far < 100f ? $"{far:F1} м" : $"{far:F0} м";
-            GUI.Box(new Rect(Mathf.Min(at.x + 22f, Screen.width - 100f), Mathf.Min(Screen.height - at.y + 14f, Screen.height - 30f), 96f, 28f), text, style);
+            var box = new Rect(Mathf.Min(at.x + 22f, Screen.width - 100f), Mathf.Min(Screen.height - at.y + 14f, Screen.height - 30f), 96f, 28f);
+            UiKitGui.HudPanel(box);
+            GUI.Label(box, text, style);
         }
 
         /// <summary>To the nearest of the land, the sea and what has a collider, m; −1: the sky.</summary>

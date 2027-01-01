@@ -32,7 +32,7 @@ namespace SailingGame.UI
         ShipCrewOrders crew;
         ShipFire fire;
 
-        struct Button { public CrewDuty duty; public Texture2D icon; public string key, stop, title; }
+        struct Button { public CrewDuty duty; public UiIcon icon; public string key, stop, title; }
         Button[] buttons;
 
         sealed class View { public VisualElement box, fill; public Image icon; public Label title, key, count, under; }
@@ -45,10 +45,10 @@ namespace SailingGame.UI
             fire = GetComponent<ShipFire>();
             buttons = new[]
             {
-                new Button { duty = CrewDuty.Leaks, icon = HudIcons.Hammer, key = "R", stop = "R: stop", title = "REPAIR" },
-                new Button { duty = CrewDuty.Fire, icon = HudIcons.Flame, key = "T", stop = "T: stop", title = "FIRE" },
+                new Button { duty = CrewDuty.Leaks, icon = UiIcon.Repair, key = "R", stop = "R: stop", title = "REPAIR" },
+                new Button { duty = CrewDuty.Fire, icon = UiIcon.Fire, key = "T", stop = "T: stop", title = "FIRE" },
                 // only while she is aground (M16.7)
-                new Button { duty = CrewDuty.Refloat, icon = HudIcons.Anchor, key = "Y", stop = "Y: stop", title = "HAUL OFF" },
+                new Button { duty = CrewDuty.Refloat, icon = UiIcon.Anchor, key = "Y", stop = "Y: stop", title = "HAUL OFF" },
             };
         }
 
@@ -83,7 +83,8 @@ namespace SailingGame.UI
                 var v = new View();
                 v.box = Ui.Box(root);
                 v.fill = Ui.Box(v.box, Fill);
-                v.icon = Ui.Picture(v.box, buttons[i].icon);
+                v.icon = Ui.Picture(v.box, null);
+                HudIcons.SetVector(v.icon, buttons[i].icon);
                 v.title = Ui.Text(root, 11, true, TextAnchor.MiddleCenter);
                 v.key = Ui.Text(v.box, 11, true, TextAnchor.MiddleCenter);
                 v.count = Ui.Text(v.box, 20, true, TextAnchor.MiddleCenter);
@@ -142,7 +143,7 @@ namespace SailingGame.UI
 
             float pad = size * 0.16f;
             v.icon.Place(new Rect(pad - f, pad - f, r.width - pad * 2f, r.height - pad * 2f));
-            v.icon.Tint(new Color(1f, 1f, 1f, running ? 0.35f : can ? 1f : 0.3f));
+            v.icon.Tint(can && !running ? Color.white : UiTheme.DisabledText);
 
             // Title above, key in the corner, time below (or the countdown on the button while it runs)
             v.title.Place(new Rect(r.x - 10f, r.y - 17f, r.width + 20f, 16f));

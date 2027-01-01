@@ -1,5 +1,6 @@
 using System.Collections;
 using SailingGame.Core;
+using SailingGame.UI.Toolkit;
 using SailingGame.Wind;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -16,7 +17,7 @@ namespace SailingGame.World
 
         void Awake()
         {
-            if (SceneManager.GetSceneByPath(ScenePath).isLoaded) return;
+            if (UiKitGallery.IsRequested || SceneManager.GetSceneByPath(ScenePath).isLoaded) return;
             loading = this;
             GameTime.Hold(this);
             try

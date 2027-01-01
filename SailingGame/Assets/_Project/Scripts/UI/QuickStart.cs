@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using SailingGame.AI;
+using SailingGame.UI.Toolkit;
 using SailingGame.World;
 using UnityEngine;
 
@@ -227,6 +228,7 @@ namespace SailingGame.UI
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Refresh()
         {
+            if (UiKitGallery.IsActive) { IslandMap.GameCacheDir = null; return; }
             if (Arena) return;
             if (FromArgs || (!Ignored && Data.enabled)) Application.runInBackground = true;
             else if (!Ignored) Application.runInBackground = false;
@@ -383,6 +385,7 @@ namespace SailingGame.UI
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Create()
         {
+            if (UiKitGallery.IsActive) return;
             if (Active && instance == null) Run(Launch, true);
         }
 
@@ -453,7 +456,7 @@ namespace SailingGame.UI
             GUI.depth = -300;
             if (label == null)
             {
-                label = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(18f * Screen.height / 1080f), alignment = TextAnchor.LowerRight };
+                label = new GUIStyle(UiKitGui.Label(UiTextRole.Caption)) { fontSize = Mathf.RoundToInt(18f * Screen.height / 1080f), alignment = TextAnchor.LowerRight };
                 label.normal.textColor = new Color(1f, 1f, 1f, 0.6f);
             }
             var c = GUI.color;

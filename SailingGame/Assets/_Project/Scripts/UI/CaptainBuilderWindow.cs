@@ -1,4 +1,5 @@
 using SailingGame.AI;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 
 namespace SailingGame.UI
@@ -20,8 +21,7 @@ namespace SailingGame.UI
         Vector2 scrollRight, scrollMid;
         string status = "";
         float statusUntil;
-        GUIStyle title, head, small, smallR, text, wrap, button, toggle, value;
-        static readonly Color Back = new Color(0.05f, 0.06f, 0.08f, 0.98f);
+        GUIStyle title, head, small, smallR, text, wrap, button, nameField, value;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Make()
@@ -54,25 +54,27 @@ namespace SailingGame.UI
         void Styles()
         {
             if (title != null) return;
-            title = new GUIStyle(GUI.skin.label) { fontSize = 24, fontStyle = FontStyle.Bold };
-            title.normal.textColor = new Color(0.95f, 0.9f, 0.78f);
-            head = new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold };
-            head.normal.textColor = new Color(0.9f, 0.85f, 0.7f);
-            text = new GUIStyle(GUI.skin.label) { fontSize = 14 };
-            text.normal.textColor = new Color(0.88f, 0.88f, 0.88f);
+            title = UiKitGui.Label(UiTextRole.Title);
+            head = UiKitGui.Label(UiTextRole.Heading);
+            text = UiKitGui.Label(UiTextRole.Body);
+            text.fontSize = UiTheme.CompactControlFontSize;
             value = new GUIStyle(text) { alignment = TextAnchor.MiddleRight, fontStyle = FontStyle.Bold };
-            small = new GUIStyle(GUI.skin.label) { fontSize = 12, clipping = TextClipping.Clip };
-            small.normal.textColor = new Color(0.65f, 0.65f, 0.62f);
+            small = UiKitGui.Label(UiTextRole.Caption, tone: UiTone.Muted);
+            small.clipping = TextClipping.Clip;
             smallR = new GUIStyle(small) { alignment = TextAnchor.MiddleRight };
-            wrap = new GUIStyle(text) { wordWrap = true, fontSize = 13, richText = true };
-            button = new GUIStyle(GUI.skin.button) { fontSize = 14 };
-            toggle = new GUIStyle(GUI.skin.toggle) { fontSize = 14 };
-            toggle.normal.textColor = toggle.onNormal.textColor = new Color(0.88f, 0.88f, 0.88f);
+            wrap = UiKitGui.Label(UiTextRole.Caption, wrap: true);
+            wrap.richText = true;
+            button = UiKitGui.Button(compact: true);
+            nameField = UiKitGui.TextField(compact: true);
         }
 
         void Say(string s) { status = s; statusUntil = Time.unscaledTime + 4f; }
 
         void Awake() => SailingGame.Core.GuiPainter.Add(this, () => open, DrawGui);
+
+        static bool ShowsGlass() => IsOpen;
+        void OnEnable() => UiKitGlassBackdrop.Register(ShowsGlass);
+        void OnDisable() => UiKitGlassBackdrop.Unregister(ShowsGlass);
 
         void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
@@ -82,14 +84,13 @@ namespace SailingGame.UI
             GUI.depth = -200;
             float w = Mathf.Min(1320f, Screen.width - 30f), h = Mathf.Min(840f, Screen.height - 30f);
             var box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
-            var back = GUI.color; GUI.color = Back;
-            GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);   // nothing beneath takes clicks
-            GUI.color = back;
+            UiKitGui.Fill(new Rect(0, 0, Screen.width, Screen.height), UiTheme.ModalShade);
+            UiKitGui.GlassPanel(box);
 
             GUI.Label(new Rect(box.x + 20, box.y + 12, 330, 32), "Конструктор капітана", title);
             PadNav.Layer(PadNav.CaptainLayer);   // the pad's focus (#155); the name field stays the keyboard's
             GUI.Label(new Rect(box.x + 360, box.y + 18, 60, 24), "Ім'я:", head);
-            work.name = GUI.TextField(new Rect(box.x + 420, box.y + 16, 300, 28), work.name ?? "", 40);
+            work.name = GUI.TextField(new Rect(box.x + 420, box.y + 16, 300, 28), work.name ?? "", 40, nameField);
             string where = work.preset ? "готовий капітан гри" : work.saved ? "збережений" : work.generated ? "згенерований, не збережений" : "новий, не збережений";
             GUI.Label(new Rect(box.x + 735, box.y + 20, w - 760, 24), where, small);
 
@@ -101,25 +102,25 @@ namespace SailingGame.UI
 
             // Buttons
             float bx = box.x + 20, by = box.yMax - 50, bw = 150, gap = 8;
-            if (PadNav.Button(new Rect(bx, by, bw, 34), "🎲 Випадковий", button))
+            if (UiKitGui.MenuButton(new Rect(bx, by, bw, 34), "🎲 Випадковий", button))
             {
                 work = CaptainLibrary.Random();   // a new captain: «Зберегти» makes a new file, the one you opened stays as it was
                 Say($"згенеровано: {work.name} (не збережений)");
             }
             bx += bw + gap;
-            if (PadNav.Button(new Rect(bx, by, bw, 34), "Скинути", button))
+            if (UiKitGui.MenuButton(new Rect(bx, by, bw, 34), "Скинути", button))
             {
                 work = original != null ? original.Clone() : new Captain { name = "Новий капітан" };
                 Say("скинуто");
             }
             bx += bw + gap;
-            if (PadNav.Button(new Rect(bx, by, bw, 34), "Зберегти", button))
+            if (UiKitGui.MenuButton(new Rect(bx, by, bw, 34), "Зберегти", button))
             {
                 if (CaptainLibrary.Save(work, false)) { original = work.Clone(); onPick?.Invoke(CaptainLibrary.Same(work) ?? work); Say($"збережено: {work.name}"); }
                 else Say("не вдалося зберегти (див. лог)");
             }
             bx += bw + gap;
-            if (PadNav.Button(new Rect(bx, by, bw + 20, 34), "Зберегти як нового", button))
+            if (UiKitGui.MenuButton(new Rect(bx, by, bw + 20, 34), "Зберегти як нового", button))
             {
                 work.preset = false;
                 if (CaptainLibrary.Save(work, true)) { original = work.Clone(); onPick?.Invoke(CaptainLibrary.Same(work) ?? work); Say($"збережено як нового: {work.name}"); }
@@ -127,13 +128,13 @@ namespace SailingGame.UI
             }
             bx += bw + 20 + gap;
             GUI.enabled = work.saved && !work.preset;
-            if (PadNav.Button(new Rect(bx, by, bw - 30, 34), "Видалити", button))
+            if (UiKitGui.MenuButton(new Rect(bx, by, bw - 30, 34), "Видалити", button))
             {
                 if (CaptainLibrary.Delete(work)) { work.saved = false; work.file = null; onPick?.Invoke(null); Say("видалено"); }
             }
             GUI.enabled = true;
             bx += bw - 30 + gap;
-            if (PadNav.Button(new Rect(bx, by, bw + 10, 34), "В бій з ним", button))
+            if (UiKitGui.MenuButton(new Rect(bx, by, bw + 10, 34), "В бій з ним", button))
             {
                 var c = work.Clone();
                 if (!c.saved) c.generated = true;
@@ -144,7 +145,7 @@ namespace SailingGame.UI
                 open = false;
             }
             bx += bw + 10 + gap;
-            if (PadNav.Button(new Rect(box.xMax - 140, by, 120, 34), Core.PadInput.UsingPad ? "Закрити (○)" : "Закрити (Esc)", button)) open = false;
+            if (UiKitGui.MenuButton(new Rect(box.xMax - 140, by, 120, 34), Core.PadInput.UsingPad ? "Закрити (○)" : "Закрити (Esc)", button)) open = false;
 
             string tip = Time.unscaledTime < statusUntil ? status : GUI.tooltip;
             GUI.Label(new Rect(box.x + 20, box.yMax - 14 - 2, w - 40, 16), tip, small);
@@ -170,7 +171,7 @@ namespace SailingGame.UI
                 GUI.Label(new Rect(r.xMax - 50, y, 50, 18), work.axes[i].ToString("0.00"), value);
                 float sy = y + 18f;
                 GUI.Label(new Rect(r.x, sy, side - 6, 16), Captain.AxisLow[i], smallR);
-                float v = PadNav.Slider(new Rect(r.x + side, sy + 3, r.width - 2 * side, 14), work.axes[i], 0f, 1f);
+                float v = UiKitGui.Slider(new Rect(r.x + side, sy + 3, r.width - 2 * side, 14), work.axes[i], 0f, 1f);
                 work.axes[i] = Mathf.Round(v * 100f) / 100f;
                 GUI.Label(new Rect(r.xMax - side + 6, sy, side - 6, 16), Captain.AxisHigh[i], small);
                 y += row;
@@ -181,7 +182,7 @@ namespace SailingGame.UI
         {
             float inner = 30f + Captain.TrickCount * 32f + 40f + Captain.HabitCount * 24f;
             int firstInScroll = PadNav.Count;
-            scrollMid = GUI.BeginScrollView(r, scrollMid, new Rect(0, 0, r.width - 18f, Mathf.Max(inner, r.height - 2f)));
+            scrollMid = UiKitGui.BeginVerticalScrollView(r, scrollMid, new Rect(0, 0, r.width - 18f, Mathf.Max(inner, r.height - 2f)));
             float wd = r.width - 18f, y = 0f;
             GUI.Label(new Rect(0, y, wd, 24), new GUIContent("Трюки: майстерність (0 — не вчився)",
                       "Кожен капітан може спробувати будь-який трюк. Майстерність — як часто він за нього береться і як добре вгадує момент."), head);
@@ -189,7 +190,7 @@ namespace SailingGame.UI
             for (int i = 0; i < Captain.TrickCount; i++)
             {
                 GUI.Label(new Rect(0, y, wd * 0.6f, 22), new GUIContent(Captain.TrickTitle[i], Captain.TrickNote[i]), text);
-                float m = PadNav.Slider(new Rect(wd * 0.63f, y + 5, wd * 0.25f, 14), work.tricks[i], 0f, 1f);
+                float m = UiKitGui.Slider(new Rect(wd * 0.63f, y + 5, wd * 0.25f, 14), work.tricks[i], 0f, 1f);
                 work.tricks[i] = Mathf.Round(m * 20f) / 20f;
                 GUI.Label(new Rect(wd * 0.89f, y + 1, wd * 0.11f, 20), $"{work.tricks[i] * 100f:F0}%", small);
                 y += 32f;
@@ -200,7 +201,7 @@ namespace SailingGame.UI
             for (int i = 0; i < Captain.HabitCount; i++)
             {
                 bool has = work.habits[i];
-                bool now = PadNav.Toggle(new Rect(0, y, wd, 22), has, new GUIContent(Captain.HabitTitle[i], Captain.HabitNote[i]), toggle);
+                bool now = UiKitGui.Checkbox(new Rect(0, y, wd, 22), has, new GUIContent(Captain.HabitTitle[i], Captain.HabitNote[i]));
                 if (now != has)
                 {
                     work.habits[i] = now;
@@ -221,7 +222,7 @@ namespace SailingGame.UI
             string s = Describe(work, true);
             var rr = new Rect(r.x, r.y + 28f, r.width, r.height - 28f);
             float hh = wrap.CalcHeight(new GUIContent(s), rr.width - 18f);
-            scrollRight = GUI.BeginScrollView(rr, scrollRight, new Rect(0, 0, rr.width - 18f, Mathf.Max(hh, rr.height - 2f)));
+            scrollRight = UiKitGui.BeginVerticalScrollView(rr, scrollRight, new Rect(0, 0, rr.width - 18f, Mathf.Max(hh, rr.height - 2f)));
             GUI.Label(new Rect(0, 0, rr.width - 18f, hh), s, wrap);
             PadNav.StickScroll(ref scrollRight);
             GUI.EndScrollView();

@@ -3,9 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using SailingGame.AI;
 using SailingGame.Ship;
+using SailingGame.UI.Toolkit;
 using UnityEngine.Rendering.Universal;
 using SailingGame.Weather;
 using UnityEngine;
+using GalleryTuning = SailingGame.UI.Toolkit.UiKitGallery.Tuning;
 
 namespace SailingGame.UI
 {
@@ -81,6 +83,20 @@ namespace SailingGame.UI
 
         static readonly Binding[] bindings = new List<Binding>(shadowBindings)
         {
+            new Binding("ui.glassBlur", "Радіус розмиття скла, пкс", "slider", 0f, UiKitGlassBackdrop.MaxRadius,
+                () => UiKitGalleryBackdrop.Active?.BlurRadius ?? UiKitGlassBackdrop.Active?.VisibleRadius,
+                v =>
+                {
+                    if (UiKitGalleryBackdrop.Active != null) UiKitGalleryBackdrop.Active.BlurRadius = v;
+                    else if (UiKitGlassBackdrop.Active != null) UiKitGlassBackdrop.Active.Radius = v;
+                }),
+            GalleryControl("ui.panelBrightness", "Яскравість панелей ×", GalleryTuning.PanelBrightness, 0.5f, 3f),
+            GalleryControl("ui.panelOpacity", "Непрозорість панелей", GalleryTuning.PanelOpacity, 0.25f, 1f),
+            GalleryControl("ui.buttonBrightness", "Яскравість кнопок ×", GalleryTuning.ButtonBrightness, 0.5f, 3f),
+            GalleryControl("ui.buttonOpacity", "Непрозорість кнопок", GalleryTuning.ButtonOpacity, 0.25f, 1f),
+            GalleryControl("ui.edgeStrength", "Вираженість тиснення ×", GalleryTuning.EdgeStrength, 0f, 2f),
+            GalleryControl("ui.edgeOpacity", "Непрозорість тиснення", GalleryTuning.EdgeOpacity, 0f, 1f),
+            GalleryControl("ui.iconFrames", "Рамки плиток іконок", GalleryTuning.IconFrames, 0f, 1f, "toggle"),
             new Binding("clouds.lifeSpeed", "Швидкість розвитку хмар ×", "slider", 0f, 40f,
                 () => WeatherClouds.Instance != null ? WeatherClouds.Instance.lifeSpeed : (float?)null,
                 v => WeatherClouds.Instance.lifeSpeed = v),
@@ -111,6 +127,11 @@ namespace SailingGame.UI
             new Binding("wind.speed", "Швидкість вітру, м/с", "slider", 0f, 25f, ReadWindSpeed, ApplyWindSpeed)
         }.ToArray();
 
+        static Binding GalleryControl(string id, string label, GalleryTuning setting, float min, float max, string kind = "slider")
+        {
+            return new Binding(id, label, kind, min, max, () => UiKitGallery.ReadTuning(setting), value => UiKitGallery.SetTuning(setting, value));
+        }
+
         static float? ReadWindSpeed()
         {
             var weather = WeatherSystem.Instance;
@@ -139,7 +160,7 @@ namespace SailingGame.UI
         static int caret = -1;
         static Snapshot attached;   // waits over the message line until it is sent
         static bool wantFocus;
-        static GUIStyle wrap, button, field, toggle;
+        static GUIStyle wrap, button, field;
 
         public static bool Loaded => result != null;
         public static string Title => result?.title ?? "";
@@ -362,11 +383,15 @@ namespace SailingGame.UI
 
         static void Styles(int fontSize)
         {
-            wrap ??= new GUIStyle(GUI.skin.label) { wordWrap = true, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
-            button ??= new GUIStyle(GUI.skin.button) { padding = new RectOffset(2, 2, 1, 1) };
-            field ??= new GUIStyle(GUI.skin.textArea) { wordWrap = true, clipping = TextClipping.Clip, alignment = TextAnchor.UpperLeft };
-            toggle ??= new GUIStyle(GUI.skin.toggle);
-            wrap.fontSize = button.fontSize = field.fontSize = toggle.fontSize = fontSize;
+            if (wrap == null)
+            {
+                wrap = UiKitGui.Label(UiTextRole.Caption, TextAnchor.MiddleLeft, wrap: true);
+                wrap.padding = new RectOffset();
+                button = UiKitGui.Button(compact: true);
+                field = UiKitGui.TextField(TextAnchor.UpperLeft, compact: true);
+                field.wordWrap = true;
+            }
+            wrap.fontSize = button.fontSize = field.fontSize = fontSize;
         }
 
         static float MessageHeight(string message, float width, float lh) =>
@@ -395,7 +420,7 @@ namespace SailingGame.UI
             float w = input.width;
             if (scrolls) { w -= Bar; full = TextHeight(w); }
             var area = new Rect(0f, 0f, w, Mathf.Max(full, input.height));
-            inputScroll = GUI.BeginScrollView(input, inputScroll, area);
+            inputScroll = UiKitGui.BeginVerticalScrollView(input, inputScroll, area);
             GUI.SetNextControlName(MessageControl);
             draft = GUI.TextArea(area, draft, MessageLimit, field);
             if (wantFocus && Event.current.type == EventType.Repaint) { GUI.FocusControl(MessageControl); wantFocus = false; }
@@ -437,20 +462,21 @@ namespace SailingGame.UI
             return HistoryHeight(width, lh) + FooterHeight(width, lh);
         }
 
-        public static void Draw(Rect view, float lh, int fontSize, float a, SnapshotEditor snapshots)
+        public static void Draw(Rect view, float lh, int fontSize, SnapshotEditor snapshots)
         {
             Styles(fontSize);
             float inner = view.width - 18f;
             var history = new Rect(view.x, view.y, view.width, Mathf.Max(0f, view.height - FooterHeight(inner, lh)));
-            scroll = GUI.BeginScrollView(history, scroll, new Rect(0f, 0f, inner, HistoryHeight(inner, lh)));
+            scroll = UiKitGui.BeginVerticalScrollView(history, scroll, new Rect(0f, 0f, inner, HistoryHeight(inner, lh)));
             Color keep = GUI.color;
             float y = 0f, bw = ButtonWidth(lh);
             for (int i = 0; i < result.items.Length; i++)
             {
                 var item = result.items[i];
                 float rh = RowHeight(item, inner, lh);
-                GUI.color = item.state == "ok" ? new Color(0.55f, 1f, 0.55f, a) : item.state == "replan" ? new Color(1f, 0.85f, 0.35f, a)
-                          : item.state == "bad" ? new Color(1f, 0.5f, 0.45f, a) : new Color(1f, 1f, 1f, a);
+                Color state = item.state == "ok" ? UiTheme.Success : item.state == "replan" ? UiTheme.Warning
+                    : item.state == "bad" ? UiTheme.Danger : Color.white;
+                GUI.color = state;
                 string mark = item.state == "ok" ? "ОК" : item.state == "replan" ? "МІНЯЄМО" : item.state == "bad" ? "НЕ ТАК" : "—";
                 if (GUI.Button(new Rect(4f, y + (rh - lh * 1.2f) * 0.5f, bw, lh * 1.2f), mark, button))
                 {
@@ -460,7 +486,7 @@ namespace SailingGame.UI
                 }
                 GUI.Label(new Rect(bw + 12f, y, inner - bw - 12f, rh), $"{i + 1}. {item.text}", wrap);
                 y += rh;
-                GUI.color = new Color(1f, 1f, 1f, a);
+                GUI.color = Color.white;
                 foreach (var control in item.controls)
                 {
                     DrawControl(new Rect(bw + 12f, y, inner - bw - 16f, lh), control);
@@ -471,22 +497,22 @@ namespace SailingGame.UI
             {
                 string message = "› " + MessageText(i);
                 float mh = MessageHeight(message, inner - 4f, lh);
-                GUI.color = new Color(0.8f, 0.9f, 1f, a);
+                GUI.color = UiTheme.DataPlayer;
                 GUI.Label(new Rect(4f, y, inner - 4f, mh), message, wrap);
                 y += mh;
                 string reply = Answer(i + 1);
                 float ah = MessageHeight(reply, inner - 12f, lh);
-                GUI.color = new Color(0.95f, 0.91f, 0.8f, answers.ContainsKey(i + 1) ? a : a * 0.6f);
+                GUI.color = answers.ContainsKey(i + 1) ? Color.white : UiTheme.Muted;
                 GUI.Label(new Rect(12f, y, inner - 12f, ah), reply, wrap);
                 y += ah + 4f;
             }
             GUI.EndScrollView();
 
             float footerX = view.x + 4f;
-            GUI.color = new Color(1f, 1f, 1f, a * 0.6f);
+            GUI.color = UiTheme.Muted;
             GUI.Label(new Rect(footerX, history.yMax + 2f, inner - 4f, lh), saveError.Length > 0 ? saveError : "Enter — надіслати · Shift+Enter — новий рядок", wrap);
             var input = new Rect(footerX, history.yMax + lh + 4f + ShotHeight(lh), inner - 4f, InputHeight(inner, lh));
-            GUI.color = new Color(1f, 1f, 1f, a);
+            GUI.color = Color.white;
             if (attached != null)
             {
                 float th = lh * 4f, tw = Mathf.Min(th * attached.image.width / attached.image.height, inner - 8f - lh * 1.5f);
@@ -527,11 +553,7 @@ namespace SailingGame.UI
             foreach (int option in binding.Choices)
             {
                 string label = option == 0 ? "Auto" : option.ToString();
-                var color = GUI.backgroundColor;
-                if (value == option) GUI.backgroundColor = Color.cyan;
-                bool clicked = pad ? PadNav.Button(row, label, style) : GUI.Button(row, label, style);
-                GUI.backgroundColor = color;
-                if (clicked) value = option;
+                if (UiKitGui.MenuButton(row, label, style, selected: value == option, pad: pad)) value = option;
                 row.x += step;
             }
             return value;
@@ -547,7 +569,7 @@ namespace SailingGame.UI
                 var row = new Rect(x, y + height, width, height);
                 float next = binding.Choices.Length > 0
                     ? DrawChoices(row, binding, current.Value, style, true)
-                    : PadNav.Toggle(row, current > 0, current > 0 ? "Увімкнено" : "Вимкнено", GUI.skin.toggle) ? 1 : 0;
+                    : UiKitGui.Checkbox(row, current > 0, current > 0 ? "Увімкнено" : "Вимкнено") ? 1 : 0;
                 if (next != current)
                 {
                     binding.Apply(next);
@@ -575,7 +597,7 @@ namespace SailingGame.UI
             if (binding.Choices.Length > 0)
                 next = DrawChoices(row, binding, value, button, false);
             else if (isToggle)
-                next = GUI.Toggle(row, value > 0.5f, value > 0.5f ? "Увімкнено" : "Вимкнено", toggle) ? 1f : 0f;
+                next = UiKitGui.Checkbox(row, value > 0.5f, value > 0.5f ? "Увімкнено" : "Вимкнено", pad: false) ? 1f : 0f;
             else
             {
                 const float valueWidth = 44f, nudge = 24f;
@@ -588,7 +610,7 @@ namespace SailingGame.UI
                 if (GUI.Button(new Rect(row.xMax - nudge, row.y, nudge, row.height), "+", button)) by = 1;
                 row.x += nudge + 6f; row.width -= 2f * (nudge + 6f);
                 // Quantize only actual edits, so drawing cannot change an existing value.
-                next = GUI.HorizontalSlider(row, value, min, max);
+                next = UiKitGui.Slider(row, value, min, max, pad: false);
                 if (by != 0) next = value + by / steps;
                 if (next != value) next = Mathf.Clamp(Mathf.Round(next * steps) / steps, min, max);
             }

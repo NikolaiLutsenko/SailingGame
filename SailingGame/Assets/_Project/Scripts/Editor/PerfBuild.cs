@@ -1,5 +1,6 @@
 using System.IO;
 using SailingGame.Core;
+using SailingGame.UI.Toolkit;
 using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
@@ -128,6 +129,7 @@ namespace SailingGame.EditorTools
                 if (!Application.isBatchMode && !UnityEditor.SceneManagement.EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
                     return false;
                 GraphicsTestSceneBuilder.EnsureGameScenes();
+                GraphicsTestSceneBuilder.BuildUiKitScene();
             }
             if (!File.Exists(scenePath))
             {
@@ -202,7 +204,8 @@ namespace SailingGame.EditorTools
             var options = new BuildPlayerOptions
             {
                 scenes = scenePath == GraphicsTestSceneBuilder.GameScenePath
-                    ? GraphicsTestSceneBuilder.GameScenePaths : new[] { scenePath },
+                    ? new[] { scenePath, SailingGame.World.WorldSceneLoader.ScenePath, UiKitGallery.ScenePath }
+                    : new[] { scenePath },
                 locationPathName = Path.Combine(outDir, ExeName),
                 target = BuildTarget.StandaloneWindows64,
                 targetGroup = BuildTargetGroup.Standalone,

@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using SailingGame.AI;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -32,8 +33,7 @@ namespace SailingGame.UI
         Rect box, reopen;
         Vector2 scroll, listScroll;
         string saved = "";
-        GUIStyle title, head, text, small, wrap, button, listOn, listOff, good, bad, even, pending;
-        static readonly Color Back = new Color(0.05f, 0.06f, 0.08f, 0.95f);
+        GUIStyle title, head, text, small, wrap, button, listButton, good, bad, even, pending;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Make()
@@ -44,8 +44,19 @@ namespace SailingGame.UI
             instance = go.AddComponent<BattleSummaryWindow>();
         }
 
-        void OnEnable() => BattleManager.Began += OnBegan;
-        void OnDisable() => BattleManager.Began -= OnBegan;
+        bool ShowsGlass() => open && battle != null && battle.Outcome != 0 && !ShipSelectWindow.IsOpen && !CaptainBuilderWindow.IsOpen;
+
+        void OnEnable()
+        {
+            BattleManager.Began += OnBegan;
+            UiKitGlassBackdrop.Register(ShowsGlass);
+        }
+
+        void OnDisable()
+        {
+            BattleManager.Began -= OnBegan;
+            UiKitGlassBackdrop.Unregister(ShowsGlass);
+        }
 
         void OnBegan(BattleManager.BattleMode m)
         {
@@ -115,23 +126,24 @@ namespace SailingGame.UI
         void Styles()
         {
             if (title != null) return;
-            title = new GUIStyle(GUI.skin.label) { fontSize = 26, fontStyle = FontStyle.Bold };
-            head = new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold };
-            head.normal.textColor = new Color(0.9f, 0.85f, 0.7f);
-            text = new GUIStyle(GUI.skin.label) { fontSize = 13 };
-            text.normal.textColor = new Color(0.88f, 0.88f, 0.88f);
-            small = new GUIStyle(GUI.skin.label) { fontSize = 11, clipping = TextClipping.Clip };
-            small.normal.textColor = new Color(0.62f, 0.62f, 0.6f);
+            title = UiKitGui.Label(UiTextRole.Title);
+            head = UiKitGui.Label(UiTextRole.Heading);
+            text = UiKitGui.Label(UiTextRole.Caption);
+            small = UiKitGui.Label(UiTextRole.Caption, tone: UiTone.Muted);
+            small.fontSize = 11;
+            small.clipping = TextClipping.Clip;
             wrap = new GUIStyle(text) { wordWrap = true, richText = true };
-            button = new GUIStyle(GUI.skin.button) { fontSize = 14 };
-            listOff = new GUIStyle(GUI.skin.button) { fontSize = 14, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, padding = new RectOffset(10, 6, 2, 2) };
-            listOn = new GUIStyle(listOff) { fontStyle = FontStyle.Bold };
-            listOn.normal.background = listOn.hover.background = GUI.skin.button.active.background;
+            button = UiKitGui.Button(compact: true);
+            listButton = UiKitGui.Button(TextAnchor.MiddleLeft, compact: true);
+            listButton.clipping = TextClipping.Clip;
             good = new GUIStyle(text) { fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperRight };
-            good.normal.textColor = new Color(0.45f, 0.9f, 0.45f);
-            bad = new GUIStyle(good); bad.normal.textColor = new Color(1f, 0.45f, 0.4f);
-            even = new GUIStyle(good); even.normal.textColor = new Color(0.75f, 0.75f, 0.75f);
-            pending = new GUIStyle(good) { fontStyle = FontStyle.Italic }; pending.normal.textColor = new Color(0.6f, 0.6f, 0.6f);
+            good.normal.textColor = UiTheme.Success;
+            bad = new GUIStyle(good);
+            bad.normal.textColor = UiTheme.Danger;
+            even = new GUIStyle(good);
+            even.normal.textColor = UiTheme.Text;
+            pending = new GUIStyle(good) { fontStyle = FontStyle.Italic };
+            pending.normal.textColor = UiTheme.Muted;
         }
 
         static string OutcomeUa(int o) => o switch { 1 => "ПЕРЕМОГА", -1 => "ПОРАЗКА", 2 => "ВОРОГ ВТІК", -2 => "ТИ ВТІК", _ => "" };
@@ -158,12 +170,10 @@ namespace SailingGame.UI
             battle.Captained(ais);
             float w = Mathf.Min(1280f, Screen.width - 30f), h = Mathf.Min(800f, Screen.height - 30f);
             box = new Rect((Screen.width - w) / 2f, (Screen.height - h) / 2f, w, h);
-            var back = GUI.color; GUI.color = Back;
-            GUI.DrawTexture(box, Texture2D.whiteTexture);
-            GUI.color = back;
+            UiKitGui.GlassPanel(box);
 
             int outcome = battle.Outcome;
-            title.normal.textColor = outcome == 1 ? new Color(1f, 0.85f, 0.4f) : outcome == -1 ? new Color(1f, 0.45f, 0.35f) : new Color(0.8f, 0.85f, 0.9f);
+            title.normal.textColor = outcome == 1 ? UiTheme.MenuSelectionEdge : outcome == -1 ? UiTheme.Danger : UiTheme.Text;
             if (titleText == null || titleOf != outcome) { titleOf = outcome; titleText = new GUIContent($"{OutcomeUa(outcome)} — підсумок бою"); }
             int labels = battle.LabelsKey;
             if (modeText == null || modeOf != labels) { modeOf = labels; modeText = new GUIContent($"{battle.ModeLabel} · {battle.LevelLabel}"); }
@@ -201,7 +211,7 @@ namespace SailingGame.UI
             float total = (allies > 0 ? ListHead + allies * ListRow : 0f) + (enemies > 0 ? ListHead + enemies * ListRow : 0f);
             bool bar = total > r.height;
             float bw = r.width - (bar ? 18f : 0f);
-            listScroll = GUI.BeginScrollView(r, listScroll, new Rect(0, 0, bw, Mathf.Max(total, r.height - 2)));
+            listScroll = UiKitGui.BeginVerticalScrollView(r, listScroll, new Rect(0, 0, bw, Mathf.Max(total, r.height - 2)));
             int first = PadNav.Count;
             float y = 0f;
             if (rowText.Length < ais.Count)
@@ -225,9 +235,9 @@ namespace SailingGame.UI
                         rowName[i] = captain; rowState[i] = state;
                         rowText[i] = new GUIContent(captain + (state == 1 ? " · здався" : state == 2 ? " · вибув" : ""));
                     }
-                    var st = i == tab ? listOn : listOff;
-                    st.normal.textColor = st.hover.textColor = ally ? new Color(0.6f, 0.9f, 0.6f) : new Color(1f, 0.6f, 0.55f);
-                    if (PadNav.Button(new Rect(0, y, bw, ListRow - 4), rowText[i], st)) { tab = i; scroll = Vector2.zero; }
+                    listButton.normal.textColor = listButton.hover.textColor =
+                        listButton.active.textColor = listButton.focused.textColor = ally ? UiTheme.Success : UiTheme.DataOpponent;
+                    if (UiKitGui.MenuButton(new Rect(0, y, bw, ListRow - 4), rowText[i], listButton, selected: i == tab)) { tab = i; scroll = Vector2.zero; }
                     y += ListRow;
                 }
             }
@@ -265,13 +275,9 @@ namespace SailingGame.UI
             {
                 GUI.Label(new Rect(r.x, y, labelW, row), axisText[i], text);
                 var bar = new Rect(r.x + labelW, y + row * 0.25f, barW, row * 0.5f);
-                var col = GUI.color;
-                GUI.color = new Color(1f, 1f, 1f, 0.12f);
-                GUI.DrawTexture(bar, Texture2D.whiteTexture);
+                UiKitGui.Fill(bar, UiTheme.DataDivider);
                 float v = c.axes[i];
-                GUI.color = Color.Lerp(new Color(0.45f, 0.65f, 0.9f), new Color(0.95f, 0.55f, 0.35f), v);
-                GUI.DrawTexture(new Rect(bar.x, bar.y, bar.width * v, bar.height), Texture2D.whiteTexture);
-                GUI.color = col;
+                UiKitGui.Fill(new Rect(bar.x, bar.y, bar.width * v, bar.height), Color.Lerp(UiTheme.DataPlayer, UiTheme.DataOpponent, v));
                 if (axisValue[i] == null || axisShown[i] != v) { axisShown[i] = v; axisValue[i] = new GUIContent(v.ToString("0.00")); }
                 GUI.Label(new Rect(bar.xMax + 6, y, 40, row), axisValue[i], small);
                 y += row;
@@ -332,7 +338,7 @@ namespace SailingGame.UI
             GUI.Label(new Rect(r.x, r.y + 22, r.width, 18), journalHead, small);
             float total = journalTotal;
             var view = new Rect(r.x, r.y + 44, r.width, r.height - 44);
-            scroll = GUI.BeginScrollView(view, scroll, new Rect(0, 0, r.width - 18, Mathf.Max(total, view.height - 2)));
+            scroll = UiKitGui.BeginVerticalScrollView(view, scroll, new Rect(0, 0, r.width - 18, Mathf.Max(total, view.height - 2)));
             float y = 0f;
             for (int i = 0; i < rows.Count; i++)
             {
@@ -369,7 +375,7 @@ namespace SailingGame.UI
             float by = box.yMax - 48, w0 = box.width;
             if (c != null && !c.saved)
             {
-                if (PadNav.Button(new Rect(box.x + 20, by, 220, 34), HudText.Of("Зберегти цього капітана"), button))
+                if (UiKitGui.MenuButton(new Rect(box.x + 20, by, 220, 34), HudText.Of("Зберегти цього капітана"), button))
                 {
                     var copy = c.Clone();
                     copy.preset = false;
@@ -377,18 +383,18 @@ namespace SailingGame.UI
                 }
                 GUI.Label(new Rect(box.x + 250, by + 8, w0 - 860, 20), HudText.Of(saved), small);
             }
-            if (ReplayRecorder.LastId != null && PadNav.Button(new Rect(box.xMax - 590, by, 200, 34), HudText.Of("Повтор бою"), button))
+            if (ReplayRecorder.LastId != null && UiKitGui.MenuButton(new Rect(box.xMax - 590, by, 200, 34), HudText.Of("Повтор бою"), button))
             {
                 open = false;
                 ReplayPlayer.PlayLast();
             }
-            if (PadNav.Button(new Rect(box.xMax - 380, by, 200, 34), HudText.Of("Новий бій (F4)"), button))
+            if (UiKitGui.MenuButton(new Rect(box.xMax - 380, by, 200, 34), HudText.Of("Новий бій (F4)"), button))
             {
                 open = false;
                 var sel = FindFirstObjectByType<ShipSelectWindow>();
                 if (sel != null) sel.OpenChoice();
             }
-            if (PadNav.Button(new Rect(box.xMax - 170, by, 150, 34), HudText.Of(Core.PadInput.UsingPad ? "Закрити (○)" : "Закрити (Esc)"), button)) open = false;
+            if (UiKitGui.MenuButton(new Rect(box.xMax - 170, by, 150, 34), HudText.Of(Core.PadInput.UsingPad ? "Закрити (○)" : "Закрити (Esc)"), button)) open = false;
         }
     }
 }

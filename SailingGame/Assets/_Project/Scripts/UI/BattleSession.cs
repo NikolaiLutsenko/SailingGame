@@ -1,3 +1,4 @@
+using SailingGame.UI.Toolkit;
 using System;
 using System.Collections;
 using SailingGame.AI;
@@ -124,7 +125,7 @@ namespace SailingGame.UI
             GUI.color = Color.black;
             GUI.DrawTexture(new Rect(0, 0, Screen.width, Screen.height), Texture2D.whiteTexture);
             GUI.color = colour;
-            var style = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontSize = 24 };
+            var style = new GUIStyle(UiKitGui.Label(UiTextRole.Caption)) { alignment = TextAnchor.MiddleCenter, fontSize = 24 };
             GUI.Label(new Rect(0, 0, Screen.width, Screen.height), percent && IslandMap.Instance != null && IslandMap.Instance.NextMap == null && IslandMap.Instance.NextProgress > 0f
                 ? $"{text}\n{IslandMap.Instance.NextProgress * 100f:F0} %" : text, style);
         }

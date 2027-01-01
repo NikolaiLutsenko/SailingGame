@@ -1,3 +1,4 @@
+using SailingGame.UI.Toolkit;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -143,7 +144,7 @@ namespace SailingGame.Core
         void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
             if (!warmingOn || warmed == null) return;
-            style ??= new GUIStyle(GUI.skin.label) { fontSize = Mathf.Max(11, Screen.height / 90), alignment = TextAnchor.UpperRight, normal = { textColor = Color.white } };
+            style ??= new GUIStyle(UiKitGui.Label(UiTextRole.Caption)) { fontSize = Mathf.Max(11, Screen.height / 90), alignment = TextAnchor.UpperRight, normal = { textColor = Color.white } };
             string text = $"Шейдери: {warmed.completedWarmupCount} / {warmed.totalGraphicsStateCount}";
             GUI.Label(new Rect(Screen.width - 412f, 6f, 400f, style.fontSize * 2f), text, style);
         }

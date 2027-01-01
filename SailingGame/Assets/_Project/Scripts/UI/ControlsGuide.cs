@@ -1,3 +1,4 @@
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 
 namespace SailingGame.UI
@@ -212,19 +213,19 @@ namespace SailingGame.UI
         static void Styles()
         {
             if (titleStyle != null) return;
-            titleStyle = new GUIStyle(GUI.skin.label) { fontSize = 16, fontStyle = FontStyle.Bold };
+            titleStyle = new GUIStyle(UiKitGui.Label(UiTextRole.Caption)) { fontSize = 16, fontStyle = FontStyle.Bold };
             titleStyle.normal.textColor = Gold;
             dimTitle = new GUIStyle(titleStyle);
             dimTitle.normal.textColor = new Color(0.68f, 0.68f, 0.66f);
-            keyStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, fontStyle = FontStyle.Bold, wordWrap = true, richText = true };
+            keyStyle = new GUIStyle(UiKitGui.Label(UiTextRole.Caption)) { fontSize = 14, fontStyle = FontStyle.Bold, wordWrap = true, richText = true };
             keyStyle.normal.textColor = new Color(0.98f, 0.9f, 0.7f);
             dimKey = new GUIStyle(keyStyle);
             dimKey.normal.textColor = new Color(0.7f, 0.7f, 0.68f);
-            whatStyle = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true };
+            whatStyle = new GUIStyle(UiKitGui.Label(UiTextRole.Caption)) { fontSize = 14, wordWrap = true };
             whatStyle.normal.textColor = new Color(0.86f, 0.86f, 0.84f);
             dimWhat = new GUIStyle(whatStyle);
             dimWhat.normal.textColor = new Color(0.66f, 0.66f, 0.64f);
-            callout = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true, richText = true };
+            callout = new GUIStyle(UiKitGui.Label(UiTextRole.Caption)) { fontSize = 13, wordWrap = true, richText = true };
             callout.normal.textColor = new Color(0.86f, 0.86f, 0.84f);
         }
 
@@ -362,7 +363,7 @@ namespace SailingGame.UI
         {
             GUI.color = new Color(0.13f, 0.13f, 0.15f);
             GUI.DrawTexture(r, d);
-            if (faceStyle == null) faceStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, padding = new RectOffset() };
+            if (faceStyle == null) faceStyle = new GUIStyle(UiKitGui.Label(UiTextRole.Caption)) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, padding = new RectOffset() };
             faceStyle.fontSize = Mathf.RoundToInt(r.height * (glyph == "✕" ? 0.6f : 0.95f));   // ○ △ □ are small in the font
             faceStyle.normal.textColor = c;
             GUI.color = Color.white;

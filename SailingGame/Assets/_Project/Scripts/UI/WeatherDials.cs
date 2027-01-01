@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using SailingGame.UI.Toolkit;
 using SailingGame.Weather;
 using UnityEngine;
 
@@ -24,25 +25,32 @@ namespace SailingGame.UI
 
         /// <summary>The dials' radius and their centres' (inside the chosen segments' lines); a chosen line's thickness.</summary>
         const float DialR = 84f, CentreR = 39f, Thick = 5f / DialR;
+        internal const float PanelHeight = 340f;
+        const float DescriptionHeight = 58f;
         static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
         GUIStyle head, note, dialLabel, dialGold, dialCenter;
         Texture2D dayRing, disc;
         float ringRise = -1f, ringSet = -1f;
 
-        /// <summary>The styles (inside OnGUI: they need the skin).</summary>
+        /// <summary>The shared typography for the dial captions and descriptions.</summary>
         void Styles()
         {
             if (head != null) return;
-            head = new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
-            head.normal.textColor = new Color(0.9f, 0.85f, 0.7f);
-            note = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = true };
-            note.normal.textColor = new Color(0.65f, 0.65f, 0.62f);
-            dialLabel = new GUIStyle(GUI.skin.label) { fontSize = 13, alignment = TextAnchor.MiddleCenter, wordWrap = false, clipping = TextClipping.Overflow };
-            dialLabel.normal.textColor = new Color(0.85f, 0.85f, 0.85f);
+            head = UiKitGui.Label(UiTextRole.Heading, TextAnchor.MiddleLeft);
+            note = UiKitGui.Label(UiTextRole.Caption, tone: UiTone.Muted, wrap: true);
+            dialLabel = UiKitGui.Label(UiTextRole.Caption, TextAnchor.MiddleCenter);
+            dialLabel.clipping = TextClipping.Overflow;
             dialCenter = new GUIStyle(dialLabel) { fontSize = 14, fontStyle = FontStyle.Bold };
             dialGold = new GUIStyle(dialLabel) { fontStyle = FontStyle.Bold };
             dialGold.normal.textColor = Gold;
             disc = DialArt.Disc();
+        }
+
+        void Description(Rect panel, string description)
+        {
+            float left = panel.x + 14f;
+            float top = panel.yMax - UiTheme.SmallSpace - DescriptionHeight;
+            GUI.Label(new Rect(left, top, panel.width - 28f, DescriptionHeight), description, note);
         }
 
         /// <summary>A segment of a dial: under the mouse lighter, not allowed by the other choices dark.</summary>
@@ -336,7 +344,7 @@ namespace SailingGame.UI
 
             var shown = hoverTime != null ? hoverTime : time;
             string s = shown == null ? "Час доби навмання." : shown.IsNight ? NightName(shown.night) : $"{shown.displayName}: сонце о {SunPosition.Clock(SunPosition.BaseHour(biome, shown))} (сонячний час).";
-            GUI.Label(new Rect(panel.x + 14, panel.yMax - 27, panel.width - 28, 24), centre ? "Тицни — вибрати навмання з дозволених." : s, note);
+            Description(panel, centre ? "Тицни — вибрати навмання з дозволених." : s);
         }
 
         static string NightName(NightLight n) => n switch
@@ -604,7 +612,7 @@ namespace SailingGame.UI
                 : shown != null && !InBiome(shown) ? "У цьому біомі такого вітру не буває."
                 : shown != null && shown.windSpeed.y > BotWind + 0.01f ? "Бот майже не воював при такому вітрі."
                 : "Напрям вітру випадковий.";
-            GUI.Label(new Rect(panel.x + 14, panel.yMax - 62, panel.width - 28, 58), $"{cloudsText} · {precipText}\n{windText}\n{hint}", note);
+            Description(panel, $"{cloudsText} · {precipText}\n{windText}\n{hint}");
         }
 
         // ------------------------------------------------------------------ what goes with what

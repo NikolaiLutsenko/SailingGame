@@ -25,13 +25,12 @@ namespace SailingGame.UI.Toolkit
         static readonly List<Action> late = new List<Action>(32);
         static readonly List<Action> lateAdd = new List<Action>(8), lateRemove = new List<Action>(8);
         static bool ticking, failed;
-        static StyleFontDefinition font;
 
         UIDocument document;
         PanelSettings settings;
 
         /// <summary>The HUD's font: the GUI's own (LegacyRuntime), as an SDF font so shadows and outlines are the text's own.</summary>
-        public static StyleFontDefinition Font => font;
+        public static StyleFontDefinition Font => UiTheme.Font;
 
         /// <summary>The full-screen element of a layer, made with the HUD the first time it is asked for; null under Looks.Off.</summary>
         public static VisualElement Layer(HudLayer layer)
@@ -58,7 +57,7 @@ namespace SailingGame.UI.Toolkit
         static bool Ensure()
         {
             if (instance != null) return !failed;
-            if (SailingGame.Core.Looks.Off || !Application.isPlaying) return false;
+            if (SailingGame.Core.Looks.Off || !Application.isPlaying || UiKitGallery.IsActive) return false;
             var go = new GameObject("HUD (UI Toolkit)");
             DontDestroyOnLoad(go);
             instance = go.AddComponent<HudRoot>();
@@ -91,17 +90,9 @@ namespace SailingGame.UI.Toolkit
             document = gameObject.AddComponent<UIDocument>();
             document.panelSettings = settings;
 
-            // the GUI's own font (its default skin's); GUI.skin itself may not be asked for outside an OnGUI
-            var gui = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
-            FontAsset sdf = gui != null ? FontAsset.CreateFontAsset(gui) : null;
-            if (sdf == null) sdf = FontAsset.CreateFontAsset("Arial", "Regular");
-            font = sdf != null ? new StyleFontDefinition(FontDefinition.FromSDFFont(sdf)) : new StyleFontDefinition(FontDefinition.FromFont(gui));
-            if (sdf != null) sdf.hideFlags = HideFlags.DontSave;
-            Debug.Log($"[HUD] UI Toolkit panel made ({(asset != null ? "from Resources/HudPanel" : "from code")}); font {(sdf != null ? sdf.name + " (SDF)" : gui != null ? gui.name + " (legacy)" : "none")}");
-
             var root = document.rootVisualElement;
             root.pickingMode = PickingMode.Ignore;
-            root.style.unityFontDefinition = font;
+            root.style.unityFontDefinition = Font;
             root.style.color = Color.white;
             for (int i = 0; i < layers.Length; i++)
             {

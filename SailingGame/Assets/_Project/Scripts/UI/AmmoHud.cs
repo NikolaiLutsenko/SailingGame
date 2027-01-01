@@ -7,7 +7,7 @@ namespace SailingGame.UI
 {
     /// <summary>
     /// Shot selector at the bottom centre of the screen: one square per shot type (round, chain, grape) with its icon
-    /// and key number; the selected one is framed in gold. When a side's guns still hold another kind (the new one loads
+    /// and key number; the selected one has the shared white selection frame. When a side's guns still hold another kind (the new one loads
     /// after the next broadside), a dot on that kind's square shows it — on the left corner for port, the right for starboard.
     /// #293: elements of UI Toolkit, written only when the choice or what is loaded changes.
     /// </summary>
@@ -17,9 +17,7 @@ namespace SailingGame.UI
         public float size = 56f;
         public float spacing = 10f;
         public float bottomMargin = 26f;
-        public Color frameColor = new Color(1f, 0.82f, 0.35f, 1f);
-
-        static readonly Color Back = new Color(0f, 0f, 0f, 0.45f), BackSelected = new Color(0.28f, 0.22f, 0.1f, 0.75f);
+        static readonly Color Back = new Color(0f, 0f, 0f, 0.45f);
         static readonly Color LoadedDot = new Color(1f, 0.82f, 0.35f, 1f);
         static readonly string[] Keys = { "1", "2", "3" };
 
@@ -54,7 +52,7 @@ namespace SailingGame.UI
             for (int i = 0; i < squares.Length; i++)
             {
                 var q = new Square();
-                q.box = Ui.Box(root);
+                q.box = Ui.Box(root, Back);
                 q.icon = Ui.Picture(q.box, null);
                 q.portDot = Ui.Box(q.box, LoadedDot);
                 q.starDot = Ui.Box(q.box, LoadedDot);
@@ -83,13 +81,12 @@ namespace SailingGame.UI
                 if (i >= count) continue;
                 bool on = i == selected;
                 q.box.Place(new Rect(x0 + i * (size + spacing), y, size, size));
-                q.box.Fill(on ? BackSelected : Back);
-                q.box.Frame(on ? 2f : 0f, frameColor);
-                // the icon and the rest are placed from the square's outer corner: the frame takes no room
-                float f = on ? 2f : 0f, pad = size * 0.14f;
+                UiKit.SelectionFrame(q.box, on);
+                // The same border is reserved for every slot, so the contents hold still when the selection moves.
+                const float f = UiTheme.BorderWidth;
+                float pad = size * 0.14f;
                 q.icon.Place(new Rect(pad - f, pad - f, size - pad * 2f, size - pad * 2f));
-                q.icon.Picture(HudIcons.Ammo((int)cannons.Ammo(i).kind));
-                q.icon.Tint(new Color(1f, 1f, 1f, on ? 1f : 0.55f));
+                HudIcons.SetVector(q.icon, HudIcons.Ammo((int)cannons.Ammo(i).kind));
 
                 // Still in the guns although another kind is chosen: a dot per side
                 const float d = 7f;
@@ -99,7 +96,7 @@ namespace SailingGame.UI
                 q.starDot.Place(new Rect(size - d - 4f - f, size - d - 4f - f, d, d));
 
                 q.key.Place(new Rect(4f - f, 2f - f, 20f, 18f));
-                q.key.Set(Keys[i], on ? frameColor : new Color(1f, 1f, 1f, 0.75f));
+                q.key.Set(Keys[i], UiTheme.Text);
             }
         }
     }

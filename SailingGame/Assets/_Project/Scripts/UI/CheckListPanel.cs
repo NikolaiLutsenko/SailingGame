@@ -1,3 +1,4 @@
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 
 namespace SailingGame.UI
@@ -18,6 +19,7 @@ namespace SailingGame.UI
         SnapshotEditor snapshots;
         bool open = true;
         float slide = 1f;   // 0 hidden .. 1 in place
+        float buttonHover;
         const float SlideTime = 0.25f;
         GUIStyle text, tab;
 
@@ -42,7 +44,15 @@ namespace SailingGame.UI
 
         void Awake() => snapshots = gameObject.AddComponent<SnapshotEditor>();
 
-        void OnDisable() => panel = buttons = occupied = default;
+        bool ShowsGlass() => slide > 0f && !SnapshotEditor.Busy;
+
+        void OnEnable() => UiKitGlassBackdrop.Register(ShowsGlass);
+
+        void OnDisable()
+        {
+            UiKitGlassBackdrop.Unregister(ShowsGlass);
+            panel = buttons = occupied = default;
+        }
 
         void Update()
         {
@@ -56,8 +66,13 @@ namespace SailingGame.UI
             if (SnapshotEditor.Busy) return;   // not in the frame, nor over its editor
             float k = Screen.height / 1080f;
             float lh = Mathf.Round(20f * Mathf.Max(k, 0.75f));
-            text ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip, padding = new RectOffset(0, 0, 0, 0) };
-            tab ??= new GUIStyle(GUI.skin.button) { padding = new RectOffset(4, 4, 1, 1) };
+            if (text == null)
+            {
+                text = UiKitGui.Label(UiTextRole.Caption, TextAnchor.MiddleLeft);
+                text.padding = new RectOffset();
+                text.clipping = TextClipping.Clip;
+                tab = UiKitGui.Button(compact: true, surface: UiButtonSurface.Glass);
+            }
             text.fontSize = tab.fontSize = Mathf.RoundToInt(lh * 0.58f);
 
             float w = width * k, margin = 12f * k;
@@ -66,8 +81,7 @@ namespace SailingGame.UI
             // The button in the bottom right corner
             float bh = Mathf.Round(lh * 1.3f), bw = 96f * Mathf.Max(k, 0.75f);
             buttons = new Rect(Screen.width - margin - bw, Screen.height - margin - bh, bw, bh);
-            GUI.color = new Color(1f, 1f, 1f, open ? 1f : 0.75f);
-            if (GUI.Button(buttons, "Перевірка", tab))
+            if (UiKitGui.GlassButton(buttons, HudText.Of("Перевірка"), tab, ref buttonHover))
             {
                 open = !open;
                 if (!open) CheckList.Unfocus();
@@ -84,14 +98,10 @@ namespace SailingGame.UI
             // Sliding up from below the screen's edge
             float e01 = 1f - (1f - slide) * (1f - slide) * (1f - slide);   // ease out
             panel = new Rect(rest.x, Mathf.Lerp(Screen.height + 4f, restY, e01), w, h);
-            bool hover = panel.Contains(Event.current.mousePosition);
-            float a = hover ? 1f : 0.9f;
-
-            GUI.color = new Color(0.05f, 0.06f, 0.08f, 0.8f * a);
-            GUI.DrawTexture(panel, HudIcons.White);
-            GUI.color = new Color(1f, 1f, 1f, a);
+            UiKitGui.GlassPanel(panel);
+            GUI.color = Color.white;
             GUI.Label(new Rect(panel.x + 8f, panel.y + 4f, w - 16f, lh), "ПЕРЕВІРИТИ: " + CheckList.Title, text);
-            CheckList.Draw(new Rect(panel.x + 4f, panel.y + 8f + lh, w - 8f, h - 12f - lh), lh, text.fontSize, a, snapshots);
+            CheckList.Draw(new Rect(panel.x + 4f, panel.y + 8f + lh, w - 8f, h - 12f - lh), lh, text.fontSize, snapshots);
             GUI.color = keep;
         }
     }

@@ -1,6 +1,7 @@
 using SailingGame.Combat;
 using SailingGame.Core;
 using SailingGame.Ship;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 
 namespace SailingGame.UI
@@ -246,7 +247,7 @@ namespace SailingGame.UI
         void Label(Vector2 c, int i, bool chosen, bool lit)
         {
             if (labelStyle == null)
-                labelStyle = new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, wordWrap = true };
+                labelStyle = new GUIStyle(UiKitGui.Label(UiTextRole.Caption)) { alignment = TextAnchor.MiddleCenter, fontStyle = FontStyle.Bold, wordWrap = true };
             float k = Scale;
             labelStyle.fontSize = Mathf.RoundToInt(15f * k);
             var slot = (Slot)i;
@@ -254,7 +255,6 @@ namespace SailingGame.UI
             labelStyle.normal.textColor = chosen ? new Color(1f, 0.82f, 0.38f) : !on ? new Color(0.6f, 0.6f, 0.6f, 0.45f)
                                         : lit ? Color.white : new Color(0.82f, 0.82f, 0.8f);
             Vector2 at = c + DialArt.Dir(Centre(i)) * Radius * (Inner + 1f) * 0.5f;
-            GUI.color = on ? Color.white : new Color(1f, 1f, 1f, 0.3f);
             if (slot == Slot.Port || slot == Slot.Starboard)
             {
                 GUI.Label(new Rect(at.x - 50f * k, at.y - 22f * k, 100f * k, 44f * k), slot == Slot.Port ? "◀ Лівий\nборт" : "Правий ▶\nборт", labelStyle);
@@ -270,6 +270,7 @@ namespace SailingGame.UI
                 Slot.Round => "Ядра", Slot.Chain => "Книпелі", Slot.Grape => "Картеч", Slot.Fire => "Пожежа", Slot.Refloat => "З мілини", _ => "Ремонт",
             };
             float h = 30f * k, w = icon != null ? h * icon.width / (float)icon.height : h;
+            GUI.color = on ? Color.white : UiTheme.DisabledText;
             if (icon != null) GUI.DrawTexture(new Rect(at.x - w / 2f, at.y - h / 2f - 8f * k, w, h), icon);
             GUI.color = Color.white;
             GUI.Label(new Rect(at.x - 50f * k, at.y + 8f * k, 100f * k, 20f * k), name, labelStyle);

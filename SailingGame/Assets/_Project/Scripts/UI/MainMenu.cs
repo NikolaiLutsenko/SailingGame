@@ -4,10 +4,12 @@ using SailingGame.AI;
 using SailingGame.CameraControl;
 using SailingGame.Combat;
 using SailingGame.Ship;
+using SailingGame.UI.Toolkit;
 using SailingGame.Weather;
 using SailingGame.World;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
 
 namespace SailingGame.UI
 {
@@ -54,23 +56,19 @@ namespace SailingGame.UI
         bool live, ended;
         string loadingText = "Завантаження…";
 
-        GUIStyle big, item, faint;
-        Texture2D shade;
+        readonly UiKitMainMenu appearance = new UiKitMainMenu();
 
         // the ships' tiles and the card
         const float VeilIn = 0.3f, VeilHold = 0.45f, VeilOut = 0.6f, CardSlide = 0.35f;
         // (the user 2026-12-16: the tiles and the card's text smaller — 92 → 68 px, the card × 0.8)
         const float CardW = 336f, CardScale = 0.8f, TileSize = 68f, TileGap = 8f, Edge = 44f;
-        static readonly Color Dark = new Color(0.01f, 0.015f, 0.025f);
         ShipCard[] cards;
         /// <summary>The ship on the menu's sea (her number in the new battle window's list).</summary>
         int shown = -1;
         bool swapping, cardOpen;
         float veil, cardT;
         float maxTons, maxKnots, maxTurn, maxGuns, maxCrew;
-        GUIStyle tileName, tileText, cardNation, cardName, cardYear, cardLabel, cardValue, cardNote;
         static bool Shots => System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-captureMenu") >= 0;
-        static readonly Color Text = new Color(0.95f, 0.91f, 0.8f), Gold = new Color(1f, 0.8f, 0.36f);
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         static void Decide()
@@ -78,7 +76,7 @@ namespace SailingGame.UI
             Wanted = IsOpen = false;
             instance = null;
             IslandMap.HoldFirstMap = false;
-            if (Application.isBatchMode) return;
+            if (Application.isBatchMode || UiKitGallery.IsRequested) return;
             // the saved battle's map at once, no menu (M11.9) — also a capture run's -slot: no random map made for nothing
             if (QuickStart.Active) { IslandMap.HoldFirstMap = true; return; }
             // the career the game was closed from: the menu is made when it is left for it (#334)
@@ -93,6 +91,17 @@ namespace SailingGame.UI
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         internal static void Create()
         {
+            if (SceneManager.GetActiveScene().path == UiKitGallery.ScenePath) return;
+            if (UiKitGallery.IsRequested)
+            {
+                int scene = SceneUtility.GetBuildIndexByScenePath(UiKitGallery.ScenePath);
+                if (scene >= 0)
+                {
+                    SceneManager.LoadScene(scene, LoadSceneMode.Single);
+                    return;
+                }
+                Debug.LogError("[UI kit] The review scene is missing. Rebuild the game with data.");
+            }
             if (CareerScreen.Booting) CareerScreen.Spawn();
             if (!Wanted || instance != null) return;
             var go = new GameObject("Main Menu");
@@ -123,6 +132,7 @@ namespace SailingGame.UI
 
         void OnDestroy()
         {
+            appearance.Release();
             BattleManager.Began -= OnBattle;
             if (instance == this) instance = null;
         }
@@ -399,66 +409,20 @@ namespace SailingGame.UI
             cardT = Mathf.MoveTowards(cardT, cardOpen ? 1f : 0f, Mathf.Min(Time.unscaledDeltaTime, 0.05f) / CardSlide);
         }
 
-        void Styles()
-        {
-            float u = Screen.height / 1080f;
-            if (big != null && Mathf.Approximately(big.fontSize, Mathf.Round(46f * u))) return;
-            big = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(46f * u), fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
-            big.normal.textColor = Text;
-            big.hover.textColor = Gold;
-            big.active.textColor = Gold;
-            item = new GUIStyle(big) { fontSize = Mathf.RoundToInt(30f * u), fontStyle = FontStyle.Normal };
-            var clear = new Texture2D(1, 1, TextureFormat.RGBA32, false) { hideFlags = HideFlags.HideAndDontSave };
-            clear.SetPixel(0, 0, new Color(0f, 0f, 0f, 0f));
-            clear.Apply();
-            foreach (var st in new[] { big, item })
-                st.normal.background = st.hover.background = st.active.background = st.focused.background = clear;   // (hover colours a label only with a background)
-            faint = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(18f * u), alignment = TextAnchor.LowerRight };
-            faint.normal.textColor = new Color(1f, 1f, 1f, 0.55f);
-            var dim = new Color(1f, 1f, 1f, 0.6f);
-            tileName = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(15f * u), alignment = TextAnchor.MiddleRight };
-            tileName.normal.textColor = Text;
-            tileText = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(11f * u), alignment = TextAnchor.MiddleCenter, wordWrap = true };
-            tileText.normal.textColor = Text;
-            cardNation = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(11.5f * u), alignment = TextAnchor.MiddleLeft };
-            cardNation.normal.textColor = dim;
-            cardName = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(25f * u), fontStyle = FontStyle.Bold, alignment = TextAnchor.UpperLeft, wordWrap = true };
-            cardName.normal.textColor = Text;
-            cardYear = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(16f * u), alignment = TextAnchor.MiddleLeft };
-            cardYear.normal.textColor = Gold;
-            cardLabel = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(14f * u), alignment = TextAnchor.MiddleLeft };
-            cardLabel.normal.textColor = dim;
-            cardValue = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(16f * u), fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleRight };
-            cardValue.normal.textColor = Text;
-            cardNote = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(12.5f * u), alignment = TextAnchor.UpperLeft, wordWrap = true };
-            cardNote.normal.textColor = dim;
-            if (shade == null)
-            {
-                // dark on the left (0.9 over the buttons' half), clear by the panel's right side
-                shade = new Texture2D(256, 1, TextureFormat.RGBA32, false) { wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
-                for (int x = 0; x < 256; x++)
-                {
-                    float t = Mathf.InverseLerp(0.4f, 1f, x / 255f);
-                    shade.SetPixel(x, 0, new Color(0.01f, 0.015f, 0.025f, 0.9f * (1f - Mathf.SmoothStep(0f, 1f, t))));
-                }
-                shade.Apply();
-            }
-        }
-
         void OnGUI()
         {
             using var guiPerf = SailingGame.Core.PerfTimer.Measure("GUI.MainMenu");   // #250: IMGUI is drawn inside the render pipeline
             if (ended) return;
             GUI.depth = -60;   // over the HUD; the new battle window and the settings draw over it
-            Styles();
             float u = Screen.height / 1080f, w = Screen.width, h = Screen.height;
+            appearance.UpdateScale(u);
             if (curtain > 0f && !CareerScreen.IsOpen)   // the GUI is drawn over the career's screen, which has the curtain in its own back
             {
                 var c = GUI.color;
                 GUI.color = new Color(0f, 0f, 0f, curtain);
                 GUI.DrawTexture(new Rect(0, 0, w, h), Texture2D.whiteTexture);
                 GUI.color = new Color(1f, 1f, 1f, curtain);
-                if (!live) GUI.Label(new Rect(0, 0, w - 48f * u, h - 40f * u), loadingText, faint);
+                if (!live) GUI.Label(new Rect(0, 0, w - 48f * u, h - 40f * u), loadingText, appearance.Loading);
                 GUI.color = c;
             }
             if (veil > 0f)   // a ship is being put in another's place
@@ -478,14 +442,14 @@ namespace SailingGame.UI
             }
             if (!menu) return;
 
-            GUI.DrawTexture(new Rect(0, 0, panel, h), shade, ScaleMode.StretchToFill, true);
+            GUI.DrawTexture(new Rect(0, 0, panel, h), appearance.Shade, ScaleMode.StretchToFill, true);
             float x = 72f * u, bw = panel - x;
             PadNav.Layer(PadNav.MainMenuLayer);   // the pad's focus (#155)
-            if (PadNav.Button(new Rect(x, h * 0.2f, bw, 70f * u), "В бій", big)) Fight();
-            if (PadNav.Button(new Rect(x, h * 0.2f + 84f * u, bw, 50f * u), "Кар'єра", item)) CareerScreen.Open();
-            if (PadNav.Button(new Rect(x, h * 0.2f + 142f * u, bw, 50f * u), "Налаштування", item)) SettingsWindow.Open();
-            if (PadNav.Button(new Rect(x, h * 0.2f + 200f * u, bw, 50f * u), "Повтори боїв", item)) ReplayPlayer.OpenList();
-            if (PadNav.Button(new Rect(x, h - 120f * u, bw, 50f * u), "Вихід", item)) Quit();
+            if (PadNav.Button(new Rect(x, h * 0.2f, bw, 70f * u), "В бій", appearance.Primary)) Fight();
+            if (PadNav.Button(new Rect(x, h * 0.2f + 84f * u, bw, 50f * u), "Кар'єра", appearance.Action)) CareerScreen.Open();
+            if (PadNav.Button(new Rect(x, h * 0.2f + 142f * u, bw, 50f * u), "Налаштування", appearance.Action)) SettingsWindow.Open();
+            if (PadNav.Button(new Rect(x, h * 0.2f + 200f * u, bw, 50f * u), "Повтори боїв", appearance.Action)) ReplayPlayer.OpenList();
+            if (PadNav.Button(new Rect(x, h - 120f * u, bw, 50f * u), "Вихід", appearance.Action)) Quit();
             if (cards == null || shown < 0) return;
             Card(u, w, slide);
             Tiles(u, w, h);
@@ -532,19 +496,19 @@ namespace SailingGame.UI
                 x += tile + gap;
                 bool click = Hot(r, out bool hot);
                 bool on = i == shown;
-                Fill(r, new Color(Dark.r, Dark.g, Dark.b, hot ? 0.9f : on ? 0.82f : 0.7f));
+                Fill(r, UiKitMainMenu.TileBackground(hot, on));
                 float inset = Mathf.Round(4f * u);
                 var inner = new Rect(r.x + inset, r.y + inset, r.width - 2f * inset, r.height - 2f * inset);
                 if (cards[i].icon != null)
                 {
                     var back = GUI.color;
-                    GUI.color = new Color(1f, 1f, 1f, on || hot ? 1f : 0.7f);
+                    GUI.color = UiKitMainMenu.TileTint(on || hot);
                     GUI.DrawTexture(inner, cards[i].icon, ScaleMode.ScaleToFit, true);
                     GUI.color = back;
                 }
-                else GUI.Label(inner, cards[i].name, tileText);
-                if (on) Frame(r, Gold, Mathf.Max(2f, Mathf.Round(2f * u)));
-                else Frame(r, new Color(1f, 1f, 1f, hot ? 0.5f : 0.14f), 1f);
+                else GUI.Label(inner, cards[i].name, appearance.TileText);
+                if (on) Frame(r, UiTheme.MenuSelectionEdge, Mathf.Max(2f, Mathf.Round(2f * u)));
+                else Frame(r, UiKitMainMenu.TileBorder(hot), 1f);
                 if (hot) named = i;
                 if (click && !on && !swapping) StartCoroutine(Swap(i));
             }
@@ -552,10 +516,10 @@ namespace SailingGame.UI
             string year = string.IsNullOrEmpty(cards[named].year) ? "" : "  ·  " + cards[named].year;
             var at = new Rect(w - Edge * u - 700f * u, y - 30f * u, 700f * u, 24f * u);
             float off = Mathf.Max(1f, 1.5f * u);
-            tileName.normal.textColor = new Color(0f, 0f, 0f, 0.75f);   // a shadow: the sea behind may be bright
-            GUI.Label(new Rect(at.x + off, at.y + off, at.width, at.height), cards[named].name + year, tileName);
-            tileName.normal.textColor = named == shown ? Text : Gold;
-            GUI.Label(at, cards[named].name + year, tileName);
+            appearance.TileName.normal.textColor = UiKitMainMenu.TitleShadow;   // a shadow: the sea behind may be bright
+            GUI.Label(new Rect(at.x + off, at.y + off, at.width, at.height), cards[named].name + year, appearance.TileName);
+            appearance.TileName.normal.textColor = named == shown ? UiKitMainMenu.Text : UiTheme.MenuSelectionEdge;
+            GUI.Label(at, cards[named].name + year, appearance.TileName);
         }
 
         /// <summary>The tab at the top right (three lines) and, sliding out from the right behind it, the card of the ship on the menu's sea.</summary>
@@ -567,8 +531,8 @@ namespace SailingGame.UI
             float px = Mathf.Round(w - slide * pw);
             var tr = new Rect(px - tab, top, tab, tab);
             bool click = Hot(tr, out bool hot);
-            Fill(tr, new Color(Dark.r, Dark.g, Dark.b, hot ? 0.85f : 0.6f));
-            Color line = hot || cardOpen ? Gold : Text;
+            Fill(tr, UiKitMainMenu.TabBackground(hot));
+            Color line = hot || cardOpen ? UiTheme.MenuSelectionEdge : UiKitMainMenu.Text;
             float lw = 24f * u, lh = Mathf.Max(2f, 3f * u), step = 8f * u;
             for (int j = -1; j <= 1; j++) Fill(new Rect(tr.center.x - lw * 0.5f, tr.center.y + j * step - lh * 0.5f, lw, lh), line);
             if (click) cardOpen = !cardOpen;
@@ -583,37 +547,37 @@ namespace SailingGame.UI
             rows.Add(("Екіпаж", Thousands(c.crew), c.crew / Mathf.Max(maxCrew, 1f)));
 
             float pad = 28f * u, cw = pw - 2f * pad, rowH = 50f * u;
-            float nameH = cardName.CalcHeight(new GUIContent(c.name), cw);
+            float nameH = appearance.CardName.CalcHeight(new GUIContent(c.name), cw);
             bool hasYear = !string.IsNullOrEmpty(c.year), hasNote = !string.IsNullOrEmpty(c.note);
-            float noteH = hasNote ? cardNote.CalcHeight(new GUIContent(c.note), cw) : 0f;
+            float noteH = hasNote ? appearance.CardNote.CalcHeight(new GUIContent(c.note), cw) : 0f;
             float ph = pad + 24f * u + nameH + (hasYear ? 32f * u : 0f) + 24f * u + rows.Count * rowH + (hasNote ? 10f * u + noteH : 0f) + pad;
 
-            Fill(new Rect(px, top, pw, ph), new Color(Dark.r, Dark.g, Dark.b, 0.78f));
-            Fill(new Rect(px, top, Mathf.Max(2f, 2f * u), ph), new Color(Gold.r, Gold.g, Gold.b, 0.85f));
+            Fill(new Rect(px, top, pw, ph), UiKitMainMenu.CardBackground);
+            Fill(new Rect(px, top, Mathf.Max(2f, 2f * u), ph), UiKitMainMenu.CardAccent);
             float x = px + pad, y = top + pad;
-            GUI.Label(new Rect(x, y, cw, 20f * u), (c.nation ?? "").ToUpperInvariant(), cardNation);
+            GUI.Label(new Rect(x, y, cw, 20f * u), (c.nation ?? "").ToUpperInvariant(), appearance.CardNation);
             y += 24f * u;
-            GUI.Label(new Rect(x, y, cw, nameH), c.name, cardName);
+            GUI.Label(new Rect(x, y, cw, nameH), c.name, appearance.CardName);
             y += nameH;
             if (hasYear)
             {
-                GUI.Label(new Rect(x, y + 2f * u, cw, 28f * u), c.year + " рік", cardYear);
+                GUI.Label(new Rect(x, y + 2f * u, cw, 28f * u), c.year + " рік", appearance.CardYear);
                 y += 32f * u;
             }
             y += 12f * u;
-            Fill(new Rect(x, y, cw, Mathf.Max(1f, u)), new Color(Gold.r, Gold.g, Gold.b, 0.35f));
+            Fill(new Rect(x, y, cw, Mathf.Max(1f, u)), UiKitMainMenu.CardDivider);
             y += 12f * u;
             foreach (var (label, value, share) in rows)
             {
                 var r = new Rect(x, y, cw, 30f * u);
-                GUI.Label(r, label, cardLabel);
-                GUI.Label(r, value, cardValue);
+                GUI.Label(r, label, appearance.CardLabel);
+                GUI.Label(r, value, appearance.CardValue);
                 var bar = new Rect(x, y + 34f * u, cw, Mathf.Max(2f, 3f * u));
-                Fill(bar, new Color(1f, 1f, 1f, 0.1f));
-                Fill(new Rect(bar.x, bar.y, bar.width * Mathf.Clamp01(share), bar.height), new Color(Gold.r, Gold.g, Gold.b, 0.85f));
+                Fill(bar, UiKitMainMenu.StatTrack);
+                Fill(new Rect(bar.x, bar.y, bar.width * Mathf.Clamp01(share), bar.height), UiKitMainMenu.CardAccent);
                 y += rowH;
             }
-            if (hasNote) GUI.Label(new Rect(x, y + 10f * u, cw, noteH), c.note, cardNote);
+            if (hasNote) GUI.Label(new Rect(x, y + 10f * u, cw, noteH), c.note, appearance.CardNote);
         }
 
         static string Thousands(float v) =>

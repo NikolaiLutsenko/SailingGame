@@ -157,8 +157,6 @@ namespace SailingGame.UI.Toolkit
             if (i.image != t) i.image = t;
         }
 
-        static Font measureFont;
-
         /// <summary>
         /// The width a text takes at that size, px, with the label's padding (as the GUI's CalcSize): the advances of its
         /// letters in the GUI's own font (the HUD's font is made from it), so it is known at once, before UI Toolkit has
@@ -168,7 +166,7 @@ namespace SailingGame.UI.Toolkit
         public static float TextWidth(string text, int size, bool bold)
         {
             if (string.IsNullOrEmpty(text)) return 4f;
-            measureFont ??= Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            var measureFont = UiTheme.LegacyFont;
             if (measureFont == null) return 4f + text.Length * size * 0.55f;
             var style = bold ? FontStyle.Bold : FontStyle.Normal;
             measureFont.RequestCharactersInTexture(text, size, style);

@@ -8,6 +8,7 @@ using SailingGame.Weather;
 using SailingGame.Wind;
 using SailingGame.World;
 using SailingGame.Core;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -167,14 +168,14 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ layout (unscaled; the whole window scales to fit the screen)
 
-        const float W = 1120f, Pad = 24f, MapW = 340f, LabelW = 180f, RowH = 34f, PanelH = 340f, Gap = 16f;
+        const float W = 1120f, Pad = 24f, MapW = 340f, LabelW = 180f, RowH = 34f, PanelH = WeatherDials.PanelHeight, Gap = 16f;
         const float DialR = 84f, CenterR = 0.56f;
-        static readonly Color Back = new Color(0.06f, 0.07f, 0.09f, 0.97f);
-        static readonly Color PanelBack = new Color(0.10f, 0.11f, 0.14f, 1f);
-        static readonly Color Gold = new Color(1f, 0.82f, 0.38f);
+        static readonly Color Back = UiTheme.Window;
+        static readonly Color PanelBack = UiTheme.Hud;
+        static readonly Color Gold = UiTheme.Accent;
 
-        GUIStyle title, head, sub, text, note, noteLine, noteGold, noteCenter, button, chosen, go, small, smallChosen, dialLabel, dialGold, dialCenter, dialCenterGold,
-            dialLeft, field, rowButton, rowChosen, popupRow, popupRowOn, popupRowNote, textCenter, headCenter;
+        GUIStyle title, head, sub, text, note, noteLine, noteGold, noteCenter, button, go, small, dialLabel, dialGold, dialCenter, dialCenterGold,
+            dialLeft, field, seedField, rowButton, popupRow, popupRowNote, textCenter, headCenter;
 
         // ------------------------------------------------------------------ drop-downs
 
@@ -246,6 +247,7 @@ namespace SailingGame.UI
         void OnDisable()
         {
             if (IsOpen) Close();
+            UiKitGlassBackdrop.Unregister(ShowsGlass);
         }
 
         /// <summary>Back to the ship choice (the game menu's "new battle"): the current battle goes on until a new one starts.</summary>
@@ -813,34 +815,27 @@ namespace SailingGame.UI
         void Styles()
         {
             if (title != null) return;
-            title = new GUIStyle(GUI.skin.label) { fontSize = 26, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            title.normal.textColor = new Color(0.95f, 0.9f, 0.78f);
-            head = new GUIStyle(GUI.skin.label) { fontSize = 18, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft };
-            head.normal.textColor = new Color(0.9f, 0.85f, 0.7f);
-            text = new GUIStyle(GUI.skin.label) { fontSize = 15, wordWrap = true };
-            text.normal.textColor = new Color(0.85f, 0.85f, 0.85f);
-            sub = new GUIStyle(GUI.skin.label) { fontSize = 14, fontStyle = FontStyle.Bold };
-            sub.normal.textColor = new Color(0.9f, 0.85f, 0.7f);
-            note = new GUIStyle(text) { fontSize = 13 };
-            note.normal.textColor = new Color(0.65f, 0.65f, 0.62f);
+            title = UiKitGui.Label(UiTextRole.Title, TextAnchor.MiddleCenter);
+            head = UiKitGui.Label(UiTextRole.Heading, TextAnchor.MiddleLeft);
+            text = UiKitGui.Label(UiTextRole.Body, wrap: true);
+            sub = UiKitGui.Label(UiTextRole.Caption, TextAnchor.MiddleCenter);
+            sub.fontStyle = FontStyle.Bold;
+            note = UiKitGui.Label(UiTextRole.Caption, tone: UiTone.Muted, wrap: true);
             noteLine = new GUIStyle(note) { wordWrap = false, clipping = TextClipping.Clip };
-            button = new GUIStyle(GUI.skin.button) { fontSize = 16, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(12, 8, 6, 6) };
-            chosen = new GUIStyle(button) { fontStyle = FontStyle.Bold };
-            chosen.normal.textColor = chosen.hover.textColor = Gold;
-            chosen.normal.background = chosen.hover.background = Tex(new Color(0.32f, 0.24f, 0.1f, 1f));
-            go = new GUIStyle(GUI.skin.button) { fontSize = 22, fontStyle = FontStyle.Bold };
-            small = new GUIStyle(button) { fontSize = 14, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(4, 4, 2, 2) };
-            smallChosen = new GUIStyle(chosen) { fontSize = 14, alignment = TextAnchor.MiddleCenter, padding = new RectOffset(4, 4, 2, 2) };
-            dialLabel = new GUIStyle(GUI.skin.label) { fontSize = 13, alignment = TextAnchor.MiddleCenter, wordWrap = false, clipping = TextClipping.Overflow };
-            dialLabel.normal.textColor = new Color(0.85f, 0.85f, 0.85f);
+            button = UiKitGui.Button(alignment: TextAnchor.MiddleLeft);
+            go = UiKitGui.Button();
+            go.fontSize = UiTheme.FontSize(UiTextRole.Heading);
+            go.fontStyle = FontStyle.Bold;
+            small = UiKitGui.Button(compact: true);
+            dialLabel = UiKitGui.Label(UiTextRole.Caption, TextAnchor.MiddleCenter);
+            dialLabel.clipping = TextClipping.Overflow;
             dialCenter = new GUIStyle(dialLabel) { fontSize = 14, fontStyle = FontStyle.Bold };
-            field = new GUIStyle(GUI.skin.textField) { fontSize = 16, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(8, 8, 4, 4) };
+            field = UiKitGui.TextField();
+            seedField = UiKitGui.TextField(TextAnchor.MiddleCenter);
             rowButton = new GUIStyle(button) { fontSize = 14, clipping = TextClipping.Clip, wordWrap = false, padding = new RectOffset(10, 26, 4, 4) };
-            rowChosen = new GUIStyle(chosen) { fontSize = 14, clipping = TextClipping.Clip, wordWrap = false, padding = new RectOffset(10, 26, 4, 4) };
-            popupRow = new GUIStyle(GUI.skin.label) { fontSize = 16, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(12, 8, 0, 0), clipping = TextClipping.Clip, wordWrap = false };
-            popupRow.normal.textColor = new Color(0.9f, 0.9f, 0.9f);
-            popupRowOn = new GUIStyle(popupRow) { fontStyle = FontStyle.Bold };
-            popupRowOn.normal.textColor = Gold;
+            popupRow = UiKitGui.Label(UiTextRole.Body, TextAnchor.MiddleLeft);
+            popupRow.padding = new RectOffset(12, 8, 0, 0);
+            popupRow.clipping = TextClipping.Clip;
             popupRowNote = new GUIStyle(noteLine) { alignment = TextAnchor.MiddleLeft };
             noteGold = new GUIStyle(noteLine) { fontStyle = FontStyle.Bold };
             noteGold.normal.textColor = Gold;
@@ -855,19 +850,7 @@ namespace SailingGame.UI
             disc = DialArt.Disc();
         }
 
-        static Texture2D Tex(Color c)
-        {
-            var t = new Texture2D(1, 1) { hideFlags = HideFlags.HideAndDontSave };
-            t.SetPixel(0, 0, c); t.Apply();
-            return t;
-        }
-
-        static void Fill(Rect r, Color c)
-        {
-            var back = GUI.color; GUI.color = c;
-            GUI.DrawTexture(r, Texture2D.whiteTexture);
-            GUI.color = back;
-        }
+        static void Fill(Rect r, Color c) => UiKitGui.Fill(r, c);
 
         void Dot(Vector2 at, float radius, Color c)
         {
@@ -976,9 +959,9 @@ namespace SailingGame.UI
                 listScroll += ev.delta.y * 14f;
                 ev.Use();
             }
-            if (scrolls) listScroll = GUI.VerticalScrollbar(new Rect(area.xMax - 14f, area.y, 14f, area.height), listScroll, area.height, 0f, contentH);
+            if (scrolls) listScroll = UiKitGui.Scrollbar(area, listScroll, contentH);
             listScroll = Mathf.Clamp(listScroll, 0f, Mathf.Max(0f, contentH - area.height));
-            float w = area.width - (scrolls ? 20f : 0f);
+            float w = area.width - (scrolls ? UiTheme.ScrollbarWidth + 6f : 0f);
             sidesAt = area.position;
             sidesH = area.height;
             GUI.BeginGroup(new Rect(area.x, area.y, w, area.height));
@@ -1016,7 +999,7 @@ namespace SailingGame.UI
             bool was = GUI.enabled;
             GUI.enabled = was && side.Count < MaxTeam;
             var add = new Rect(r.xMax - 140f, r.y, 140f, r.height);
-            if (PadNav.Button(add, "+  Додати", small))
+            if (UiKitGui.MenuButton(add, "+  Додати", small))
             {
                 // another bot: the type and level of the side's last ship, a random captain
                 var last = side[side.Count - 1];
@@ -1058,16 +1041,8 @@ namespace SailingGame.UI
         /// <summary>A button with a dustbin drawn on it (the user, #214: an icon, not a cross).</summary>
         bool BinButton(Rect r)
         {
-            bool hit = PadNav.Button(r, GUIContent.none, small);
+            bool hit = UiKitGui.DeleteButton(r, small);
             Seen(r);
-            var c = new Color(0.95f, 0.62f, 0.55f, GUI.enabled ? 1f : 0.4f);
-            float cx = Mathf.Round(r.center.x), y = Mathf.Round(r.y);
-            Fill(new Rect(cx - 3f, y + 7f, 6f, 2f), c);      // the handle
-            Fill(new Rect(cx - 8f, y + 9f, 16f, 2f), c);     // the lid
-            Fill(new Rect(cx - 6f, y + 13f, 2f, 14f), c);    // the can
-            Fill(new Rect(cx + 4f, y + 13f, 2f, 14f), c);
-            Fill(new Rect(cx - 6f, y + 25f, 12f, 2f), c);
-            Fill(new Rect(cx - 1f, y + 14f, 2f, 9f), c);     // its ribs
             return hit;
         }
 
@@ -1077,7 +1052,7 @@ namespace SailingGame.UI
         void DropButton(Rect r, Drop which, int t, int i, string label)
         {
             bool on = drop == which && dropTeam == t && dropRow == i;
-            if (PadNav.Button(r, label, on ? rowChosen : rowButton))
+            if (UiKitGui.MenuButton(r, label, rowButton, selected: on))
             {
                 on = !on;
                 drop = on ? which : Drop.None;
@@ -1180,14 +1155,13 @@ namespace SailingGame.UI
             float py = under.yMax + 2f + h <= winH - 6f ? under.yMax + 2f : Mathf.Max(6f, under.y - 2f - h);
             popupRect = new Rect(px, py, pw, h);
             popupScroll = Mathf.Clamp(popupScroll, 0f, Mathf.Max(0f, rows.Count * PopupRowH - h));
-            Fill(new Rect(popupRect.x - 1, popupRect.y - 1, popupRect.width + 2, popupRect.height + 2), new Color(0.55f, 0.48f, 0.32f, 1f));
-            Fill(popupRect, new Color(0.13f, 0.14f, 0.17f, 1f));
+            UiKitGui.Popup(popupRect);
             PadNav.Layer(PadNav.ShipSelectList);   // the pad (#155): the open list takes the focus; ✕ picks a row
             GUI.BeginGroup(popupRect);
             var mouse = Event.current.mousePosition;
-            // the name column as wide as the longest name (bold, as the chosen row is drawn), the rest for the note
+            // The name column fits the longest name, with the rest of the row for the note.
             float nameW = 0f;
-            foreach (var row in rows) nameW = Mathf.Max(nameW, popupRowOn.CalcSize(new GUIContent(row.name)).x);
+            foreach (var row in rows) nameW = Mathf.Max(nameW, popupRow.CalcSize(new GUIContent(row.name)).x);
             nameW = Mathf.Min(nameW + 8f, drop == Drop.Ship || drop == Drop.Captain ? popupRect.width * 0.6f : popupRect.width);
             System.Action picked = null;
             for (int i = 0; i < rows.Count; i++)
@@ -1199,20 +1173,15 @@ namespace SailingGame.UI
                     // the focused row in view, and lit as under the mouse
                     if (r.y < 0) popupScroll = i * PopupRowH;
                     else if (r.yMax > h) popupScroll = (i + 1) * PopupRowH - h;
-                    if (!rows[i].on) Fill(r, new Color(0.22f, 0.23f, 0.27f, 1f));
                 }
                 if (r.yMax < 0 || r.y > h) continue;
-                if (rows[i].on) Fill(r, new Color(0.32f, 0.24f, 0.1f, 1f));
-                else if (r.Contains(mouse)) Fill(r, new Color(0.22f, 0.23f, 0.27f, 1f));
-                GUI.Label(new Rect(r.x, r.y, nameW, r.height), rows[i].name, rows[i].on ? popupRowOn : popupRow);
+                if (PadNav.LastFocused || r.Contains(mouse)) Fill(r, UiTheme.Hover);
+                if (rows[i].on) UiKitGui.SelectionFrame(r);
+                GUI.Label(new Rect(r.x, r.y, nameW, r.height), rows[i].name, popupRow);
                 GUI.Label(new Rect(r.x + nameW + 8, r.y, r.width - nameW - 16, r.height), rows[i].extra, popupRowNote);
             }
             GUI.EndGroup();
-            if (rows.Count * PopupRowH > h)   // a scroll hint on the right
-            {
-                float bar = h * h / (rows.Count * PopupRowH), at = popupScroll / (rows.Count * PopupRowH) * h;
-                Fill(new Rect(popupRect.xMax - 5, popupRect.y + at, 3, bar), new Color(1f, 1f, 1f, 0.3f));
-            }
+            UiKitGui.ScrollHint(popupRect, popupScroll, rows.Count * PopupRowH);
             if (picked != null)
             {
                 drop = Drop.None;
@@ -1237,7 +1206,6 @@ namespace SailingGame.UI
 
         void MapPanel(Rect r)
         {
-            GUI.Label(new Rect(r.x, r.y, r.width, 28), "Мапа бою", head);
             var img = new Rect(r.x, r.y + 32, r.width, r.width);
             var islands = IslandMap.Instance;
             if (islands == null)
@@ -1252,12 +1220,16 @@ namespace SailingGame.UI
             var wdb = WeatherSystem.Instance != null ? WeatherSystem.Instance.database : null;
             if (wdb != null && wdb.biomes.Length > 1)
             {
-                const float bw = 92f;
-                float bx = r.xMax - wdb.biomes.Length * (bw + 4f) + 4f;
+                int buttonCount = 0;
+                foreach (var b in wdb.biomes)
+                    if (b != null) buttonCount++;
+                float gap = UiTheme.SmallSpace;
+                float bw = (r.width - gap * Mathf.Max(0, buttonCount - 1)) / Mathf.Max(1, buttonCount);
+                float bx = r.x;
                 foreach (var b in wdb.biomes)
                 {
                     if (b == null) continue;
-                    if (PadNav.Button(new Rect(bx, r.y, bw, 28f), BiomeName(b), b == wdb.Biome ? smallChosen : small) && b != wdb.Biome)
+                    if (UiKitGui.MenuButton(new Rect(bx, r.y, bw, UiTheme.CompactControlHeight), BiomeName(b), small, selected: b == wdb.Biome) && b != wdb.Biome)
                     {
                         GUI.FocusControl(null);
                         wdb.chosenBiome = b;
@@ -1265,14 +1237,14 @@ namespace SailingGame.UI
                         CommitSeed();
                         islands.ChooseNextBiome(b.openSea, IsNorth(b));
                     }
-                    bx += bw + 4f;
+                    bx += bw + gap;
                 }
             }
 
             if (dropFocus && Event.current.type == EventType.Repaint) { GUI.FocusControl(null); dropFocus = false; }
             float y = img.yMax + 10;
             const float mapsW = SeedButtonW;
-            if (PadNav.Button(new Rect(r.xMax - mapsW, y, mapsW, 32), "Мапи", mapsOpen ? smallChosen : small)) ToggleMaps();
+            if (UiKitGui.MenuButton(new Rect(r.xMax - mapsW, y, mapsW, 32), "Мапи", small, selected: mapsOpen)) ToggleMaps();
             if (mapsOpen) MapList(img, islands);
             if (mapsOpen) MapDefault(new Rect(r.x, y + 40f, r.width, 30f));   // not else: a map picked just now closes the list
             if (islands.NextOpenSea)
@@ -1314,7 +1286,8 @@ namespace SailingGame.UI
         /// <summary>The map of the next battle, or how far it is made (over its kept picture, if it is one of the last maps).</summary>
         void BigMap(Rect img, IslandMap islands, bool ready, MapHistory.Entry known)
         {
-            Fill(new Rect(img.x - 1, img.y - 1, img.width + 2, img.height + 2), new Color(0.55f, 0.48f, 0.32f, 1f));
+            const float edge = UiTheme.BorderWidth;
+            UiKitGui.Frame(new Rect(img.x - edge, img.y - edge, img.width + 2f * edge, img.height + 2f * edge), UiTheme.Border);
             var kept = !ready && !islands.NextFailed && known != null && !known.Stale ? MapPicture(known.Key) : null;
             if (kept != null)
             {
@@ -1361,7 +1334,7 @@ namespace SailingGame.UI
             // the seed: type or paste someone's seed; the dice — a new random map; copy — to share it
             GUI.Label(new Rect(r.x, y, 40, 32), "Seed", sub);
             GUI.SetNextControlName("seed");
-            string typed = GUI.TextField(new Rect(r.x + 40, y, SeedFieldEnd - 40, 32), seedText, 11, field);
+            string typed = GUI.TextField(new Rect(r.x + 40, y, SeedFieldEnd - 40, 32), seedText, 11, seedField);
             if (typed != seedText)
             {
                 var clean = new System.Text.StringBuilder();
@@ -1377,14 +1350,14 @@ namespace SailingGame.UI
                 commitSeedNow = false;
                 CommitSeed();
             }
-            if (PadNav.Button(new Rect(r.x + SeedFieldEnd + 6, y, SeedButtonW, 32), "Нова", small))
+            if (UiKitGui.MenuButton(new Rect(r.x + SeedFieldEnd + 6, y, SeedButtonW, 32), "Нова", small))
             {
                 GUI.FocusControl(null);
                 seedDirty = false;
                 if (mapsOpen) CloseMaps();
                 islands.SetNextSeed(0);
             }
-            if (PadNav.Button(new Rect(r.x + SeedFieldEnd + 12 + SeedButtonW, y, SeedButtonW, 32), "Копія", small))
+            if (UiKitGui.MenuButton(new Rect(r.x + SeedFieldEnd + 12 + SeedButtonW, y, SeedButtonW, 32), "Копія", small))
                 GUIUtility.systemCopyBuffer = islands.NextSeed.ToString();
             if (mapsOpen) return;   // the list's own row is there
             y += 38;
@@ -1420,10 +1393,10 @@ namespace SailingGame.UI
             float bw = (panel.width - 28 - 8) / 2f;
             bool was = GUI.enabled;
             GUI.enabled = was && !drill;
-            if (PadNav.Button(new Rect(panel.x + 14, panel.y + 40, bw, 34), "Команди окремо", !mixed ? smallChosen : small)) mixed = false;
-            if (PadNav.Button(new Rect(panel.x + 14 + bw + 8, panel.y + 40, bw, 34), "Усі впереміш", mixed ? smallChosen : small)) mixed = true;
+            if (UiKitGui.MenuButton(new Rect(panel.x + 14, panel.y + 40, bw, 34), "Команди окремо", small, selected: !mixed)) mixed = false;
+            if (UiKitGui.MenuButton(new Rect(panel.x + 14 + bw + 8, panel.y + 40, bw, 34), "Усі впереміш", small, selected: mixed)) mixed = true;
             GUI.enabled = was && teams[0][0].human;
-            if (PadNav.Button(new Rect(panel.x + 14, panel.y + 80, panel.width - 28, 34), "Стрільби", drill ? smallChosen : small)) practice = !drill;
+            if (UiKitGui.MenuButton(new Rect(panel.x + 14, panel.y + 80, panel.width - 28, 34), "Стрільби", small, selected: drill)) practice = !drill;
             GUI.enabled = was;
             string modeNote = drill ? "Союзники ліворуч, вороги праворуч під усіма вітрилами. Крок між кораблями 100 м, ближче ті, хто вище в списку."
                 : mixed ? "Кораблі розкидані навколо тебе й одразу йдуть під вітрилами."
@@ -1433,14 +1406,14 @@ namespace SailingGame.UI
             GUI.Label(new Rect(panel.x + 14, panel.y + 122, panel.width - 28, 60), modeNote, note);
 
             GUI.enabled = was && teams[0][0].human;
-            if (PadNav.Button(new Rect(panel.x + 14, panel.yMax - 148, bw, 34), "Аркадний", arcadeSailing ? smallChosen : small)) arcadeSailing = true;
-            if (PadNav.Button(new Rect(panel.x + 14 + bw + 8, panel.yMax - 148, bw, 34), "Симуляторний", !arcadeSailing ? smallChosen : small)) arcadeSailing = false;
+            if (UiKitGui.MenuButton(new Rect(panel.x + 14, panel.yMax - 148, bw, 34), "Аркадний", small, selected: arcadeSailing)) arcadeSailing = true;
+            if (UiKitGui.MenuButton(new Rect(panel.x + 14 + bw + 8, panel.yMax - 148, bw, 34), "Симуляторний", small, selected: !arcadeSailing)) arcadeSailing = false;
             GUI.enabled = was;
 
             bool ready = MapReady && !seedDirty;
             was = GUI.enabled;
             GUI.enabled = ready;
-            if (PadNav.Button(new Rect(panel.x + 14, panel.yMax - 106, panel.width - 28, 56), ready ? "В бій!" : "Мапа малюється…", go) && ready) Apply();
+            if (UiKitGui.MenuButton(new Rect(panel.x + 14, panel.yMax - 106, panel.width - 28, 56), ready ? "В бій!" : "Мапа малюється…", go) && ready) Apply();
             GUI.enabled = was;
             GUI.Label(new Rect(panel.x + 14, panel.yMax - 44, panel.width - 28, 40),
                 PadInput.UsingPad
@@ -1451,11 +1424,16 @@ namespace SailingGame.UI
 
         // ------------------------------------------------------------------ the window
 
+        static bool ChoiceVisible => IsOpen && !CaptainBuilderWindow.IsOpen && !SettingsWindow.IsOpen;
+        static bool ShowsGlass() => ChoiceVisible;
+
         void Awake() => SailingGame.Core.GuiPainter.Add(this, () => IsOpen, DrawGui);
+
+        void OnEnable() => UiKitGlassBackdrop.Register(ShowsGlass);
 
         void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
-            if (!IsOpen || CaptainBuilderWindow.IsOpen || SettingsWindow.IsOpen) return;
+            if (!ChoiceVisible) return;
             using var perf = SailingGame.Core.PerfTimer.Measure("ShipSelect.OnGUI");
             Styles();
             GUI.depth = -100;
@@ -1476,9 +1454,9 @@ namespace SailingGame.UI
             PadNav.Layer(PadNav.ShipSelectLayer);   // the pad's focus (#155); the seed field stays the keyboard's
 
             var box = new Rect(0, 0, W, H);
-            Fill(box, Back);
+            UiKitGui.GlassPanel(box);
             GUI.Label(new Rect(0, 14, W, 36), "Новий бій", title);
-            if (!chosenOnce && MainMenu.CanReturn && PadNav.Button(new Rect(Pad, 14f, 170f, 34f), "← Головне меню", small))
+            if (!chosenOnce && MainMenu.CanReturn && UiKitGui.MenuButton(new Rect(Pad, 14f, 170f, 34f), "← Головне меню", small))
             {
                 drop = Drop.None;
                 GUI.FocusControl(null);
@@ -1486,7 +1464,7 @@ namespace SailingGame.UI
                 GUI.matrix = oldMatrix;
                 return;
             }
-            if (PadNav.Button(new Rect(W - Pad - 140f, 14f, 140f, 34f), "Налаштування", small))
+            if (UiKitGui.MenuButton(new Rect(W - Pad - 140f, 14f, 140f, 34f), "Налаштування", small))
             {
                 drop = Drop.None;
                 GUI.FocusControl(null);
@@ -1505,7 +1483,7 @@ namespace SailingGame.UI
             var p1 = new Rect(Pad, py, pw, PanelH);
             var p2 = new Rect(Pad + pw + Gap, py, pw, PanelH);
             var p3 = new Rect(Pad + 2 * (pw + Gap), py, pw, PanelH);
-            Fill(p1, PanelBack); Fill(p2, PanelBack); Fill(p3, PanelBack);
+            UiKitGui.Panel(p1); UiKitGui.Panel(p2); UiKitGui.Panel(p3);
             dials.TimeDial(p1, db);
             dials.WeatherDial(p2, db);
             BattlePanel(p3);

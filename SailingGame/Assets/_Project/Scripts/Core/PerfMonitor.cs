@@ -1,3 +1,4 @@
+using SailingGame.UI.Toolkit;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -340,15 +341,18 @@ namespace SailingGame.Core
 
         void Awake() => SailingGame.Core.GuiPainter.Add(this, () => show, DrawGui);
 
+        GUIStyle diagnosticsStyle;
+
         void DrawGui()   // OnGUI, only while there is something to draw (#250)
         {
             if (!show) return;
-            var style = new GUIStyle(GUI.skin.box);
-            style.alignment = TextAnchor.UpperLeft;
-            style.fontSize = 13;
+            diagnosticsStyle ??= UiKitGui.Label(UiTextRole.Caption);
             string text = string.IsNullOrEmpty(hudText) ? "Performance: collecting..." : hudText;
-            var size = style.CalcSize(new GUIContent(text));
-            GUI.Box(new Rect(Screen.width - size.x - 12f, Mathf.Max(54f, SailingGame.UI.BattleMinimap.Bottom + 6f, SailingGame.UI.BattleSpeed.ButtonsBottom + 6f), size.x + 4f, size.y + 4f), text, style);   // under the menu button and the minimap
+            var size = diagnosticsStyle.CalcSize(new GUIContent(text));
+            float top = Mathf.Max(54f, SailingGame.UI.BattleMinimap.Bottom + 6f, SailingGame.UI.BattleSpeed.ButtonsBottom + 6f);
+            var box = new Rect(Screen.width - size.x - 12f, top, size.x + 4f, size.y + 4f);
+            UiKitGui.HudPanel(box);
+            GUI.Label(new Rect(box.x + 2f, box.y + 2f, size.x, size.y), text, diagnosticsStyle);
         }
     }
 }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using SailingGame.AI;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 
 namespace SailingGame.UI
@@ -28,7 +29,7 @@ namespace SailingGame.UI
         float nextPoll;
         Vector2 scroll;
         bool toEnd;
-        GUIStyle mine, his, field, time;
+        GUIStyle mine, his, field, time, placeholder, sendError;
 
         public bool Typing { get; private set; }
         public bool WantFocus;
@@ -114,19 +115,22 @@ namespace SailingGame.UI
             seek = -1f;
             if (mine == null)
             {
-                mine = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true };
-                mine.normal.textColor = new Color(0.75f, 0.88f, 1f);
-                his = new GUIStyle(mine);
-                his.normal.textColor = new Color(0.95f, 0.91f, 0.8f);
-                time = new GUIStyle(GUI.skin.button) { fontSize = 12, padding = new RectOffset(2, 2, 1, 1) };
-                field = new GUIStyle(GUI.skin.textField) { fontSize = 14, alignment = TextAnchor.MiddleLeft };
+                his = UiKitGui.Label(UiTextRole.Body, wrap: true);
+                his.fontSize = UiTheme.CompactControlFontSize;
+                mine = new GUIStyle(his);
+                mine.normal.textColor = UiTheme.DataPlayer;
+                time = UiKitGui.Button(compact: true);
+                time.fontSize = UiTheme.FontSize(UiTextRole.Caption);
+                field = UiKitGui.TextField(compact: true);
+                placeholder = UiKitGui.Label(UiTextRole.Caption, TextAnchor.MiddleLeft, UiTone.Muted);
+                sendError = UiKitGui.Label(UiTextRole.Caption, TextAnchor.MiddleLeft, UiTone.Danger);
             }
             const float timeW = 46f;
             var view = new Rect(r.x, r.y, r.width, r.height - 34f);
             float w = r.width - 20f, total = 0f;
             foreach (var q in asked) total += mine.CalcHeight(new GUIContent(q.text), w - timeW - 6f) + his.CalcHeight(new GUIContent(Answer(q)), w - 12f) + 10f;
             if (toEnd) { scroll.y = total; toEnd = false; }
-            scroll = GUI.BeginScrollView(view, scroll, new Rect(0f, 0f, w, Mathf.Max(total, 10f)));
+            scroll = UiKitGui.BeginVerticalScrollView(view, scroll, new Rect(0f, 0f, w, Mathf.Max(total, 10f)));
             float y = 0f;
             foreach (var q in asked)
             {
@@ -159,7 +163,11 @@ namespace SailingGame.UI
             if (WantFocus && e.type == EventType.Repaint) { GUI.FocusControl(Control); WantFocus = false; }
             Typing = GUI.GetNameOfFocusedControl() == Control && GUIUtility.keyboardControl != 0;
             if (draft.Length == 0 && !Typing)
-                GUI.Label(new Rect(line.x + 8f, line.y + 4f, line.width - 8f, 22f), error.Length > 0 ? error : $"Питання на {Clock(clock)} (Enter)", his);
+            {
+                bool hasError = error.Length > 0;
+                GUI.Label(new Rect(line.x + 2f, line.y, line.width - 4f, line.height),
+                    hasError ? error : $"Питання на {Clock(clock)} (Enter)", hasError ? sendError : placeholder);
+            }
             return sent;
         }
     }

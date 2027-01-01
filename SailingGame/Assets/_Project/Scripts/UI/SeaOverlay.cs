@@ -1,6 +1,7 @@
 using SailingGame.AI;
 using SailingGame.Ocean;
 using SailingGame.Ship;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 
 namespace SailingGame.UI
@@ -16,8 +17,7 @@ namespace SailingGame.UI
         public static SeaOverlay Instance { get; private set; }
 
         const float Lh = 22f, LabelW = 120f, ValueW = 110f;
-        static readonly Color Gold = new Color(1f, 0.85f, 0.45f),
-                              Dim = new Color(0.55f, 0.6f, 0.66f);
+        static readonly Color Gold = UiTheme.MenuSelectionEdge, Dim = UiTheme.Muted;
         GUIStyle text, bold, button;
         float lastEdit = -10f, lastZones = -10f;
         bool toRecord, zonesPending;
@@ -139,9 +139,10 @@ namespace SailingGame.UI
         {
             if (text == null)
             {
-                text = new GUIStyle(GUI.skin.label) { fontSize = 13, wordWrap = false, alignment = TextAnchor.MiddleLeft, padding = new RectOffset(0, 0, 0, 0) };
+                text = UiKitGui.Label(UiTextRole.Caption, TextAnchor.MiddleLeft);
+                text.padding = new RectOffset();
                 bold = new GUIStyle(text) { fontStyle = FontStyle.Bold };
-                button = new GUIStyle(GUI.skin.button) { fontSize = 13, padding = new RectOffset(8, 8, 2, 2) };
+                button = UiKitGui.Button(compact: true);
             }
             var ocean = OceanFFT.Instance;
             if (ocean == null) { Label(new Rect(x, y, width, Lh), "No ocean", text, Dim); return y + Lh; }
@@ -217,7 +218,7 @@ namespace SailingGame.UI
             Label(new Rect(x, y, LabelW, Lh), name, text, Dim);
             Label(new Rect(x + width - ValueW, y, ValueW, Lh), shown(v), text, Color.white);
             GUI.color = Color.white;
-            float n = GUI.HorizontalSlider(new Rect(x + LabelW, y + Lh * 0.3f, width - LabelW - ValueW - 8f, Lh), v, lo, hi);
+            float n = UiKitGui.Slider(new Rect(x + LabelW, y + Lh * 0.3f, width - LabelW - ValueW - 8f, Lh), v, lo, hi, pad: false);
             y += Lh + 2f;
             if (Mathf.Abs(n - v) < 1e-5f) return false;
             v = n;

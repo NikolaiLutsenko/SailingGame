@@ -26,13 +26,11 @@ namespace SailingGame.UI
         public static float ButtonsBottom => buttonsAt.height > 0f ? buttonsAt.yMax : 0f;
         static Rect buttonsAt;
 
-        static readonly Color Back = new Color(0.05f, 0.06f, 0.08f, 0.45f), BackOver = new Color(0.05f, 0.06f, 0.08f, 0.85f);
-        static readonly Color Lit = new Color(0.55f, 0.38f, 0.1f, 0.85f), Gold = new Color(1f, 0.86f, 0.45f);
-
         Label label;
         VisualElement row, barA, barB;
         readonly VisualElement[] boxes = new VisualElement[1 + 4];   // the pause, the speeds
         readonly Label[] names = new Label[4];
+        readonly float[] hoverAmount = new float[1 + 4];
 
         /// <summary>The buttons take this click: the guns do not fire (mouse px, y up).</summary>
         public static bool Blocks(Vector2 mouseScreen) => buttonsAt.Contains(new Vector2(mouseScreen.x, Screen.height - mouseScreen.y));
@@ -105,7 +103,7 @@ namespace SailingGame.UI
             if (!shown) return;
             var r = new Rect((Screen.width - 120f) * 0.5f, Mathf.Max(70f, TeamFlagsHud.Bottom + 6f, ActivePause.Bottom + 4f), 120f, 30f);
             label.Place(r);
-            label.Set(Names[current], new Color(1f, 0.86f, 0.45f));
+            label.Set(Names[current], UiTheme.Text);
             Bottom = r.yMax;
         }
 
@@ -140,9 +138,13 @@ namespace SailingGame.UI
                     else Set(i - 1);
                 }
                 bool on = i == 0 ? ActivePause.On : i - 1 == current;
-                Color ink = on ? Gold : new Color(1f, 1f, 1f, over ? 1f : 0.75f);
+                hoverAmount[i] = Mathf.MoveTowards(hoverAmount[i], over ? 1f : 0f,
+                    Time.unscaledDeltaTime / UiTheme.TransitionSeconds);
+                float hover = hoverAmount[i];
+                Color ink = UiTheme.Text;
                 boxes[i].Place(r);
-                boxes[i].Fill(on ? Lit : over ? BackOver : Back);
+                boxes[i].Fill(UiTheme.GlassButtonFill(hover));
+                boxes[i].Frame(UiTheme.BorderWidth, on ? UiTheme.SelectionEdge : UiTheme.GlassButtonEdge(hover));
                 if (i == 0)
                 {
                     float bw = Mathf.Round(4f * u), bh = Mathf.Round(12f * u), y = Mathf.Round((h - bh) * 0.5f), mid = Mathf.Round(w * 0.5f);
@@ -168,7 +170,6 @@ namespace SailingGame.UI
             for (int i = 0; i < boxes.Length; i++)
             {
                 boxes[i] = Ui.Box(row);
-                boxes[i].Round(3f);
                 if (i == 0) { barA = Ui.Box(boxes[i]); barB = Ui.Box(boxes[i]); continue; }
                 var l = names[i - 1] = Ui.Text(boxes[i], 13, true, TextAnchor.MiddleCenter);
                 l.style.paddingLeft = 0f; l.style.paddingRight = 0f;

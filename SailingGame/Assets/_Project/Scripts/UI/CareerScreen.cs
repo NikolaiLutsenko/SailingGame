@@ -29,7 +29,7 @@ namespace SailingGame.UI
 
         const int NameLength = 40, SeedLength = 9;
         static readonly Color Dark = new Color(0.01f, 0.015f, 0.025f), TextColor = new Color(0.95f, 0.91f, 0.8f),
-            Gold = new Color(1f, 0.8f, 0.36f), Dim = new Color(1f, 1f, 1f, 0.6f), Red = new Color(1f, 0.5f, 0.4f);
+            Red = new Color(1f, 0.5f, 0.4f);
 
         sealed class Btn
         {
@@ -41,7 +41,6 @@ namespace SailingGame.UI
             public Action act;
             public Func<bool> shown, lit;   // null: always, never
             public Func<string> text;       // null: as made
-            public float back;              // its own dark back over a picture
         }
 
         sealed class Field
@@ -376,7 +375,8 @@ namespace SailingGame.UI
             if (page == Page.Map && (map.TakeReady() || (map.Failed && buttons.Count == 0))) Build();
             bool onMap = page == Page.Map && map.Ready;
             // over the menu's black curtain (the GUI's, drawn over this) while its world is still being made
-            root.Fill(new Color(Dark.r, Dark.g, Dark.b, onMap || bare ? 1f : Mathf.Max(0.72f, MainMenu.Curtain)));
+            root.Fill(UiTheme.AdjustSurface(page == Page.Map ? Dark : UiTheme.Window,
+                1f, onMap || bare ? 1f : Mathf.Max(0.72f, MainMenu.Curtain)));
             if (page == Page.Making || (page == Page.Map && !map.Ready && !map.Failed))
                 progress.Set((page == Page.Making ? makingTry > 1 ? $"Створюється світ, спроба {makingTry}" : "Створюється світ" : "Розгортається мапа") + new string('.', 1 + (int)((Time.unscaledTime - madeSince) * 2f) % 3), TextColor);
             if (page == Page.New) { Draw(nameField); Draw(seedField); }
@@ -419,8 +419,10 @@ namespace SailingGame.UI
                 b.box.Show(b.Shown);
                 if (!b.Shown) continue;
                 bool hot = i == focused || (byMouse && b.r.Contains(at));
-                b.box.Fill(b.back > 0f ? new Color(hot ? 0.2f : 0.05f, hot ? 0.14f : 0.035f, hot ? 0.08f : 0.02f, b.back) : new Color(1f, 1f, 1f, hot ? 0.14f : 0.05f));
-                b.label.Set(b.text != null ? b.text() : b.label.text, hot || (b.lit != null && b.lit()) ? Gold : b.color);
+                bool lit = b.lit != null && b.lit();
+                b.box.Fill(UiTheme.ButtonFill(enabled: true, pressed: pressed == b, hovered: hot));
+                b.box.Frame(UiTheme.BorderWidth, lit ? UiTheme.MenuSelectionEdge : Color.clear);
+                b.label.Set(b.text != null ? b.text() : b.label.text, b.color);
             }
         }
 
@@ -456,8 +458,8 @@ namespace SailingGame.UI
             bool on = typing == f;
             string caret = on && Time.unscaledTime % 1f < 0.5f ? "|" : "";
             bool hint = f.text.Length == 0 && !on;
-            f.label.Set(hint ? f.empty : f.text + caret, hint ? Dim : TextColor);
-            f.box.Frame(1f, on ? Gold : new Color(1f, 1f, 1f, 0.3f));
+            f.label.Set(hint ? f.empty : f.text + caret, hint ? UiTheme.Muted : UiTheme.Text);
+            f.box.Fill(on ? UiTheme.InputFocus : UiTheme.Input);
         }
 
         // ------------------------------------------------------------------ what the buttons do
@@ -607,47 +609,49 @@ namespace SailingGame.UI
 
         void BuildSlots()
         {
-            Say(Left, 90f, "Кар'єра", 46, TextColor, true);
+            Say(Left, 90f, "Кар'єра", 46, UiTheme.Text, true);
             float y = 190f;
             foreach (var s in slots)
             {
-                var box = Ui.Box(root, new Color(Dark.r, Dark.g, Dark.b, 0.7f));
+                var box = UiKit.Panel();
+                box.style.position = Position.Absolute;
+                root.Add(box);
                 box.Place(Px(Left, y, Wide, RowH));
                 float x = Left + 24f;
                 int n = s.number;
                 bool good = s.status == SlotStatus.Good;
                 string head = good ? s.career.name : s.status == SlotStatus.Empty ? "Порожній слот"
                     : s.status == SlotStatus.Newer ? "Збережено новішою версією гри" : "Збереження пошкоджене";
-                Say(x, y + 14f, $"{n}.  {head}", 28, good ? TextColor : s.status == SlotStatus.Empty ? Dim : Red, good);
-                if (good) Say(x, y + 60f, $"День {s.career.Day}  ·  {ShipName(s.career)}  ·  {Saved(s.career)}", 19, Dim);
+                Say(x, y + 14f, $"{n}.  {head}", 28, good ? UiTheme.Text : s.status == SlotStatus.Empty ? UiTheme.Muted : UiTheme.Danger, good);
+                if (good) Say(x, y + 60f, $"День {s.career.Day}  ·  {ShipName(s.career)}  ·  {Saved(s.career)}", 19, UiTheme.Muted);
 
                 float right = Left + Wide - 24f - 200f, mid = right - 214f, by = y + (RowH - 52f) / 2f;
-                if (s.status == SlotStatus.Empty) Button(right, by, 200f, "Почати", TextColor, () => NewCareer(n));
+                if (s.status == SlotStatus.Empty) Button(right, by, 200f, "Почати", UiTheme.Text, () => NewCareer(n));
                 else if (asked == n)
                 {
                     // «Скасувати» under the mouse and the pad's focus that pressed «Видалити»: a second press deletes nothing
-                    void Yes() => Button(mid, by, 200f, "Так, видалити", Red, () => Delete(n));
-                    void No() => Button(right, by, 200f, "Скасувати", TextColor, () => Ask(0));
+                    void Yes() => Button(mid, by, 200f, "Так, видалити", UiTheme.Danger, () => Delete(n));
+                    void No() => Button(right, by, 200f, "Скасувати", UiTheme.Text, () => Ask(0));
                     if (good) { Yes(); No(); } else { No(); Yes(); }
                 }
                 else
                 {
-                    if (good) Button(mid, by, 200f, "Продовжити", TextColor, () => Continue(n));
-                    Button(right, by, 200f, "Видалити", TextColor, () => Ask(n));
+                    if (good) Button(mid, by, 200f, "Продовжити", UiTheme.Text, () => Continue(n));
+                    Button(right, by, 200f, "Видалити", UiTheme.Text, () => Ask(n));
                 }
                 y += RowH + RowGap;
             }
-            if (message.Length > 0) Say(Left, y + 6f, message, 20, Red);
-            Button(Left, y + 50f, 300f, "← Головне меню", TextColor, Leave);
+            if (message.Length > 0) Say(Left, y + 6f, message, 20, UiTheme.Danger);
+            Button(Left, y + 50f, 300f, "← Головне меню", UiTheme.Text, Leave);
         }
 
         void BuildNew()
         {
-            Say(Left, 90f, "Нова кар'єра", 46, TextColor, true);
+            Say(Left, 90f, "Нова кар'єра", 46, UiTheme.Text, true);
             Input(nameField, "Назва", 210f, 620f);
             Input(seedField, "Сид світу (той самий сид — той самий світ)", 330f, 300f);
-            Button(Left, 470f, 300f, "Почати", TextColor, Make);
-            Button(Left, 536f, 300f, "← Назад", TextColor, () => Go(Page.Slots));
+            Button(Left, 470f, 300f, "Почати", UiTheme.Text, Make);
+            Button(Left, 536f, 300f, "← Назад", UiTheme.Text, () => Go(Page.Slots));
         }
 
         /// <summary>The paper map (<see cref="CareerMap"/>) and the buttons over it.</summary>
@@ -662,35 +666,35 @@ namespace SailingGame.UI
             }
             map.Build(root, u);
             float y = Screen.height / u - 78f, mid = Screen.width / u * 0.5f;
-            Button(28f, y, 170f, "Меню  (Esc)", TextColor, () => MapMenu(true), true).shown = () => !menuOpen;
-            var go = Button(mid - 215f, y, 190f, "Пауза", TextColor, map.PauseOrGo, true);
+            Button(28f, y, 170f, "Меню  (Esc)", UiTheme.Text, () => MapMenu(true)).shown = () => !menuOpen;
+            var go = Button(mid - 215f, y, 190f, "Пауза", UiTheme.Text, map.PauseOrGo);
             go.shown = () => !menuOpen;
             go.text = () => map.Paused ? "Плисти" : "Пауза";
             for (int i = 0; i < CareerMap.Speeds.Length; i++)
             {
                 int which = i;
-                var b = Button(mid - 10f + i * 78f, y, 70f, "×" + CareerMap.Speeds[i], TextColor, () => map.SetSpeed(which), true);
+                var b = Button(mid - 10f + i * 78f, y, 70f, "×" + CareerMap.Speeds[i], UiTheme.Text, () => map.SetSpeed(which));
                 b.lit = () => map.Speed == which;
                 b.shown = () => !menuOpen;
             }
-            var near = Button(mid - 240f, y - 70f, 480f, "", Gold, ToIsland, true);
+            var near = Button(mid - 240f, y - 70f, 480f, "", UiTheme.Text, ToIsland);
             near.shown = () => !menuOpen;
             near.text = () => $"{(map.Near < 0 ? "Вийти в плавання" : "Підійти: " + map.NearName)}  ({(PadInput.UsingPad ? "R2" : "N")})";
-            Button(mid + 318f, y, 210f, "До корабля  (F)", TextColor, map.Follow, true).shown = () => !menuOpen && !map.Following;
+            Button(mid + 318f, y, 210f, "До корабля  (F)", UiTheme.Text, map.Follow).shown = () => !menuOpen && !map.Following;
 
-            menuShade = Ui.Box(root, new Color(Dark.r, Dark.g, Dark.b, 0.6f));
+            menuShade = Ui.Box(root, UiTheme.ModalShade);
             menuShade.Place(0f, 0f, Screen.width, Screen.height);
             menuShade.Show(menuOpen);
             float at = Screen.height / u * 0.5f - 150f;
-            Item("Продовжити", TextColor, () => MapMenu(false));
-            Item("Налаштування", TextColor, SettingsWindow.Open);
-            Item("Вийти в головне меню", TextColor, ToMenu);
-            Item("Вийти з гри", TextColor, MainMenu.Quit);   // it saves on quitting
-            Item("Вийти в меню без збереження", Red, ToMenuUnsaved).shown = () => menuOpen && unsaved;
+            Item("Продовжити", UiTheme.Text, () => MapMenu(false));
+            Item("Налаштування", UiTheme.Text, SettingsWindow.Open);
+            Item("Вийти в головне меню", UiTheme.Text, ToMenu);
+            Item("Вийти з гри", UiTheme.Text, MainMenu.Quit);   // it saves on quitting
+            Item("Вийти в меню без збереження", UiTheme.Danger, ToMenuUnsaved).shown = () => menuOpen && unsaved;
 
             Btn Item(string text, Color color, Action act)
             {
-                var b = Button(mid - 190f, at, 380f, text, color, act, true);
+                var b = Button(mid - 190f, at, 380f, text, color, act);
                 b.shown = () => menuOpen;
                 at += 64f;
                 return b;
@@ -703,17 +707,19 @@ namespace SailingGame.UI
         Label Say(float x, float y, string text, int size, Color color, bool bold = false)
         {
             var l = Ui.Text(root, Mathf.RoundToInt(size * u), bold);
+            if (page != Page.Map) l.style.unityFontDefinition = UiTheme.Font;
             l.enableRichText = false;   // a career's name is the player's own text
             l.Set(text, color);
             l.Place(Px(x, y, Wide, size * 1.5f));
             return l;
         }
 
-        Btn Button(float x, float y, float w, string text, Color color, Action act, bool overMap = false)
+        Btn Button(float x, float y, float w, string text, Color color, Action act)
         {
-            var b = new Btn { r = Px(x, y, w, 52f), color = color, act = act, box = Ui.Box(root), back = overMap ? 0.82f : 0f };
+            var b = new Btn { r = Px(x, y, w, 52f), color = color, act = act, box = Ui.Box(root) };
             b.box.Place(b.r);
             b.label = Ui.Text(b.box, Mathf.RoundToInt(22f * u), false, TextAnchor.MiddleCenter);
+            b.label.style.unityFontDefinition = UiTheme.Font;
             b.label.Set(text, color);
             b.label.Place(0f, 0f, b.r.width, b.r.height);
             buttons.Add(b);
@@ -722,12 +728,13 @@ namespace SailingGame.UI
 
         void Input(Field f, string title, float y, float w)
         {
-            Say(Left, y, title, 19, Dim);
+            Say(Left, y, title, 19, UiTheme.Muted);
             f.r = Px(Left, y + 32f, w, 50f);
-            f.box = Ui.Box(root, new Color(0f, 0f, 0f, 0.5f));
+            f.box = Ui.Box(root, UiTheme.Input);
             f.box.Place(f.r);
             f.box.style.overflow = Overflow.Hidden;
             f.label = Ui.Text(f.box, Mathf.RoundToInt(24f * u), false, TextAnchor.MiddleLeft);
+            f.label.style.unityFontDefinition = UiTheme.Font;
             f.label.enableRichText = false;
             f.label.Place(10f * u, 0f, f.r.width - 20f * u, f.r.height);
             Draw(f);

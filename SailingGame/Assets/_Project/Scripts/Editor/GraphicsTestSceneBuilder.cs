@@ -105,6 +105,7 @@ namespace SailingGame.EditorTools
             try
             {
                 CreateIncrementally();
+                BuildUiKitScene();
                 EditorApplication.Exit(0);
             }
             catch (System.Exception error)

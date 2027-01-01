@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using SailingGame.AI;
 using SailingGame.Combat;
+using SailingGame.UI.Toolkit;
 using UnityEngine;
 
 namespace SailingGame.UI
@@ -14,31 +15,25 @@ namespace SailingGame.UI
         Material glMaterial;
         GUIStyle text, bold, small, button, title, row, tag, nameField, note;
         const string RenameControl = "replayName";
-        static readonly Color Back = new Color(0.04f, 0.05f, 0.07f, 0.86f), Mine = new Color(0.45f, 0.75f, 1f), His = new Color(1f, 0.5f, 0.4f),
-            Ready = new Color(0.45f, 0.95f, 0.45f), Reloading = new Color(1f, 0.6f, 0.2f), Missed = new Color(1f, 0.85f, 0.2f);
+        static readonly Color Mine = new Color(0.45f, 0.75f, 1f), His = new Color(1f, 0.5f, 0.4f),
+            Ready = new Color(0.45f, 0.95f, 0.45f), Reloading = new Color(1f, 0.6f, 0.2f);
         static readonly string[] AmmoUa = { "ядра", "книпелі", "картеч" };
 
         void Styles()
         {
             if (text != null) return;
-            text = new GUIStyle(GUI.skin.label) { fontSize = 14, wordWrap = true };
+            text = UiKitGui.Label(UiTextRole.Body, wrap: true);
+            text.fontSize = UiTheme.CompactControlFontSize;
             bold = new GUIStyle(text) { fontStyle = FontStyle.Bold, wordWrap = false };
-            small = new GUIStyle(text) { fontSize = 12 };
-            button = new GUIStyle(GUI.skin.button) { fontSize = 14 };
-            title = new GUIStyle(GUI.skin.label) { fontSize = 24, fontStyle = FontStyle.Bold };
-            row = new GUIStyle(GUI.skin.button) { fontSize = 14, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip };
+            small = UiKitGui.Label(UiTextRole.Caption, wrap: true);
+            button = UiKitGui.Button(compact: true);
+            title = UiKitGui.Label(UiTextRole.Title);
+            row = UiKitGui.Button(TextAnchor.MiddleLeft, compact: true);
+            row.clipping = TextClipping.Clip;
             row.padding.left = 10;
-            tag = new GUIStyle(GUI.skin.label) { fontSize = 14, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-            note = new GUIStyle(GUI.skin.label) { fontSize = 13, alignment = TextAnchor.MiddleCenter };
-            nameField = new GUIStyle(GUI.skin.textField) { fontSize = 14, alignment = TextAnchor.MiddleLeft };
-        }
-
-        static void Fill(Rect r, Color c)
-        {
-            var was = GUI.color;
-            GUI.color = c;
-            GUI.DrawTexture(r, Texture2D.whiteTexture);
-            GUI.color = was;
+            tag = new GUIStyle(bold) { alignment = TextAnchor.MiddleCenter };
+            note = UiKitGui.Label(UiTextRole.Caption, TextAnchor.MiddleCenter);
+            nameField = UiKitGui.TextField(compact: true);
         }
 
         static void Say(Rect r, string s, GUIStyle style, Color c)
@@ -77,11 +72,11 @@ namespace SailingGame.UI
         {
             float w = Mathf.Min(1100f, sw - 40f), h = 720f;
             var box = new Rect((sw - w) / 2f, (sh - h) / 2f, w, h);
-            Fill(box, new Color(Back.r, Back.g, Back.b, 0.97f));
+            UiKitGui.GlassPanel(box);
             GUI.Label(new Rect(box.x + 24f, box.y + 14f, 500f, 36f), "Повтори боїв", title);
             GUI.Label(new Rect(box.x + 24f, box.y + 52f, w - 48f, 22f), "Бій, що йшов щойно, відкривається одразу; для старіших гра спершу робить їхню мапу. Записи без назви, старші за 3 дні, прибираються самі.", small);
             var view = new Rect(box.x + 24f, box.y + 84f, w - 48f, h - 160f);
-            listScroll = GUI.BeginScrollView(view, listScroll, new Rect(0f, 0f, view.width - 20f, list.Count * 40f));
+            listScroll = UiKitGui.BeginVerticalScrollView(view, listScroll, new Rect(0f, 0f, view.width - 20f, list.Count * 40f));
             string play = null, remove = null;
             var e = Event.current;
             // the name's field: Enter keeps, Esc drops (before the field takes the key)
@@ -105,13 +100,11 @@ namespace SailingGame.UI
                     float fieldW = rowW - keepW - cancelW - 2f * gap;
                     renameText = GUI.TextField(new Rect(0f, y, fieldW, 34f), renameText, 60, nameField);
                     if (focusRename && e.type == EventType.Repaint) { GUI.FocusControl(RenameControl); focusRename = false; }
-                    if (renameText.Length == 0) Say(new Rect(10f, y + 6f, fieldW - 10f, 22f), "Назва запису (Enter — зберегти, Esc — скасувати; порожня — без назви)", small, new Color(1f, 1f, 1f, 0.5f));
+                    if (renameText.Length == 0) Say(new Rect(10f, y + 6f, fieldW - 10f, 22f), "Назва запису (Enter — зберегти, Esc — скасувати; порожня — без назви)", small, UiTheme.Muted);
                     var keepR = new Rect(fieldW + gap, y, keepW, 34f);
                     var dropR = new Rect(fieldW + keepW + 2f * gap, y, cancelW, 34f);
-                    if (GUI.Button(keepR, GUIContent.none, button)) EndRename(true);
-                    Icon(keepR, tickIcon ??= Drawn(Tick));
-                    if (GUI.Button(dropR, GUIContent.none, button)) EndRename(false);
-                    Icon(dropR, crossIcon ??= Drawn(Cross));
+                    if (UiKitGui.IconButton(keepR, HudIcons.Confirm, button, "Зберегти назву", pad: false)) EndRename(true);
+                    if (UiKitGui.IconButton(dropR, HudIcons.Cancel, button, "Скасувати перейменування", pad: false)) EndRename(false);
                     continue;
                 }
                 string end = r.outcome switch
@@ -124,24 +117,18 @@ namespace SailingGame.UI
                 };
                 string len = r.duration > 0f ? ReplayChat.Clock(r.duration) : "—";
                 string named = string.IsNullOrEmpty(r.name) ? "" : $"«{r.name}»   ·   ";
-                if (GUI.Button(nameR, GUIContent.none, button)) BeginRename(r);
-                Icon(nameR, brushIcon ??= Drawn(Brush));
+                if (UiKitGui.IconButton(nameR, HudIcons.Rename, button, "Перейменувати", pad: false)) BeginRename(r);
                 if (GUI.Button(new Rect(brushW + gap, y, mainW, 34f), $"{r.when}   {len}   {end}   ·   {named}{r.label}", row)) play = r.id;
-                if (Kept(r.id)) Say(delR, r.id == ReplayRecorder.RecordingId ? "пишеться" : "відкрито", note, new Color(1f, 1f, 1f, 0.5f));
+                if (Kept(r.id)) Say(delR, r.id == ReplayRecorder.RecordingId ? "пишеться" : "відкрито", note, UiTheme.Muted);
                 else if (confirmDelete == r.id)
                 {
                     // the second click deletes; a click anywhere else takes the question back
                     if (e.type == EventType.MouseDown && !delR.Contains(e.mousePosition)) confirmDelete = null;
-                    var was = GUI.color;
-                    GUI.color = His;
-                    if (GUI.Button(delR, GUIContent.none, button)) remove = r.id;
-                    GUI.color = was;
-                    Icon(delR, tickIcon ??= Drawn(Tick));
+                    if (UiKitGui.IconButton(delR, HudIcons.Confirm, button, "Підтвердити видалення", pad: false, tint: UiTheme.Danger)) remove = r.id;
                 }
                 else
                 {
-                    if (GUI.Button(delR, GUIContent.none, button)) { ForgetListAsks(); confirmDelete = r.id; }
-                    Icon(delR, binIcon ??= Drawn(Bin));
+                    if (UiKitGui.DeleteButton(delR, button, "Видалити повтор", pad: false)) { ForgetListAsks(); confirmDelete = r.id; }
                 }
             }
             GUI.EndScrollView();
@@ -152,16 +139,16 @@ namespace SailingGame.UI
             bool all = false;
             if (confirmAll && can > 0)
             {
-                Say(new Rect(box.x + 24f, box.yMax - 52f, w - 560f, 40f), $"Видалити всі записи ({can}), і названі теж? Повернути не вийде.", text, Missed);
+                Say(new Rect(box.x + 24f, box.yMax - 52f, w - 560f, 40f), $"Видалити всі записи ({can}), і названі теж? Повернути не вийде.", text, UiTheme.Warning);
                 var was = GUI.color;
-                GUI.color = His;
+                GUI.color = UiTheme.Danger;
                 if (GUI.Button(new Rect(bx - 330f, by, 160f, 36f), "Так, видалити", button)) all = true;
                 GUI.color = was;
                 if (GUI.Button(new Rect(bx - 160f, by, 150f, 36f), "Ні", button)) confirmAll = false;
             }
             else
             {
-                Say(new Rect(box.x + 24f, box.yMax - 52f, w - 400f, 40f), message, text, Missed);
+                Say(new Rect(box.x + 24f, box.yMax - 52f, w - 400f, 40f), message, text, UiTheme.Warning);
                 if (can > 0 && GUI.Button(new Rect(bx - 160f, by, 150f, 36f), "Видалити всі", button)) { ForgetListAsks(); confirmAll = true; message = ""; }
             }
             if (GUI.Button(new Rect(bx, by, 150f, 36f), "Закрити (Esc)", button)) CloseList();
@@ -170,57 +157,11 @@ namespace SailingGame.UI
             else if (play != null) Play(play);
         }
 
-        // The list's icons, drawn once as lines on a 32-pixel square (x right, y down): a brush to name, a bin to delete, a tick to confirm, a cross to take back.
-        Texture2D binIcon, tickIcon, brushIcon, crossIcon;
-        static readonly float[] Bin =
-        {
-            6, 9, 26, 9,   13, 9, 13, 6,   13, 6, 19, 6,   19, 6, 19, 9,          // the lid and its handle
-            9, 9, 10.5f, 27,   10.5f, 27, 21.5f, 27,   21.5f, 27, 23, 9,          // the body
-            13.5f, 13, 13.5f, 23,   18.5f, 13, 18.5f, 23,                         // the slits
-        };
-        static readonly float[] Brush =
-        {
-            27, 6, 17, 16,   25, 4, 15, 14,   25, 4, 27, 6,   15, 14, 17, 16,                              // the handle
-            15, 14, 10, 16,   10, 16, 8, 20,   8, 20, 5, 27,   5, 27, 12, 24,   12, 24, 16, 21,   16, 21, 17, 16,   // the hairs
-        };
-        static readonly float[] Cross = { 9, 9, 23, 23,   23, 9, 9, 23 };
-        static readonly float[] Tick = { 7, 17, 13, 24,   13, 24, 25, 9 };
-
-        static Texture2D Drawn(float[] lines)
-        {
-            const int n = 32;
-            const float half = 1.1f;
-            var t = new Texture2D(n, n, TextureFormat.RGBA32, false) { filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.HideAndDontSave };
-            var px = new Color32[n * n];
-            for (int y = 0; y < n; y++)
-                for (int x = 0; x < n; x++)
-                {
-                    var p = new Vector2(x + 0.5f, y + 0.5f);
-                    float near = float.MaxValue;
-                    for (int k = 0; k + 3 < lines.Length; k += 4)
-                    {
-                        Vector2 a = new Vector2(lines[k], lines[k + 1]), b = new Vector2(lines[k + 2], lines[k + 3]), ab = b - a;
-                        float f = Mathf.Clamp01(Vector2.Dot(p - a, ab) / ab.sqrMagnitude);
-                        near = Mathf.Min(near, (p - (a + ab * f)).magnitude);
-                    }
-                    px[(n - 1 - y) * n + x] = new Color(1f, 1f, 1f, Mathf.Clamp01(half + 0.5f - near));
-                }
-            t.SetPixels32(px);
-            t.Apply(false, true);
-            return t;
-        }
-
-        static void Icon(Rect button, Texture2D icon)
-        {
-            const float size = 24f;
-            GUI.DrawTexture(new Rect(button.center.x - size / 2f, button.center.y - size / 2f, size, size), icon);
-        }
-
         // ------------------------------------------------------------------ the panels
 
         void Panel(Rect r, float u)
         {
-            Fill(r, Back);
+            UiKitGui.HudPanel(r);
             if (Event.current.type == EventType.Repaint) panels.Add(new Rect(r.x * u, r.y * u, r.width * u, r.height * u));
         }
 
@@ -285,7 +226,7 @@ namespace SailingGame.UI
             string name = Who(i);
             if (bot && !string.IsNullOrEmpty(s.head.captain)) name += " · " + s.head.captain;
             if (bot && !string.IsNullOrEmpty(p.mo)) name += " · " + p.mo;
-            Say(new Rect(x, y, w, 22f), name, bold, Enemy(i) ? His : Mine);
+            Say(new Rect(x, y, w, 22f), name, bold, Enemy(i) ? UiTheme.DataOpponent : UiTheme.DataPlayer);
             y += 22f;
             string state = $"структура {p.hp:F0}/{s.head.hpMax:F0} · люди {p.cr}/{s.head.crewMax} · вода {p.fl * 100f:F0}% · хід {p.v:F1} м/с · вітрила {p.st}/3 · рангоут {p.rg * 100f:F0}%";
             int masts = 0;
@@ -318,7 +259,7 @@ namespace SailingGame.UI
             if (at < 0 || s.thoughts[at].t > clock) return;
             string thoughts = "";
             for (int n = at; n >= 0 && n > at - 3; n--) thoughts += $"{ReplayChat.Clock(s.thoughts[n].t)}  {s.thoughts[n].x}\n";
-            Say(new Rect(x, y, w, Mathf.Max(0f, r.yMax - y - 4f)), thoughts, small, new Color(1f, 1f, 1f, 0.65f));
+            Say(new Rect(x, y, w, Mathf.Max(0f, r.yMax - y - 4f)), thoughts, small, UiTheme.Muted);
         }
 
         ReplayData.Line GunsAt(ReplayData.Ship s, int side)
@@ -333,14 +274,14 @@ namespace SailingGame.UI
             var g = GunsAt(s, side);
             if (g == null) return y;
             bool ready = g.gn > 0 && g.ld > 0;
-            Color c = g.gn == 0 ? Color.gray : ready ? Ready : Reloading;
+            Color c = g.gn == 0 ? UiTheme.DisabledText : ready ? UiTheme.Success : UiTheme.Warning;
             string load = g.gn == 0 ? "нема чим стріляти" : g.ld >= g.gn ? "заряджено" : g.ld > 0 ? $"заряджено {g.ld} з {g.gn}" : $"ще {g.rl:F0} с";
             // a broadside is easily missed on a still frame: the side says so for a few seconds
             foreach (var v in data.volleys)
                 if (data.ships[v.fire.s] == s && v.fire.b == side && clock >= v.fire.t && clock - v.fire.t < 6f)
                     load = $"ВИСТРІЛИВ {clock - v.fire.t:F1} с тому (гармат {v.fire.gn}), {load}";
-            Fill(new Rect(x, y + 4f, 70f, 12f), new Color(1f, 1f, 1f, 0.15f));
-            Fill(new Rect(x, y + 4f, 70f * Mathf.Clamp01(g.pr), 12f), c);
+            UiKitGui.Fill(new Rect(x, y + 4f, 70f, 12f), UiTheme.DataDivider);
+            UiKitGui.Fill(new Rect(x, y + 4f, 70f * Mathf.Clamp01(g.pr), 12f), c);
             Say(new Rect(x + 78f, y - 2f, w - 78f, 24f), $"{(side == 0 ? "Лівий" : "Правий")}: {AmmoUa[Mathf.Clamp(g.k, 0, 2)]}, {load}{(turning ? " · повертає на залп" : "")}", bold, c);
             y += 19f;
             string place = g.d <= 0f ? "ворога нема"
@@ -352,7 +293,7 @@ namespace SailingGame.UI
             if (g.gn > 0 && why.Length > 0 && g.x != "reloading")
             {
                 float h = text.CalcHeight(new GUIContent(why), w);
-                Say(new Rect(x, y, w, h), why, text, ReplayData.CouldFire(g) ? Missed : new Color(0.9f, 0.9f, 0.9f));
+                Say(new Rect(x, y, w, h), why, text, ReplayData.CouldFire(g) ? UiTheme.Warning : Color.white);
                 y += h;
             }
             if (g.nu != 0)
@@ -360,7 +301,7 @@ namespace SailingGame.UI
                 string numbers = $"шанс {g.ch * 100f:F0}% (зведеться — {g.se * 100f:F0}%), треба {g.nd * 100f:F0}% · зведено {(1f - g.bl) * 100f:F0}%, чекає {(1f - g.wb) * 100f:F0}% · " +
                                  $"ядра йдуть у ціль під {Mathf.Asin(Mathf.Clamp01(g.sn)) * Mathf.Rad2Deg:F0}° до кіля" + (g.lc != 0 ? " · останній шанс" : "");
                 float h = small.CalcHeight(new GUIContent(numbers), w);
-                Say(new Rect(x, y, w, h), numbers, small, new Color(1f, 1f, 1f, 0.7f));
+                Say(new Rect(x, y, w, h), numbers, small, UiTheme.Muted);
                 y += h;
             }
             return y + 4f;
@@ -400,10 +341,9 @@ namespace SailingGame.UI
             float x = r.x + 12f, y = r.y + 8f;
             bool B(float w, string s, bool on = false)
             {
-                var was = GUI.color;
-                if (on) GUI.color = Missed;
-                bool hit = GUI.Button(new Rect(x, y, w, 30f), s, button);
-                GUI.color = was;
+                var rect = new Rect(x, y, w, 30f);
+                bool hit = GUI.Button(rect, s, button);
+                if (on) UiKitGui.SelectionFrame(rect);
                 x += w + 5f;
                 return hit;
             }
@@ -419,7 +359,7 @@ namespace SailingGame.UI
                 if (B(46f, "×" + Speeds[i].ToString("0.##", CultureInfo.InvariantCulture), i == speed)) speed = i;
             x += 12f;
             if (B(30f, "‹")) NextHeld(-1);
-            Say(new Rect(x, y + 5f, 186f, 22f), $"Міг, а не стрельнув: {data.held.Count}", text, Missed);
+            Say(new Rect(x, y + 5f, 186f, 22f), $"Міг, а не стрельнув: {data.held.Count}", text, UiTheme.Warning);
             x += 188f;
             if (B(30f, "›")) NextHeld(1);
             x += 12f;
@@ -435,22 +375,23 @@ namespace SailingGame.UI
 
             var bar = new Rect(r.x + 130f, r.y + 50f, r.width - 142f, 42f);
             GUI.Label(new Rect(r.x + 12f, bar.y + 10f, 116f, 22f), $"{ReplayChat.Clock(clock)} / {ReplayChat.Clock(data.length)}", bold);
-            Fill(bar, new Color(1f, 1f, 1f, 0.08f));
+            UiKitGui.Fill(bar, UiTheme.DataDivider);
             float X(float t) => bar.x + bar.width * Mathf.Clamp01(t / data.length);
             if (Event.current.type == EventType.Repaint)
             {
-                foreach (var h in data.held) Fill(new Rect(X(h.from), bar.y + 16f, Mathf.Max(3f, X(h.to) - X(h.from)), 10f), new Color(Missed.r, Missed.g, Missed.b, 0.55f));
+                Color heldColor = UiTheme.AdjustSurface(UiTheme.Warning, 1f, 0.55f);
+                foreach (var h in data.held) UiKitGui.Fill(new Rect(X(h.from), bar.y + 16f, Mathf.Max(3f, X(h.to) - X(h.from)), 10f), heldColor);
                 foreach (var v in data.volleys)
                 {
                     // mine above, the bots' below; tall — a broadside, short — a gun or two; bright — it hit
                     bool foe = Enemy(v.fire.s);
-                    Color c = foe ? His : Mine;
+                    Color c = foe ? UiTheme.DataOpponent : UiTheme.DataPlayer;
                     c.a = v.result != null && v.result.hi > 0 ? 1f : 0.45f;
                     float height = v.fire.gn > 2 ? 15f : 7f;
-                    Fill(new Rect(X(v.fire.t) - 1f, foe ? bar.yMax - height : bar.y + 15f - height, 2.5f, height), c);
+                    UiKitGui.Fill(new Rect(X(v.fire.t) - 1f, foe ? bar.yMax - height : bar.y + 15f - height, 2.5f, height), c);
                 }
-                if (data.outcomeAt >= 0f) Fill(new Rect(X(data.outcomeAt), bar.y, 2f, bar.height), new Color(1f, 1f, 1f, 0.5f));
-                Fill(new Rect(X(clock) - 1.5f, bar.y - 4f, 3f, bar.height + 8f), Color.white);
+                if (data.outcomeAt >= 0f) UiKitGui.Fill(new Rect(X(data.outcomeAt), bar.y, 2f, bar.height), UiTheme.Muted);
+                UiKitGui.Fill(new Rect(X(clock) - 1.5f, bar.y - 4f, 3f, bar.height + 8f), UiTheme.SelectionEdge);
             }
             var e = Event.current;
             float At() => (e.mousePosition.x - bar.x) / bar.width * data.length;
