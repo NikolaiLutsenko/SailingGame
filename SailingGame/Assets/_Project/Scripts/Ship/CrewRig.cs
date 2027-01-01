@@ -16,10 +16,17 @@ namespace SailingGame.Ship
         {
             public CrewJoint upper, fore, hand;
             public Transform f1, f2, f3, t1, t2;
+            public Transform[] others;          // the joints of the other fingers, if the figure has them apart
             public Quaternion palmFrameInv;     // hand rotation = LookRotation(fingers, palm normal) * this
             public Vector3 dirLocal, palmLocal;
             public float l1, l2, side;          // side: +1 his left arm, -1 his right one
             public float Length => l1 + l2;
+            public Transform[] Fingers()
+            {
+                var list = new System.Collections.Generic.List<Transform> { f1, f2, f3, t1, t2 };
+                if (others != null) list.AddRange(others);
+                return list.ToArray();
+            }
             public Vector3 from, mid, end;      // where Reach put the shoulder, the elbow and the wrist, world
             public CrewFingers fingers;
         }
@@ -49,10 +56,18 @@ namespace SailingGame.Ship
         Quaternion modelRotInv, facing;         // facing: the way he stands in the pose being made
         float scale;
         SkinnedMeshRenderer[] levels;           // most triangles first
+        int[] copyOf;                           // which of them is drawn at each step of Crew.StepAt
+        int step = -1, drawn = -1;
+        float legs;                             // m from hip to ankle
+        readonly CrewJoint[] acted = new CrewJoint[CrewMoves.Joints];
+        readonly Quaternion[] rests = new Quaternion[CrewMoves.Joints];   // of those bones, by the way he faces
+        /// <summary>He can do what an actor did (CrewMoves): a figure of HumanBuilder.</summary>
+        public bool Acts { get; private set; }
 
         /// <summary>Makes the figure Crew/name, `stature` metres from sole to crown (sole: m from the toe joint down to the sole). Null: no such figure, or not a Mixamo skeleton.</summary>
         public static CrewRig Make(string name, string label, float stature, float sole = 0.012f)
         {
+            name = CrewCast.FileOf(name);
             var prefab = Resources.Load<GameObject>("Crew/" + name); var material = Resources.Load<Material>("Crew/" + name + "_Mat");
             if (prefab == null) { Debug.LogWarning($"[Crew] no figure at Resources/Crew/{name}"); return null; }
             var r = new CrewRig { figure = new GameObject(label) };
@@ -60,17 +75,24 @@ namespace SailingGame.Ship
             foreach (var animator in body.GetComponentsInChildren<Animator>()) animator.enabled = false;
             r.levels = body.GetComponentsInChildren<SkinnedMeshRenderer>();
             System.Array.Sort(r.levels, (a, b) => b.sharedMesh.vertexCount.CompareTo(a.sharedMesh.vertexCount));
+            var hair = Resources.Load<Material>("Crew/" + name + "_Hair_Mat");
             foreach (var m in r.levels)
             {
-                if (material != null) m.sharedMaterial = material;
+                if (material != null)
+                {
+                    if (hair != null && m.sharedMesh.subMeshCount > 1) m.sharedMaterials = new[] { material, hair };   // export_doll.py: the locks are the second
+                    else m.sharedMaterial = material;
+                }
                 m.updateWhenOffscreen = false; m.skinnedMotionVectors = false;
                 m.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;   // CrewShadow casts it
             }
-            Skin(r.levels);
+            r.copyOf = Skin(r.levels);
             r.bones = body.GetComponentsInChildren<Transform>();
             r.skeleton = new CrewSkeleton(r.figure.transform);
             Transform crown = r.Bone("HeadTop_End");
             r.hips = r.Joint("Hips"); r.spine = r.Joint("Spine"); r.spine1 = r.Joint("Spine1"); r.spine2 = r.Joint("Spine2"); r.neck = r.Joint("Neck"); r.head = r.Joint("Head");
+            bool doll = r.Bone("LeftHandPinky1") != null && r.Bone("LeftShoulder") != null;   // a figure of HumanBuilder: all its fingers, and shoulders a move turns
+            CrewJoint ls = doll ? r.Joint("LeftShoulder") : null, rs = doll ? r.Joint("RightShoulder") : null;
             if (!r.ArmBones(r.left, "Left") || !r.ArmBones(r.right, "Right") || !r.LegBones(r.leftLeg, "Left") || !r.LegBones(r.rightLeg, "Right")
                 || r.hips == null || crown == null)
             {
@@ -97,13 +119,12 @@ namespace SailingGame.Ship
             {
                 a.l1 = (a.fore.position - a.upper.position).magnitude * s;
                 a.l2 = (a.hand.position - a.fore.position).magnitude * s;
-                // in the file he stands arms out, palms forward
-                a.palmLocal = Quaternion.Inverse(a.hand.rotation) * forwardBind;
-                Vector3 fingers = a.f1 != null ? a.f1.position - a.hand.position : a.hand.position - a.fore.position;
-                fingers = (fingers - forwardBind * Vector3.Dot(fingers, forwardBind)).normalized;
+                Palm(a.fore.position, a.hand.position, a.f1, a.others != null ? a.others[6] : null, forwardBind, a.side, out Vector3 fingers, out Vector3 palm);
+                a.palmLocal = Quaternion.Inverse(a.hand.rotation) * palm;
                 a.dirLocal = Quaternion.Inverse(a.hand.rotation) * fingers;
                 a.palmFrameInv = Quaternion.Inverse(Quaternion.LookRotation(a.dirLocal, a.palmLocal));
-                a.fingers = new CrewFingers(a.hand.bone, a.dirLocal, a.palmLocal, a.f1, a.f2, a.f3, a.t1, a.t2);
+                if (a.others != null) Together(a.hand.bone.rotation * a.palmLocal, a.f1, a.f2, a.others[0], a.others[1], a.others[3], a.others[4], a.others[6], a.others[7]);
+                a.fingers = new CrewFingers(a.hand.bone, a.dirLocal, a.palmLocal, a.Fingers());
             }
             foreach (var leg in new[] { r.leftLeg, r.rightLeg })
             {
@@ -114,9 +135,32 @@ namespace SailingGame.Ship
                 Vector3 toToe = leg.toe.position - leg.foot.position;
                 leg.ball = Vector3.Dot(toToe, forwardBind) * s; leg.ballDrop = -Vector3.Dot(toToe, upBind) * s;
             }
+            r.legs = r.leftLeg.Length;
+            if (doll)
+            {
+                var j = r.acted;
+                j[0] = r.hips; j[1] = r.spine; j[2] = r.spine1; j[3] = r.spine2; j[4] = r.neck; j[5] = r.head;
+                j[6] = ls; j[7] = r.left.upper; j[8] = r.left.fore; j[9] = r.left.hand; j[10] = r.leftLeg.upper; j[11] = r.leftLeg.lower; j[12] = r.leftLeg.foot; j[13] = r.leftLeg.toe;
+                j[14] = rs; j[15] = r.right.upper; j[16] = r.right.fore; j[17] = r.right.hand; j[18] = r.rightLeg.upper; j[19] = r.rightLeg.lower; j[20] = r.rightLeg.foot; j[21] = r.rightLeg.toe;
+                r.Acts = System.Array.IndexOf(j, null) < 0 && CrewMoves.Get("idle") != null;
+                if (r.Acts) for (int i = 0; i < j.Length; i++) r.rests[i] = r.modelRotInv * j[i].rotation;
+            }
             r.skeleton.Scale(s);
             r.Shown = false;   // in the file's pose at the world's origin: not seen before he is posed and shown (#235)
             return r;
+        }
+
+        /// <summary>Where the fingers of a hand point and its palm looks in the file. The figures rigged by Mixamo stand arms out,
+        /// palms forward; those of HumanBuilder with the arms half down: their knuckles tell. side: +1 the left hand.</summary>
+        public static void Palm(Vector3 elbow, Vector3 wrist, Transform index, Transform little, Vector3 forward, float side, out Vector3 fingers, out Vector3 palm)
+        {
+            fingers = index != null ? index.position - wrist : wrist - elbow; palm = forward;
+            if (little != null)
+            {
+                fingers = (index.position + little.position) * 0.5f - wrist;
+                palm = Vector3.Cross(fingers, little.position - index.position).normalized * side;
+            }
+            fingers = (fingers - palm * Vector3.Dot(fingers, palm)).normalized;
         }
 
         public bool Shown
@@ -131,20 +175,32 @@ namespace SailingGame.Ship
             if (Application.isPlaying) Object.Destroy(figure); else Object.DestroyImmediate(figure);
         }
 
-        /// <summary>The copies of a figure, most triangles first: the far ones follow fewer bones.</summary>
-        public static void Skin(SkinnedMeshRenderer[] levels)
+        /// <summary>The copies of a figure, most triangles first: the light ones follow fewer bones. Returns which of them is
+        /// drawn at each step of Crew.StepAt: the lightest that is not poorer than the step asks.</summary>
+        public static int[] Skin(SkinnedMeshRenderer[] levels)
         {
-            if (levels.Length > Crew.Middle) levels[Crew.Middle].quality = SkinQuality.Bone2;
-            if (levels.Length > Crew.Coarse) levels[Crew.Coarse].quality = SkinQuality.Bone1;
+            var triangles = new long[levels.Length];
+            for (int i = 0; i < levels.Length; i++)
+            {
+                var mesh = levels[i].sharedMesh;
+                for (int k = 0; k < mesh.subMeshCount; k++) triangles[i] += mesh.GetIndexCount(k) / 3;
+                levels[i].quality = triangles[i] > 6000 ? SkinQuality.Auto : triangles[i] > 1100 ? SkinQuality.Bone2 : SkinQuality.Bone1;
+                levels[i].enabled = false;
+            }
+            var of = new int[Crew.Steps];
+            for (int s = 0; s < of.Length; s++)
+                for (int i = 1; i < levels.Length; i++) if (triangles[i] >= Crew.StepTriangles[s] * 0.75f) of[s] = i;
+            return of;
         }
 
-        /// <summary>Draws the copy of the figure for this level (Crew.LevelAt).</summary>
-        public void Detail(int level)
+        /// <summary>How he is posed (Crew.LevelAt) and which copy of him is drawn, `far` metres from the camera (Crew.StepAt).</summary>
+        public void Detail(int level, float far)
         {
-            if (level == Level) return;
-            Level = level;
-            int drawn = Mathf.Min(level, levels.Length - 1);
-            for (int i = 0; i < levels.Length; i++) levels[i].enabled = i == drawn;
+            Level = level; step = Crew.StepAt(far, step);
+            int copy = copyOf[step];
+            if (copy == drawn) return;
+            drawn = copy;
+            for (int i = 0; i < levels.Length; i++) levels[i].enabled = i == copy;
         }
 
         /// <summary>Stands him straight with the point between his soles at `stand`, facing `face`: every pose starts from this.</summary>
@@ -156,6 +212,30 @@ namespace SailingGame.Ship
             leftLeg.footFacing = rot * leftLeg.footBind; rightLeg.footFacing = rot * rightLeg.footBind;
             leftLeg.toeFacing = rot * leftLeg.toeBind; rightLeg.toeFacing = rot * rightLeg.toeBind;
         }
+
+        /// <summary>After Begin: he stands as the actor does, `weight` of the way from the rest. What a pose turns after that goes on top.</summary>
+        public void Act(CrewActor actor, float weight)
+        {
+            hips.position += facing * actor.hips * (legs * weight);
+            for (int i = 0; i < acted.Length; i++)
+            {
+                var full = facing * actor.turns[i] * rests[i];
+                acted[i].rotation = weight >= 1f ? full : Quaternion.Slerp(facing * rests[i], full, weight);
+            }
+        }
+
+        /// <summary>After Act: the way the thigh's and the foot's front looks, flat on the deck. Told by their own line from left to
+        /// right, which stays level while the knee rises or the heel comes off the deck: the line from ankle to toes stands on
+        /// end then, and its direction spins (the knee of the leg left behind shot aside).</summary>
+        public void Ahead(Leg leg, Vector3 up, out Vector3 thigh, out Vector3 foot)
+        {
+            int at = leg == leftLeg ? 10 : 18; Vector3 right = facing * Vector3.right;
+            thigh = Vector3.Cross(acted[at].rotation * Quaternion.Inverse(facing * rests[at]) * right, up).normalized;
+            foot = Vector3.Cross(acted[at + 2].rotation * Quaternion.Inverse(facing * rests[at + 2]) * right, up).normalized;
+        }
+
+        /// <summary>Metres a second he goes in this move.</summary>
+        public float PaceOf(CrewMove move) => move.pace * legs;
 
         /// <summary>The pose is made: the bones are put so (only now does Unity hear of it).</summary>
         public void Write() => skeleton.Write();
@@ -217,6 +297,22 @@ namespace SailingGame.Ship
             a.hand.rotation = target;
         }
 
+        /// <summary>The fingers of the file are spread wide, the little one most of all; nobody's are in a hand that hangs or holds.
+        /// Each is laid beside the middle one, a few degrees off it. Before the fingers are bent at all.</summary>
+        public static void Together(Vector3 palm, Transform index, Transform index2, Transform middle, Transform middle2, Transform ring, Transform ring2, Transform little, Transform little2)
+        {
+            if (middle == null || middle2 == null) return;
+            Vector3 Way(Transform from, Transform to) => Vector3.ProjectOnPlane(to.position - from.position, palm);
+            Vector3 straight = Way(middle, middle2);
+            void Lay(Transform root, Transform next, float most)
+            {
+                if (root == null || next == null) return;
+                float off = Vector3.SignedAngle(straight, Way(root, next), palm);
+                root.rotation = Quaternion.AngleAxis(Mathf.Clamp(off, -most, most) - off, palm) * root.rotation;
+            }
+            Lay(index, index2, 4f); Lay(ring, ring2, 3f); Lay(little, little2, 7f);
+        }
+
         /// <summary>Closes the fingers: 0 open, 1 round a staff. The four fingers bend as one.</summary>
         public void Grip(Arm a, float close) { if (Level < Crew.Middle) a.fingers.Close(close); }
 
@@ -262,6 +358,12 @@ namespace SailingGame.Ship
                 break;
             }
             a.t1 = Bone(which + "HandThumb1"); a.t2 = Bone(which + "HandThumb2");
+            if (Bone(which + "HandPinky1") != null)
+            {
+                var more = new System.Collections.Generic.List<Transform>();
+                foreach (var finger in new[] { "Middle", "Ring", "Pinky" }) for (int k = 1; k <= 3; k++) more.Add(Bone(which + "Hand" + finger + k));
+                a.others = more.ToArray();
+            }
             return a.upper != null && a.fore != null && a.hand != null;
         }
 

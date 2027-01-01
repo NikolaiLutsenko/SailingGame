@@ -24,6 +24,7 @@ namespace SailingGame.Ship
         // m from the camera to the middle of the ship, one table for every man of every kind (#243; the user's numbers, after the
         // camera's steps 40 / 165 / 260 m): the full figure on the deck and at 40 m, the middle one, the coarse one, nobody
         public const float FullWithin = 60f, MiddleWithin = 250f, HideBeyond = 300f;
+        public const float CoarseEvery = 0.03f;  // s of the player's time between the rounds of a ship's guns whose men are Coarse
         public const float GearWithin = 130f;    // m, the same way: staffs, ropes, shot
         const float Back = 1.05f;                // a finer level, or the men themselves, come back only so much inside the border: no flicker
         public const int Full = 0, Middle = 1, Coarse = 2, Gone = 3;
@@ -35,6 +36,32 @@ namespace SailingGame.Ship
             if (level >= was) return level;
             float held = far * Back;             // nearer than it was
             return Mathf.Min(was, held <= FullWithin ? Full : held <= MiddleWithin ? Middle : held <= HideBeyond ? Coarse : Gone);
+        }
+
+        // ---- which copy of a figure is drawn: by how large the man himself is on the player's screen, so that each copy is
+        // drawn only where nobody can tell it from the finer one (measured: Tools/Blender/Crew/lod_steps.py, M3.18). Whether he is
+        // shown at all and how he is posed goes by LevelAt, as before.
+
+        /// <summary>Pixels of a man 1.7 m tall under which the next copy is drawn.</summary>
+        public static readonly float[] StepPixels = { 130f, 90f, 45f, 15f, 9f };
+        /// <summary>Triangles of the copy of each step; a figure with other copies gives the lightest one that is not poorer.</summary>
+        public static readonly int[] StepTriangles = { 17000, 9000, 4500, 2200, 1000, 600 };
+        public static int Steps => StepTriangles.Length;
+        const float StepBack = 1.08f;            // a finer copy comes back only so much inside its border: no flicker
+        static float pixelsAt1m = 1.7f * 1080f / (2f * 0.5774f);   // of such a man 1 m off: 1080 lines, 60 degrees until a camera is known
+
+        /// <summary>The camera of this frame: how large it shows a man (a spyglass brings the finer copies back).</summary>
+        public static void Look(Camera cam)
+        {
+            if (cam != null) pixelsAt1m = 1.7f * cam.pixelHeight / (2f * Mathf.Tan(cam.fieldOfView * 0.5f * Mathf.Deg2Rad));
+        }
+
+        /// <summary>The copy of a man `far` metres from the camera; was: the one drawn last (-1: none yet).</summary>
+        public static int StepAt(float far, int was)
+        {
+            float high = pixelsAt1m / Mathf.Max(far, 0.5f); int step = 0;
+            while (step < StepPixels.Length && high < StepPixels[step] * (was > step ? StepBack : 1f)) step++;
+            return step;
         }
 
         static readonly Plane[] planes = new Plane[6];
@@ -122,14 +149,16 @@ namespace SailingGame.Ship
     {
         static readonly float[] Bend = { 58f, 66f, 42f, 20f, 30f };   // degrees closed: the four fingers' three joints, the thumb's two
         readonly Transform[] joints;
-        readonly Quaternion[] bind = new Quaternion[Bend.Length];
-        readonly Vector3[] axis = new Vector3[Bend.Length];
+        readonly float[] bend;
+        readonly Quaternion[] bind;
+        readonly Vector3[] axis;
         float closed = -1f;
 
         /// <summary>The hand as it is in the file; fingers and palm: directions in its space. Joints in the order of Bend.</summary>
         public CrewFingers(Transform hand, Vector3 fingers, Vector3 palm, params Transform[] joints)
         {
-            this.joints = joints;
+            this.joints = joints; bind = new Quaternion[joints.Length]; axis = new Vector3[joints.Length]; bend = new float[joints.Length];
+            for (int i = 0; i < joints.Length; i++) bend[i] = i < Bend.Length ? Bend[i] : Bend[(i - Bend.Length) % 3];   // the other fingers, three joints each
             Vector3 hinge = hand.rotation * Vector3.Cross(fingers, palm);
             for (int i = 0; i < joints.Length; i++)
                 if (joints[i] != null) { bind[i] = joints[i].localRotation; axis[i] = Quaternion.Inverse(joints[i].parent.rotation) * hinge; }
@@ -141,7 +170,7 @@ namespace SailingGame.Ship
             if (Mathf.Abs(close - closed) < 0.01f) return;
             closed = close;
             for (int i = 0; i < joints.Length; i++)
-                if (joints[i] != null) joints[i].localRotation = Quaternion.AngleAxis(Bend[i] * close, axis[i]) * bind[i];
+                if (joints[i] != null) joints[i].localRotation = Quaternion.AngleAxis(bend[i] * close, axis[i]) * bind[i];
         }
     }
 

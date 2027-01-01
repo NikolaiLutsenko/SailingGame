@@ -74,7 +74,7 @@ namespace SailingGame.Ship
                 reach += 10f;
             }
             float shipFar = (eye - transform.position).magnitude;
-            level = Crew.LevelAt(shipFar, level);
+            level = Crew.LevelAt(shipFar, level); Crew.Look(view);
             bool afloat = (damage == null || (!damage.Foundering && !damage.Exploded)) && Crew.SweepShow != Crew.Sweep.Nobody;
             gear.Clear(); shadows.Clear(); WorstGap = 0f;
             if (!afloat || level == Crew.Gone)
@@ -108,7 +108,7 @@ namespace SailingGame.Ship
                     if (far < CrewShadow.Within * 1.2f) m.rig.Shadow(m.shadow, toShip, m.place.up); else m.shadow.made = false;
                     if (m.gap > WorstGap) { WorstGap = m.gap; WorstWho = m.rig.figure.name + " " + m.Doing; }
                 }
-                m.rig.Shown = true; m.rig.Detail(level);
+                m.rig.Shown = true; m.rig.Detail(level, far);
                 if (shipFar < Crew.GearWithin && !down) m.EmitRope(gear);
                 if (far < CrewShadow.Within) shadows.Add(toWorld, m.shadow);
             }
@@ -188,7 +188,8 @@ namespace SailingGame.Ship
             public static Man Make(SailRopeLeads.Hand lead, int number, string ship)
             {
                 var m = new Man { lead = lead, side = 1f, rng = new System.Random(ship.GetHashCode() * 31 + number * 6133), pace = new CrewPace(number) };
-                m.rig = CrewRig.Make("Topman", $"sailhand {ship} {number} (mast {lead.mast}, side {lead.side})", m.Rand(1.64f, 1.77f));
+                var who = CrewCast.Rope(number + (ship.GetHashCode() & 7)); m.armsOut = who.armsOut;
+                m.rig = CrewCast.Make(who, $"sailhand {ship} {number} (mast {lead.mast}, side {lead.side})", m.rng);
                 if (m.rig == null) return null;
                 Vector3 ahead = lead.pin - lead.at; ahead.y = 0f;
                 float d = ahead.magnitude;
@@ -283,7 +284,7 @@ namespace SailingGame.Ship
                 float a = top - down * (pull - first), b = top - apart - down * (pull - second);
                 float body = pull - Ease(0.6f, 0.95f, cycle);
                 t.drop = 0.03f + 0.24f * body; t.lean = 1f + 15f * body; t.lunge = 0.22f; t.wide = 0.14f;
-                t.spot = new Vector2(0f, -0.06f * body);
+                t.spot = new Vector2(0f, -0.06f * body); t.work = "haul"; t.workAt = 0.45f * body;
                 t.farHand = On(a, true); t.gunHand = On(b, false);
                 // off the rope, on the way up
                 if (cycle > 0.54f && cycle < 0.74f) { t.farHand.p.z -= 0.05f; t.farHand.curl = 0.4f; } else Holds(a);
@@ -295,6 +296,7 @@ namespace SailingGame.Ship
             void HandOverHand(ref CrewTarget t)
             {
                 float top = rig.shoulderHeight + 0.14f, down = 0.5f;
+                t.work = "haul"; t.workAt = 0.10f + 0.10f * Mathf.Sin(cycle * Mathf.PI * 4f);
                 t.drop = 0.07f; t.lean = 7f; t.lunge = 0.18f; t.twist = 9f * Mathf.Sin(cycle * Mathf.PI * 2f); t.wide = 0.14f;
                 for (int h = 0; h < 2; h++)
                 {
@@ -313,6 +315,7 @@ namespace SailingGame.Ship
             {
                 float rise = Ease(0f, 0.7f, cycle) - Ease(0.75f, 1f, cycle);
                 float a = rig.shoulderHeight - 0.16f + 0.2f * rise, b = pin.y + 0.1f + 0.1f * (1f - rise);
+                t.work = "heave"; t.workAt = 0.42f + 0.16f * rise;     // thrown back against it
                 t.drop = 0.10f; t.lean = -4f + 4f * rise; t.lunge = 0.26f; t.wide = 0.15f; t.spot = new Vector2(0f, -0.05f);
                 t.gunHand = On(a, false, 0.07f); t.farHand = On(b, true, 0.07f);
                 Holds(a); Holds(b);
@@ -331,8 +334,8 @@ namespace SailingGame.Ship
 
             // ------------------------------------------------------------ nothing to do
 
-            static readonly int[] Acts = { 0, 0, 1, 2, 3, 4, 5, 6 };
-            static readonly float[] ActMin = { 5f, 3f, 2f, 5f, 5f, 5f, 4f }, ActMax = { 12f, 6f, 3f, 10f, 9f, 12f, 8f };
+            static readonly int[] Acts = { 0, 0, 1, 2, 3, 4, 5, 6, 7 };
+            static readonly float[] ActMin = { 5f, 3f, 2f, 5f, 5f, 5f, 4f, 5f }, ActMax = { 12f, 6f, 3f, 10f, 9f, 12f, 8f, 11f };
 
             void Idle(ref CrewTarget t)
             {
@@ -378,8 +381,14 @@ namespace SailingGame.Ship
                         t.yaw = 0f; t.lean = 3f; t.look = new Vector3(0f, 8f, 4f);
                         t.gunHand = CrewHand.On(Standing(1.42f), Vector3.up, Vector3.right, 0.9f, 0.2f);
                         break;
+                    case 7:   // hands on his hips
+                        t.lean = 1f; t.yaw = idleYaw + 30f * actA;
+                        t.gunHand = CrewHand.At(By(t, this, -0.21f, rig.hipHeight + 0.07f, 0.02f), 0.5f, 0.25f).Own().Turned(new Vector3(0.35f, -0.6f, 0.7f), Vector3.right);
+                        t.farHand = CrewHand.At(By(t, this, 0.21f, rig.hipHeight + 0.07f, 0.02f), 0.5f, 0.25f).Own().Turned(new Vector3(0.35f, -0.6f, 0.7f), Vector3.right);
+                        break;
                     default:
-                        if (stand == 0) Behind(this, ref t);
+                        if (Lively && stand != 0) { }   // as the actor stands
+                        else if (stand == 0) Behind(this, ref t);
                         else if (stand == 1)
                         {
                             // hands on his hips

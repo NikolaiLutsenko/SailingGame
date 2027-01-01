@@ -53,7 +53,7 @@ namespace SailingGame.EditorTools
         public static void Parts()
         {
             const int N = 20000;
-            var rig = CrewRig.Make("Gunner", "part", 1.7f); rig.Shown = true; rig.Detail(0);
+            var rig = CrewRig.Make("Gunner", "part", 1.7f); rig.Shown = true; rig.Detail(0, 20f);
             void Time(string what, System.Action<int> run, int per = 1)
             {
                 double best = double.MaxValue;
@@ -65,10 +65,10 @@ namespace SailingGame.EditorTools
             var st = new CrewPlace { right = Vector3.right, up = Vector3.up, outw = Vector3.forward, ShipRot = Quaternion.identity };
             foreach (int level in new[] { 0, 1, 2 })
             {
-                rig.Detail(level);
+                rig.Detail(level, level == 0 ? 20f : level == 1 ? 100f : 270f);
                 Time($"whole pose, level {level}", n => { for (int i = 0; i < n; i++) { var t = new CrewTarget { wide = 0.13f, lean = 5f, look = new Vector3(0f, 1.5f, 9f), gunHand = CrewHand.On(new Vector3(0f, 1.3f, 0.35f), Vector3.up, Vector3.right), farHand = CrewHand.On(new Vector3(0f, 1.1f, 0.35f), Vector3.up, Vector3.left) }; body.Pose(st, 0.016f, ref t); } });
             }
-            rig.Detail(0);
+            rig.Detail(0, 20f);
             Time("begin", n => { for (int i = 0; i < n; i++) rig.Begin(Vector3.zero, Vector3.forward, Vector3.up); });
             Time("write", n => { for (int i = 0; i < n; i++) rig.Write(); });
             Time("begin, plant two legs", n => { for (int i = 0; i < n; i++) { rig.Begin(Vector3.zero, Vector3.forward, Vector3.up); rig.Plant(rig.leftLeg, new Vector3(-0.1f, 0.1f, 0f), Vector3.forward, Quaternion.identity); rig.Plant(rig.rightLeg, new Vector3(0.1f, 0.1f, 0f), Vector3.forward, Quaternion.identity); } });
@@ -229,7 +229,7 @@ namespace SailingGame.EditorTools
                     w.Write($"{name}|{man.name}|bones"); w.Write(bones.Length * 7);
                     foreach (var b in bones) { Vector3 p = b.position; Quaternion q = b.rotation; w.Write(p.x); w.Write(p.y); w.Write(p.z); w.Write(q.x); w.Write(q.y); w.Write(q.z); w.Write(q.w); }
                 }
-            foreach (var k in kinds) Matrices(w, $"{name}|{k.name}|shadow", (List<Matrix4x4>)Get(Get(k.men, "shadows"), "list"));
+            foreach (var k in kinds) Matrices(w, $"{name}|{k.name}|shadow", new List<Matrix4x4>((Matrix4x4[])Get(Get(k.men, "shadows"), "buffer")));
             var gear = Get(kinds[0].men, "gear");
             if (gear == null) return;
             var rods = (IList)Get(gear, "rods");

@@ -39,8 +39,8 @@ namespace SailingGame.Combat
     {
         const float EngagedLinger = 40f;        // s the captains of a side stay at their guns, lanyard in hand, after its last shot or reload
         const float Flinch = 0.9f;              // s after the shot before the work starts
-        const float SightTime = 1.7f;           // s the captain sights along the barrel when the gun is out
-        const float Brace = 0.3f;               // s before the shot the men know it comes ("Fire!")
+        const float Usual = 9.3f;               // s of work in a usual reload, the flinch and the run-out aside
+        const float Brace = 0.5f;               // s before the shot the men know it comes ("Fire!")
         const float SameLevel = 1.0f;           // m: guns of one deck differ in height by the sheer, less than this
 
         /// <summary>What a man of this role (0 captain, 1 sponger, 2 loader) does with nothing to do, instead of his own choice
@@ -69,6 +69,9 @@ namespace SailingGame.Combat
         public int StationCount => stations.Count;
         public int StationGun(int k) => stations[k].gun;
         public float StationLength(int k) => stations[k].L;
+        /// <summary>The sponger of a station in figures, for the editor's films.</summary>
+        public string SpongerNow(int k) => stations[k].told;
+        public static bool Telling;
         public Vector3 StationPoint(int k, Vector3 local) => stations[k].W(local);
         public Vector3 StationDir(int k, Vector3 local) => stations[k].Dir(local);
 
@@ -135,7 +138,7 @@ namespace SailingGame.Combat
             gear.Clear(); shadows.Clear();
             Bounds bounds = default; bool any = false;
             float shipFar = (eye - ship.position).magnitude;
-            level = Crew.LevelAt(shipFar, level);
+            int before = level; level = Crew.LevelAt(shipFar, level); Crew.Look(view);
             if (level == Crew.Gone)
             {
                 // a ship this far: her men are hidden once, and no gun is asked anything until she is near again
@@ -146,6 +149,9 @@ namespace SailingGame.Combat
             deck.Ride(ship);
             // the whole ship out of the view: her men go with her and nothing else is done (#257); the time is owed to them
             if (view != null && !Crew.Sees(view, ship.position, reach)) { missed += dt; missedReal += real; return; }
+            // past Crew.MiddleWithin they have no gear and no shadows and are posed a few times a second: their guns are gone through no
+            // oftener than that asks (2027-01-01), the men ride the deck between
+            if (level == Crew.Coarse && before == level && missedReal + real < Crew.CoarseEvery) { missed += dt; missedReal += real; return; }
             dt += missed; real += missedReal; missed = missedReal = 0f;
             foreach (var st in stations)
             {
@@ -336,6 +342,7 @@ namespace SailingGame.Combat
         {
             public Phase phase;
             public float w;                     // Work: 0..1 of the time between the flinch and the run-out
+            public float slow;                  // Work: times longer than usual it takes: every move keeps its own pace, and he waits between them
             public float runU;                  // RunOut: 0..1
             public float fireT;                 // Fire: s since the shot
             public float readyT;                // Ready: s the gun has been ready
@@ -356,9 +363,9 @@ namespace SailingGame.Combat
             public bool shown;
             public bool lowDeck;                // something close overhead: shorter men, nothing held high
             public float room;                  // m of room over the deck here
-            public float gap; public int gapMan;
+            public float gap; public int gapMan; public string told;
             System.Random rng;
-            float lag, early, warp = 1f, readyT = 100f, lastSince = float.PositiveInfinity;
+            float lag, early, readyT = 100f, lastSince = float.PositiveInfinity;
             CrewPace pace;
 
             // the gun now
@@ -366,7 +373,7 @@ namespace SailingGame.Combat
             GunCycle cycle;
 
             // the gear
-            float staffK, staffKVel, staffLen, depth, bore;
+            float staffK, staffKVel, staffLen, depth, bore, aside, asideVel;   // aside: 1 held beside the muzzle, the mouth free for the loader
             Vector3 staffA, staffU;             // the staff's head and the way to its other end
             Vector3 lanyardEnd, lanyardHand; float lanyardW;
             readonly Vector3[] fallA = new Vector3[2], fallB = new Vector3[2];
@@ -414,9 +421,9 @@ namespace SailingGame.Combat
                 string who = "gunner " + (c.name ?? gun.ToString());
                 st.men = new[]
                 {
-                    Man.Make(st, 0, side, "Gunner", who + " (captain)"),
-                    Man.Make(st, 1, -side, st.rng.NextDouble() < 0.5 ? "Gunner" : "Topman", who + " (sponger)"),
-                    Man.Make(st, 2, side, st.rng.NextDouble() < 0.5 ? "Gunner" : "Topman", who + " (loader)"),
+                    Man.Make(st, 0, side, CrewCast.Captain(gun), who + " (captain)"),
+                    Man.Make(st, 1, -side, CrewCast.Hand(gun, 0), who + " (sponger)"),
+                    Man.Make(st, 2, side, CrewCast.Hand(gun, 1), who + " (loader)"),
                 };
                 foreach (var m in st.men) if (m == null) { st.Destroy(); return null; }
                 st.Frame();
@@ -459,7 +466,7 @@ namespace SailingGame.Combat
                     {
                         // every reload this crew has its own start, pace and rest at the end
                         foreach (var m in men) m.NewShot();
-                        lag = Rand(0f, 1.1f); early = Rand(0f, 0.15f); warp = Rand(0.85f, 1.2f);
+                        lag = Rand(0f, 0.5f); early = Rand(0f, 0.05f);
                     }
                     lastSince = c.sinceShot;
                     carriedKind = -1; fallW[0] = fallW[1] = 0f; lanyardW = 0f;
@@ -470,7 +477,7 @@ namespace SailingGame.Combat
                     var m = men[i];
                     // all three at every gun, fight or not (#236); never before his first pose (#235): the pace poses them at once
                     if (!menOn) m.rig.Shown = true;
-                    m.rig.Detail(o.level);
+                    m.rig.Detail(o.level, far);
                     if (!pose) continue;   // he goes with the ship: CrewDeck
                     var k = ClockOf(c, m.lag + (i == 0 ? 0f : lag), runOut);
                     var t = new Target { wide = 0.12f, gunHand = HandT.Hang, farHand = HandT.Hang };
@@ -482,6 +489,9 @@ namespace SailingGame.Combat
                     if (far < CrewShadow.Within * 1.2f) m.rig.Shadow(m.shadow, o.toLocal, up); else m.shadow.made = false;
                     if (i == 0 && lanyardW > 0.5f) lanyardHand = Loc(m.GunWrist);
                     if (m.gap > gap) { gap = m.gap; gapMan = i; }
+#if UNITY_EDITOR
+                    if (i == 1 && Telling) told = $"{k.phase} w {k.w:F3} staff {staffK:F2} at {m.Root.x:F2},{m.Root.y:F2} to {t.spot.x:F2},{t.spot.y:F2} yaw {t.yaw:F0} drop {t.drop:F2} lean {t.lean:F0} work {t.work} {t.workAt:F2} gun {t.gunHand.p} {t.gunHand.mode} far {t.farHand.p} {m.Figures} gap {m.gap * 100f:F0}";
+#endif
                 }
                 menOn = true;
             }
@@ -495,15 +505,13 @@ namespace SailingGame.Combat
                 if (c.left < runOut) { k.phase = Phase.RunOut; k.runU = 1f - c.left / Mathf.Max(runOut, 1e-3f); k.w = 1f; return k; }
                 float whole = float.IsInfinity(c.left) ? float.PositiveInfinity : since + c.left - runOut - Flinch;
                 k.phase = Phase.Work;
-                k.w = float.IsInfinity(whole) ? 0f : Mathf.Pow(Mathf.Clamp01((since - Flinch) / Mathf.Max(whole, 2f) / (1f - early)), warp);
+                k.w = float.IsInfinity(whole) ? 0f : Mathf.Clamp01((since - Flinch) / Mathf.Max(whole, 2f) / (1f - early));
+                k.slow = float.IsInfinity(whole) ? 1f : Mathf.Max(1f, whole * (1f - early) / Usual);
                 return k;
             }
 
             // ---------------------------------------------------------------- small helpers of the roles
 
-            static float Ramp(float a, float b, float x) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(a, b, x));
-            /// <summary>1 inside a..b, with soft ends of `soft`.</summary>
-            static float Span(float a, float b, float x, float soft = 0.015f) => Ramp(a - soft, a + soft, x) * (1f - Ramp(b - soft, b + soft, x));
 
             /// <summary>How far through a pull on the tackles the men are, 0..1..0, for u = 0..1 of the run-out; out: they hold the rope.</summary>
             static float Pull(float u, out bool holds)
@@ -513,33 +521,16 @@ namespace SailingGame.Combat
                 return holds ? Mathf.SmoothStep(0f, 1f, f / 0.7f) : 1f - Mathf.SmoothStep(0f, 1f, (f - 0.72f) / 0.28f);
             }
 
-            void Ears(Man m, ref Target t, float how)
-            {
-                float head = m.rig.stature - 0.13f;
-                t.gunHand = HandT.At(By(t, m, -m.side * 0.10f, head, 0.03f), 0.15f, 0.07f).Turned(new Vector3(0.1f, 1f, -0.2f), Vector3.right);
-                t.farHand = HandT.At(By(t, m, m.side * 0.10f, head, 0.03f), 0.15f, 0.07f).Turned(new Vector3(0.1f, 1f, -0.2f), Vector3.right);
-                t.drop += 0.10f * how; t.lean += 8f * how;
-            }
+            void Ears(ref Target t) { t.gunHand = t.farHand = HandT.Ear; t.gunHand.snap = t.farHand.snap = 0.13f; }
 
-            /// <summary>The men at the shot: each his own way.</summary>
-            void Flinched(Man m, ref Target t, float how)
-            {
-                if (m.flinch == 0) Ears(m, ref t, how);
-                else if (m.flinch == 1)
-                {
-                    // turns away, a shoulder up, an arm before his face
-                    t.yaw += m.side * 34f * how; t.drop += 0.08f * how; t.lean += 10f * how;
-                    t.gunHand = HandT.At(By(t, m, m.side * -0.02f, m.rig.stature - 0.2f, 0.22f), 0.3f, 0.07f);
-                }
-                else { t.drop += 0.2f * how; t.lean += 22f * how; t.gunHand = HandT.At(By(t, m, -m.side * 0.16f, m.rig.stature - 0.12f, 0.1f), 0.2f, 0.07f); }
-                t.look = new Vector3(m.side * 3f, 1.2f, -2f);
-            }
+            /// <summary>How far through a move he is, 0..1, that starts at `from` of the work and takes `part` of a usual one.</summary>
+            static float Through(in Clock k, float from, float part) => Mathf.Clamp01((k.w - from) * k.slow / part);
 
             // ---------------------------------------------------------------- the captain
 
             void Captain(Man m, in Clock k, ref Target t)
             {
-                float s = m.side, near = Mathf.Max(rb + 0.36f, wC * 0.55f + 0.24f), away = s * Place(m).x;
+                float s = m.side, near = Mathf.Max(rb + 0.30f, wC * 0.55f + 0.20f), away = s * Place(m).x;
                 Vector3 vent = new Vector3(0f, H + rb + 0.02f, bz + 0.12f);
                 Vector2 clear = Place(m);
                 t.look = new Vector3(0f, H, mz);
@@ -551,63 +542,23 @@ namespace SailingGame.Combat
                     Idle(m, ref t, clear, true);
                     return;
                 }
-                switch (k.phase)
+                // in the fight he knows two places: clear of the recoil with the lanyard, and by the breech with a hand on the vent
+                // while she is loaded. He walks from one to the other, he neither crouches nor shoves (the user, 2027-01-01: calm men)
+                t.calm = t.near = true;
+                if (k.phase == Phase.Work && k.w < 0.86f)
                 {
-                    case Phase.Ready:
-                        if (k.readyT < SightTime)
-                        {
-                            // down behind the breech, an eye along the barrel
-                            t.spot = new Vector2(s * 0.16f, bz - rear - 0.42f); t.yaw = -s * 6f; t.wide = 0.16f;
-                            t.drop = Mathf.Clamp(m.rig.stature - 0.35f - (H + rb + 0.30f), 0.05f, 0.5f) * 0.75f; t.lean = 36f;
-                            t.gunHand = HandT.At(vent + new Vector3(s * 0.06f, 0.03f, -0.2f), 0.25f, 0.14f);
-                            t.farHand = HandT.At(By(t, m, s * 0.17f, 0.52f, 0.2f), 0.3f, 0.2f);
-                            t.look = new Vector3(0f, H + rb + 0.1f, L + 30f);
-                            break;
-                        }
-                        // clear of the recoil, the lanyard taut
-                        t.spot = clear; t.yaw = -s * 24f; t.drop = 0.04f; t.lean = 4f; t.wide = 0.15f; t.lunge = -0.12f;
-                        float held = Mathf.Min(H + rb + 0.14f, m.rig.hipHeight + 0.22f);
-                        lanyardEnd = new Vector3(s * (away - 0.26f), held, clear.y + 0.30f); lanyardW = 1f;
-                        t.look = new Vector3(0f, 1.4f, L + 40f);
-                        if (k.pre < Brace)
-                        {
-                            lanyardEnd = new Vector3(s * (away + 0.04f), held + 0.16f, clear.y - 0.2f);
-                            t.lean = -5f; t.look = new Vector3(s * 3f, 1.4f, -1f); t.twist = s * 14f;
-                        }
-                        t.gunHand = HandT.At(lanyardEnd, 0.95f, k.pre < Brace ? 0.045f : 0.16f);
-                        break;
-                    case Phase.Fire:
-                        t.spot = clear; t.yaw = -s * 24f + s * 16f; t.drop = 0.1f; t.lean = -4f; t.wide = 0.15f; t.twist = s * 18f;
-                        lanyardEnd = new Vector3(s * (away + 0.06f), Mathf.Min(H + rb + 0.14f, m.rig.hipHeight + 0.22f) + 0.12f, clear.y - 0.22f); lanyardW = 1f;
-                        t.gunHand = HandT.At(lanyardEnd, 0.95f, 0.06f);
-                        t.farHand = HandT.At(By(t, m, -s * 0.05f, m.rig.stature - 0.2f, 0.2f), 0.3f, 0.08f);
-                        t.look = new Vector3(s * 3f, 1.3f, -2f);
-                        break;
-                    case Phase.Work:
-                    {
-                        // at the breech, a thumb on the vent while she is sponged and loaded; then he pricks the cartridge and primes
-                        t.spot = new Vector2(s * near, bz + 0.02f); t.yaw = -s * 72f; t.wide = 0.14f;
-                        t.drop = 0.06f + 0.5f * Mathf.Clamp(m.rig.shoulderHeight - (H + rb) - 0.55f, 0f, 0.5f); t.lean = 18f;
-                        float prime = Ramp(0.84f, 0.88f, k.w);
-                        float fuss = prime * 0.02f * Mathf.Sin(m.now * 9f);
-                        t.gunHand = HandT.At(vent + new Vector3(s * 0.03f, 0.04f + fuss, -0.02f), 0.3f, 0.12f);
-                        if (prime > 0.5f) t.farHand = HandT.At(vent + new Vector3(s * 0.05f, 0.12f - fuss, 0.10f), 0.6f, 0.14f);
-                        else if (m.ready == 1) t.farHand = HandT.At(By(t, m, s * 0.2f, m.rig.hipHeight + 0.06f, 0.04f), 0.5f, 0.25f);
-                        t.lean += prime * 10f; t.drop += prime * 0.05f;
-                        t.look = prime > 0.5f ? vent : m.Glance(this, new Vector3(0f, H, mz));
-                        break;
-                    }
-                    case Phase.RunOut:
-                    {
-                        // shoves the carriage with the men on the tackles
-                        float p = Pull(k.runU, out _);
-                        t.spot = new Vector2(s * 0.10f, bz - rear - 0.50f + 0.05f * p); t.yaw = -s * 5f; t.wide = 0.14f; t.lunge = 0.36f;
-                        t.drop = Mathf.Clamp(m.rig.shoulderHeight - H - 0.25f, 0.1f, 0.45f) + 0.06f * p; t.lean = 30f + 10f * p;
-                        t.gunHand = HandT.At(new Vector3(-s * 0.13f, H + 0.02f, bz - rear + 0.02f), 0.2f, 0.07f);
-                        t.farHand = HandT.At(new Vector3(s * 0.17f, H + 0.02f, bz - rear + 0.02f), 0.2f, 0.07f);
-                        break;
-                    }
+                    t.spot = new Vector2(s * near, bz + 0.02f); t.yaw = -s * 62f; t.lean = 12f + 16f * Mathf.Clamp01((m.rig.shoulderHeight - H - rb - 0.40f) / 0.3f);      // he bends his back to the vent, not his knees
+                    if ((m.Root - t.spot).magnitude < 0.3f) t.gunHand = HandT.At(vent + new Vector3(s * 0.03f, 0.04f, -0.02f), 0.3f, 0.22f);
+                    t.look = m.Glance(this, new Vector3(0f, H, mz));
+                    return;
                 }
+                t.spot = clear; t.yaw = -s * 24f;
+                t.look = new Vector3(0f, 1.4f, L + 40f);
+                if (k.phase == Phase.Work || k.phase == Phase.RunOut && (m.Root - clear).magnitude > 0.3f) { t.look = new Vector3(0f, H, mz); return; }
+                bool pulls = k.phase == Phase.Fire || k.pre < 0.12f;
+                float held = Mathf.Min(H + rb + 0.14f, m.rig.hipHeight + 0.22f);
+                lanyardEnd = new Vector3(s * (away - (pulls ? 0.10f : 0.26f)), held + (pulls ? 0.10f : 0f), clear.y + (pulls ? 0.04f : 0.30f)); lanyardW = 1f;
+                t.gunHand = HandT.At(lanyardEnd, 0.95f, pulls ? 0.07f : 0.2f);
             }
 
             // ---------------------------------------------------------------- the sponger and his staff
@@ -617,12 +568,13 @@ namespace SailingGame.Combat
             void StaffAt(float k, float d)
             {
                 float s = men[1].side;
-                Vector3 restA = new Vector3(s * (wC + 0.78f), 0.035f, zWall - 0.2f), restU = new Vector3(0f, 0f, -1f);
-                Vector3 heldU = new Vector3(s * 0.06f, -1f, -0.05f).normalized, heldA = new Vector3(s * (rm + 0.20f), 0.02f, zLoad + 0.06f) - heldU * staffLen;
+                // it leans on the ship's side by his place, head up; he takes it with one hand and stands it before him. No bending to the deck
+                Vector3 restU = new Vector3(0f, -1f, -0.13f).normalized, restA = new Vector3(s * (wC + 0.62f), 0.02f, zWall - 0.40f) - restU * staffLen;
+                Vector3 heldU = Vector3.down, heldA = new Vector3(s * (wC + 0.50f), staffLen + 0.02f, zWall - 0.34f);
                 // no room to stand it up under a gangway: drawn, it stays in line with the bore, its end out of the port
-                // (and on the deck it lies head inboard, so that he feeds it out of the port hand over hand)
-                if (lowDeck) { heldU = restU = new Vector3(0f, 0f, 1f); heldA = new Vector3(0f, H, mz + 0.04f); restA.z -= staffLen; }
-                Vector3 boreA = new Vector3(0f, H, mz - d), boreU = new Vector3(0f, 0f, 1f);
+                // (on the deck it lies head inboard, and he holds it so at his hip: it goes out of the port and back without turning round)
+                if (lowDeck) { heldU = restU = new Vector3(0f, 0f, 1f); heldA = new Vector3(s * (wC + 0.30f), 0.86f, zWall - 0.15f - staffLen); restA = new Vector3(s * (wC + 0.78f), 0.035f, zWall - 0.2f - staffLen); }
+                Vector3 boreA = new Vector3(s * aside * (rm + 0.16f), H + 0.26f * aside, mz - d + 0.10f * aside), boreU = new Vector3(0f, -0.14f * aside, 1f).normalized;
                 if (k <= 1f)
                 {
                     float e = Mathf.SmoothStep(0f, 1f, k);
@@ -636,60 +588,58 @@ namespace SailingGame.Combat
                 staffK = k; depth = d;
             }
 
-            /// <summary>The staff's way down the bore and back for u = 0..1; `thumps`: blows at the bottom (ramming home).</summary>
-            float Stroke(float u, int thumps, out float pump)
+            /// <summary>One long push down the bore, a moment at the bottom, one long pull out. `reach`: 1 his hands are at the muzzle, 0 drawn back.</summary>
+            static float Stroke(float u, bool rams, out float reach)
             {
-                float d;
-                if (u < 0.4f) { d = Mathf.SmoothStep(0f, 1f, u / 0.4f); pump = Mathf.Sin(u / 0.4f * Mathf.PI * 2f); }
-                else if (u < 0.62f)
-                {
-                    float v = (u - 0.4f) / 0.22f;
-                    pump = thumps > 0 ? Mathf.Abs(Mathf.Sin(v * Mathf.PI * thumps)) : 0.3f * Mathf.Sin(v * Mathf.PI * 4f);
-                    d = 1f - (thumps > 0 ? 0.13f * pump : 0f);
-                }
-                else { float v = (u - 0.62f) / 0.38f; d = 1f - Mathf.SmoothStep(0f, 1f, v); pump = -Mathf.Sin(v * Mathf.PI * 2f); }
-                return d * bore;
+                if (u < 0.42f) return reach = Mathf.SmoothStep(0f, 1f, u / 0.42f);
+                if (u < 0.56f) { reach = 1f; float v = (u - 0.42f) / 0.14f; return 1f - (rams ? 0.07f * Mathf.Sin(v * Mathf.PI) : 0f); }   // rammed home with one blow
+                return reach = 1f - Mathf.SmoothStep(0f, 1f, (u - 0.56f) / 0.44f);
             }
 
+            /// <summary>In the fight he stays by the muzzle with the staff upright beside him; of a reload he makes two moves, each once
+            /// and at its own pace: sponges her, and rams the charge home.</summary>
             void Sponger(Man m, in Clock k, ref Target t, float dt)
             {
                 float s = m.side;
-                if (k.phase != Phase.Work) { staffK = Damp(staffK, 0f, ref staffKVel, 0.15f, dt); StaffAt(staffK, 0f); Hand(m, k, ref t); return; }
-                float w = k.w;
-                // sponge 0.09-0.27, ram the cartridge home 0.40-0.57, the shot 0.71-0.87; between, the staff is drawn and held
-                float inBore = Mathf.Max(Span(0.085f, 0.275f, w), Mathf.Max(Span(0.395f, 0.575f, w), Span(0.705f, 0.875f, w)));
-                float held = Span(0.02f, 0.93f, w, 0.012f);
-                float want = held < 0.5f ? 0f : inBore > 0.5f ? 2f : 1f;
-                float pump = 0f, d = 0f;
-                if (w > 0.09f && w < 0.27f) d = Stroke((w - 0.09f) / 0.18f, 0, out pump);
-                else if (w > 0.40f && w < 0.57f) d = Stroke((w - 0.40f) / 0.17f, 1 + m.more, out pump);
-                else if (w > 0.71f && w < 0.87f) d = Stroke((w - 0.71f) / 0.16f, 2 + m.more2, out pump);
-                staffK = Damp(staffK, want, ref staffKVel, 0.15f, dt);
-                float inK = Mathf.InverseLerp(1.15f, 2f, staffK);
-                StaffAt(staffK, d * Mathf.InverseLerp(1.9f, 2f, staffK));
-
-                if (w > 0.94f) { Hand(m, k, ref t); return; }
-                // he picks it off the deck bent double, stands it by the muzzle, works it down the bore on bent knees
-                float up01 = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.1f, 0.9f, staffK));
-                Vector2 pick = new Vector2(s * (wC + 0.42f), zWall - 0.95f), work = new Vector2(s * (rm + 0.38f), zLoad);
-                t.spot = Vector2.Lerp(pick, work, up01);
-                t.yaw = Mathf.Lerp(s * 62f, -s * 100f, up01); t.wide = 0.17f;
-                float low = Mathf.Clamp01((m.rig.shoulderHeight - H - 0.25f) / 0.6f);
-                t.drop = Mathf.Lerp(0.42f, 0.04f + (0.05f + 0.16f * low) * inK, up01);
-                t.lean = Mathf.Lerp(62f, 4f + (14f + 26f * low + 6f * pump) * inK, up01);
-                t.twist = s * 8f * inK; t.lunge = 0.12f * inK;
-                if (held > 0.5f)
+                Vector2 stand = Place(m), work = new Vector2(s * (rm + 0.44f), Mathf.Min(mz + 0.22f, zWall - 0.46f));
+                if (!k.engaged)
                 {
-                    // hands on the staff: a pace apart on the deck, at his chest upright, by the muzzle in the bore
-                    float a1, a2;
-                    float u1 = lowDeck ? 0.07f : staffLen - 1.28f, u2 = lowDeck ? 0.31f : staffLen - 0.95f;
-                    if (staffK <= 1f) { a1 = Mathf.Lerp(lowDeck ? staffLen - 0.95f : 0.55f, u1, staffK); a2 = Mathf.Lerp(lowDeck ? staffLen - 0.6f : 1.0f, u2, staffK); }
-                    else { float e = Mathf.SmoothStep(0f, 1f, staffK - 1f); a1 = Mathf.Lerp(u1, depth + 0.07f + 0.06f * pump, e); a2 = Mathf.Lerp(u2, depth + 0.31f + 0.06f * pump, e); }
-                    Vector3 palm = staffK <= 1f ? Vector3.Lerp(Vector3.down, new Vector3(-s, 0f, 0f), staffK) : Vector3.Lerp(new Vector3(-s, 0f, 0f), new Vector3(-s, -0.5f, 0f), staffK - 1f);
-                    t.gunHand = HandT.On(staffA + staffU * a1, staffU, palm);
-                    t.farHand = HandT.On(staffA + staffU * a2, staffU, palm);
+                    // the fight is over, or not begun: the staff goes back against the side, he to his place
+                    staffK = Damp(staffK, 0f, ref staffKVel, 0.3f, dt); aside = 0f; StaffAt(staffK, 0f);
+                    if (staffK < 0.05f) { Hand(m, k, ref t); return; }
                 }
-                t.look = staffK > 0.5f ? new Vector3(0f, H, mz) : staffA + staffU * 0.7f;
+                const float Sponge = 0.13f, Ram = 0.64f, Takes = 0.25f;      // of the work
+                bool works = k.phase == Phase.Work && k.w > 0.05f && k.w < Ram + 0.03f + Takes / k.slow;
+                bool there = staffK > 0.03f || (m.Root - stand).magnitude < 0.3f;
+                float want = !k.engaged || !there ? 0f : works ? 2f : 1f;
+                if (want > 1.5f && staffK > 0.9f && staffK < 1.2f && (m.Root - work).magnitude > 0.25f) want = 1f;     // not before he is at the muzzle
+                staffK = Damp(staffK, want, ref staffKVel, want < staffK ? 0.27f : 0.2f, dt);
+                float push = 0f, d = 0f, inBore = Mathf.InverseLerp(1.15f, 2f, staffK), in1 = Through(k, Sponge, Takes), in2 = Through(k, Ram, Takes);
+                if (works) d = (in2 > 0f ? Stroke(in2, true, out push) : Stroke(in1, false, out push)) * bore;
+                aside = Damp(aside, works && in1 >= 1f && k.w < Ram - 0.03f ? 1f : 0f, ref asideVel, 0.2f, dt);
+                StaffAt(staffK, d * Mathf.InverseLerp(1.9f, 2f, staffK) * (1f - aside));
+
+                t.calm = t.near = true; t.look = new Vector3(0f, H, mz);
+                t.spot = works && staffK > 0.9f || staffK > 1.45f ? work : stand;
+                t.yaw = Mathf.Lerp(-s * 78f, -s * 128f, inBore);             // he looks in along the barrel: a push of the staff goes ahead of him, not sideways
+                if (!works) t.look = m.Glance(this, new Vector3(-s * 1f, 1.3f, k.phase == Phase.Ready ? L + 30f : 0f));
+                if (inBore > 0.25f)
+                {
+                    float low = Mathf.Clamp01((m.rig.shoulderHeight - H - 0.3f) / 0.6f);
+                    t.work = "push"; t.workAt = Mathf.Lerp(0.05f + 0.25f * low, 0.75f + 0.25f * low, push) * (1f - 0.7f * aside); t.deep = 0.5f; t.drop = 0.10f * low * (1f - aside); t.lean = 8f * low * (1f - aside);
+                }
+                else if (lowDeck && staffK < 0.8f && there && k.engaged) { float down = 1f - staffK / 0.8f; t.work = "haul"; t.workAt = 0.5f * down; t.deep = 0.8f * down; t.drop = 0.42f * down; t.lean = 55f * down; }
+                if (!there || staffK < 0.02f && !k.engaged) return;
+                if (!lowDeck && inBore < 0.05f)
+                {
+                    t.farHand = HandT.On(staffA + staffU * (staffLen - 1.18f * m.rig.stature / 1.7f), staffU, new Vector3(0f, 0f, 1f), 1f, 0.16f);   // upright, in one hand
+                    return;
+                }
+                // two hands: they go with the staff from where he stands drawn back to the muzzle, and it slides a little through them
+                float second = works ? 0.27f : 0.05f, upright = lowDeck ? staffLen - 0.85f : staffLen - 1.28f, h1 = depth + 0.08f + 0.30f * (1f - push) * (1f - 0.8f * aside), e = Mathf.SmoothStep(0f, 1f, staffK - 1f);
+                Vector3 palm = new Vector3(-s, -0.4f, 0f);
+                if (works || lowDeck || staffK > 1.85f) t.gunHand = HandT.On(staffA + staffU * Mathf.Lerp(upright, h1, e), staffU, palm, 1f, 0.09f);      // swung upright again it is in one hand
+                t.farHand = HandT.On(staffA + staffU * Mathf.Lerp(upright + 0.30f, h1 + second, e), staffU, palm, 1f, 0.09f);
             }
 
             // ---------------------------------------------------------------- the loader
@@ -697,46 +647,26 @@ namespace SailingGame.Combat
             void Loader(Man m, in Clock k, ref Target t)
             {
                 float s = m.side;
-                if (k.phase != Phase.Work || k.w > 0.93f) { Hand(m, k, ref t); return; }
-                float w = k.w;
-                Vector2 by = new Vector2(s * (rm + 0.62f), zLoad - 0.42f), at = new Vector2(s * (rm + 0.38f), zLoad + 0.04f);
+                if (k.phase != Phase.Work || k.w > 0.66f) { Hand(m, k, ref t); return; }
+                Vector2 by = new Vector2(s * (rm + 0.66f), zLoad - 0.42f), at = new Vector2(s * (rm + 0.42f), zLoad + 0.04f);
                 Vector3 mouth = new Vector3(0f, H, mz + 0.10f);
                 float low = Mathf.Clamp01((m.rig.shoulderHeight - H - 0.22f) / 0.6f);
-                // stands by while she is sponged and rammed
-                t.spot = by; t.yaw = -s * 66f; t.drop = 0.03f; t.lean = 3f; t.wide = 0.12f;
-                t.look = m.Glance(this, new Vector3(0f, H, mz));
-
-                // the cartridge: out of the box at his hip, carried in both hands, into the muzzle
-                float c1 = Span(0.20f, 0.39f, w);
-                if (c1 > 0.01f)
+                // stands by while she is sponged, the charge ready in his hands; then puts it into the muzzle, once
+                t.calm = t.near = true; t.spot = by; t.yaw = -s * 66f; t.look = m.Glance(this, new Vector3(0f, H, mz));
+                float takes = Through(k, 0.16f, 0.06f), put = Mathf.SmoothStep(0f, 1f, Through(k, 0.42f, 0.11f)), push = Through(k, 0.53f, 0.05f), done = Through(k, 0.59f, 0.05f);
+                if (takes <= 0f) return;
+                float near = Mathf.SmoothStep(0f, 1f, Through(k, 0.38f, 0.08f));
+                t.spot = Vector2.Lerp(by, at, near * (1f - done));
+                if (done >= 1f) return;
+                Vector3 chest = By(t, m, 0f, m.rig.shoulderHeight - 0.26f, 0.27f), held = Vector3.Lerp(chest, mouth + new Vector3(0f, 0f, -0.24f * push), put);
+                if (put > 0f) { t.work = "feed"; t.workAt = put * (1f - done); t.deep = 0.5f; t.drop = 0.18f * low * put * (1f - done); t.lean = 12f * low * put * (1f - done); }
+                if (done <= 0f)
                 {
-                    float carry = Ramp(0.26f, 0.30f, w), put = Ramp(0.325f, 0.365f, w), push = Ramp(0.365f, 0.385f, w);
-                    Vector3 hip = By(t, m, s * 0.19f, m.rig.hipHeight + 0.08f, 0.02f);
-                    t.spot = Vector2.Lerp(by, at, carry); t.drop = Mathf.Lerp(0.10f, 0.14f + 0.34f * low, put); t.lean = Mathf.Lerp(8f, 12f + 12f * low, put); t.twist = -s * 16f * put;
-                    Vector3 chest = By(t, m, 0f, m.rig.shoulderHeight - 0.22f, 0.26f);
-                    Vector3 held = Vector3.Lerp(Vector3.Lerp(hip, chest, carry), mouth + new Vector3(0f, 0f, -0.2f * push), put);
-                    t.farHand = HandT.At(held + new Vector3(0f, -0.02f, 0.07f), 0.6f, 0.11f);
-                    if (carry > 0.3f) t.gunHand = HandT.At(held + new Vector3(0f, -0.02f, -0.07f), 0.6f, 0.11f);
-                    if (w > 0.215f && w < 0.385f) { carried = held; carriedR = Mathf.Min(0.06f, rm * 0.55f); carriedKind = 0; }
-                    t.look = put > 0.3f ? mouth : held;
+                    t.farHand = HandT.At(held + new Vector3(0f, -0.02f, 0.07f), 0.6f, 0.13f);
+                    t.gunHand = HandT.At(held + new Vector3(0f, -0.02f, -0.07f), 0.6f, 0.13f);
                 }
-                // the shot: off the deck by the side, up to the muzzle
-                float c2 = Span(0.55f, 0.705f, w);
-                if (c2 > 0.01f)
-                {
-                    float down = Span(0.565f, 0.625f, w, 0.02f), put = Ramp(0.645f, 0.68f, w), push = Ramp(0.68f, 0.70f, w);
-                    Vector3 deck = new Vector3(s * (rm + 1.02f), 0.11f, zLoad - 0.12f);
-                    t.spot = Vector2.Lerp(Vector2.Lerp(by, new Vector2(s * (rm + 0.56f), zLoad - 0.2f), down), at, put); t.yaw = Mathf.Lerp(-s * 66f, s * 78f, down);
-                    t.drop = Mathf.Max(0.52f * down, Mathf.Lerp(0.10f, 0.14f + 0.34f * low, put)); t.lean = Mathf.Max(56f * down, Mathf.Lerp(8f, 12f + 12f * low, put));
-                    t.wide = 0.17f; t.twist = -s * 16f * put * (1f - down);
-                    Vector3 belly = By(t, m, 0f, m.rig.hipHeight + 0.14f, 0.24f);
-                    bool has = w > 0.60f;
-                    Vector3 held = !has ? deck : Vector3.Lerp(Vector3.Lerp(deck, belly, 1f - down), mouth + new Vector3(0f, 0f, -0.2f * push), put);
-                    t.gunHand = HandT.At(held + new Vector3(0f, -0.05f, -0.07f), 0.5f, 0.1f);
-                    t.farHand = HandT.At(held + new Vector3(0f, -0.05f, 0.07f), 0.5f, 0.1f);
-                    if (has && w < 0.70f) { carried = held; carriedR = Mathf.Min(0.075f, rm * 0.62f); carriedKind = 1; }
-                    t.look = put > 0.3f ? mouth : deck;
-                }
+                if (takes >= 1f && push < 1f) { carried = held; carriedR = Mathf.Min(0.06f, rm * 0.55f); carriedKind = 0; }
+                t.look = put > 0.3f ? mouth : t.look;
             }
 
             // ---------------------------------------------------------------- the sponger and the loader away from the muzzle
@@ -754,9 +684,11 @@ namespace SailingGame.Combat
                     // the fall of the side tackle: from the ring bolt in the side back to his hands; he hauls with his weight
                     bool grips = true;
                     float p = k.phase == Phase.RunOut ? Pull(k.runU, out grips) : 0f;
+                    if ((m.Root - stay).magnitude > (m.hauls ? 0.5f : 0.2f)) { m.hauls = false; t.calm = t.near = true; t.look = new Vector3(0f, H, mz); return; }      // on his way to the fall, his hands empty
+                    m.hauls = true;
                     Vector3 ring = new Vector3(s * (wC + 0.36f), 0.56f, zWall - 0.04f);
                     t.yaw = -s * 5f; t.wide = 0.15f; t.lunge = 0.30f;
-                    t.drop = 0.14f + 0.12f * p; t.lean = 9f - 19f * p;
+                    t.drop = 0.14f + 0.12f * p; t.lean = 9f - 19f * p; t.work = "heave"; t.workAt = 0.10f + 0.26f * p;   // forward along the rope, then back with all his weight
                     t.spot = stay + new Vector2(0f, -0.10f * p);
                     Vector3 h1 = new Vector3(s * (wC + 0.37f), m.rig.hipHeight + 0.10f - t.drop * 0.6f, stay.y + 0.52f - 0.36f * p);
                     Vector3 axis = (ring - h1).normalized;
@@ -767,20 +699,23 @@ namespace SailingGame.Combat
                     t.look = new Vector3(0f, H, mz);
                     return;
                 }
-                if (k.phase == Phase.Fire) { t.drop = 0.12f; Flinched(m, ref t, 1f - Ramp(0.5f, Flinch, k.fireT)); return; }
+                if (k.phase == Phase.Fire) { t.calm = true; if (k.fireT < 0.6f) Ears(ref t); return; }
                 // ready: each waits his own way
                 if (k.pre < 1.5f) m.Settle();   // the order is given: back to his place
-                Idle(m, ref t, stay, false);
-                if (k.pre < Brace) Flinched(m, ref t, 1f);
+                if (k.engaged) { t.calm = true; m.doing = null; } else Idle(m, ref t, stay, false);      // in the fight he stands by, no pastimes
+                if (k.pre < Brace) { t.spot = stay; t.calm = true; m.doing = null; Ears(ref t); }
             }
 
             // ---------------------------------------------------------------- nothing to do: every man finds something
 
-            static readonly int[] HandActs = { 0, 0, 1, 2, 3, 4, 5, 6 }, CaptainActs = { 0, 0, 4, 6, 7, 8, 9 };   // not to the side: the loader is between
+            static readonly int[] HandActs = { 0, 0, 1, 4, 5, 5, 6, 7, 12, 13, 14 }, CaptainActs = { 0, 0, 4, 5, 5, 6, 7, 8, 9, 13, 14 };   // not to the side: the loader is between
 
             const float Pace = 1.3f;            // m the captain walks one way
             Vector2 RailSpot(float s) => new Vector2(s * (wC + 0.45f), zWall - 0.30f);
             Vector2 PortSpot(float s) => new Vector2(s * (wC + 0.28f), zWall - 0.50f);
+            Vector2 GunSpot(float s) => new Vector2(s * (wC + 0.20f), zStay + 0.30f);
+            /// <summary>Whom he talks with: the captain and the loader stand on one side, the sponger speaks across the gun.</summary>
+            public Man MateOf(Man m) => men[m.role == 0 ? 2 : m.role == 1 ? 2 : 0];
             float PaceZ(Vector2 home) => Mathf.Min(home.y, -rear - 0.6f);
 
             /// <summary>Nobody of any gun stands, or has his place, where this would take him (the user, 2026-12-18: two men in one, #240).</summary>
@@ -788,17 +723,20 @@ namespace SailingGame.Combat
             {
                 if (act == 1) return Free(m, RailSpot(m.side));
                 if (act == 2) return Free(m, PortSpot(m.side));
+                if (act == 12) return Free(m, GunSpot(m.side));
+                if (act == 13) return Free(m, home, 0.95f);         // his elbows are out
+                if (act == 5) return MateOf(m).CanListen;
                 if (act != 9) return true;
                 for (int k = 0; k <= 3; k++) if (!Free(m, new Vector2(home.x - m.side * Pace * k / 3f, PaceZ(home)))) return false;
                 return true;
             }
 
-            bool Free(Man m, Vector2 spot)
+            bool Free(Man m, Vector2 spot, float round = Elbows)
             {
                 Vector3 p = OnShip(spot);
                 foreach (var st in o.stations)
                     foreach (var n in st.men)
-                        if (n != m && ((n.claim - p).sqrMagnitude < Elbows * Elbows || (n.home - p).sqrMagnitude < Elbows * Elbows)) return false;
+                        if (n != m && ((n.claim - p).sqrMagnitude < round * round || (n.home - p).sqrMagnitude < round * round)) return false;
                 return true;
             }
 
@@ -821,7 +759,7 @@ namespace SailingGame.Combat
             public Vector3 OnShip(Vector2 spot) => deckLocal + rightLocal * spot.x + outLocal * spot.y;
 
             /// <summary>Where the man waits with the gun ready, before the neighbours are thought of.</summary>
-            public Vector2 Place(Man m) => new Vector2(m.side * (wC + 0.50f), m.role == 0 ? Mathf.Min(-0.55f, zStay - 0.85f) : zStay) + m.nudge;
+            public Vector2 Place(Man m) => new Vector2(m.side * (wC + 0.50f), m.role == 0 ? Mathf.Min(-0.55f, zStay - 0.85f) : m.role == 1 ? zWall - 0.66f : zStay) + m.nudge;
 
             /// <summary>Moves his place by `by` (the ship's space), not into his own gun nor far from it.</summary>
             public void Nudge(Man m, Vector3 by)
@@ -837,10 +775,9 @@ namespace SailingGame.Combat
             {
                 float s = m.side;
                 m.NextAct(captain ? CaptainActs : HandActs, this, home);
-                t.calm = true;
+                t.calm = true; m.doing = null;
                 float a = m.ActT, v = m.actA;
                 int act = m.act;
-                if (act == 5 && captain) act = 7;
                 switch (act)
                 {
                     case 1:   // at the side, looking out over it
@@ -867,12 +804,12 @@ namespace SailingGame.Combat
                         t.lean = 4f;
                         t.farHand = HandT.At(By(t, m, s * 0.12f + Mathf.Sin(a * 4f) * 0.05f, m.rig.stature - 0.14f, 0.16f), 0.25f, 0.12f).Own().Turned(new Vector3(1f, 0.25f, -0.1f), Vector3.back);
                         break;
-                    case 5:   // a word with his mate
+                    case 5: case 15:   // a word with his mate: one begins, the other hears him and answers
                     {
-                        bool withCaptain = s == men[0].side;
-                        t.yaw = withCaptain ? s * 150f : -s * 95f; t.drop = 0.03f;
-                        t.look = withCaptain ? new Vector3(s * (wC + 0.5f), 1.55f, Mathf.Min(-0.55f, zStay - 0.85f)) : new Vector3(-s * (wC + 0.5f), 1.55f, zStay);
-                        t.gunHand = HandT.At(By(t, m, -s * 0.18f, m.rig.shoulderHeight - 0.28f + 0.06f * Mathf.Sin(a * 3.1f), 0.30f + 0.05f * Mathf.Sin(a * 2.3f)), 0.4f, 0.15f).Turned(new Vector3(0.3f, 0.35f, 1f), new Vector3(1f, 0.35f, 0f));
+                        Vector2 mate = Place(m.mate ?? MateOf(m)), to = mate - home;
+                        t.yaw = Mathf.Atan2(to.x, to.y) * Mathf.Rad2Deg * 0.85f; t.look = new Vector3(mate.x, 1.5f, mate.y);
+                        if (m.Lively) { if (act == 5 == a < m.ActLong * 0.5f) m.doing = m.actA > 0f ? "talk" : "talk_m"; }
+                        else t.gunHand = HandT.At(By(t, m, -s * 0.18f, m.rig.shoulderHeight - 0.28f + 0.06f * Mathf.Sin(a * 3.1f), 0.30f + 0.05f * Mathf.Sin(a * 2.3f)), 0.4f, 0.15f).Turned(new Vector3(0.3f, 0.35f, 1f), new Vector3(1f, 0.35f, 0f));
                         break;
                     }
                     case 6:   // arms folded
@@ -886,13 +823,21 @@ namespace SailingGame.Combat
                         t.farHand = HandT.At(By(t, m, s * 0.13f, m.rig.stature - 0.12f, 0.17f), 0.1f, 0.2f).Own().Turned(new Vector3(1f, 0.1f, 0.15f), new Vector3(0f, -1f, -0.4f));
                         break;
                     case 8:   // looks his gun over, a hand on the breech
-                        t.spot = new Vector2(s * 0.18f, -rear - 0.42f); t.yaw = -s * 6f; t.lean = 28f; t.drop = 0.08f;   // from behind: the loader stands beside it
+                        t.spot = new Vector2(s * 0.18f, -rear - 0.42f); t.yaw = -s * 6f; t.lean = 26f; t.drop = 0.02f;   // from behind: the loader stands beside it
                         t.gunHand = HandT.At(new Vector3(s * rb * 0.3f, H + rb + 0.03f, 0.02f + 0.06f * Mathf.Sin(a * 1.3f)), 0.25f, 0.2f).Laid();
                         t.look = new Vector3(0f, H + rb, 0.2f);
                         break;
                     case 9:   // paces the deck behind his gun
                     {
-                        float z = PaceZ(home), u = 0.5f - 0.5f * Mathf.Cos(a * 0.55f);
+                        float z = PaceZ(home);
+                        if (m.Lively)
+                        {
+                            // from end to end at his own pace, and a moment at each before he turns back
+                            bool there = ((int)(a / 4.5f) & 1) == 0;
+                            t.spot = new Vector2(home.x - (there ? s * Pace : 0f), z); t.yaw = there ? -s * 90f : s * 90f; t.look = new Vector3(t.spot.x + (there ? -s : s) * 5f, 1.5f, z);
+                            break;
+                        }
+                        float u = 0.5f - 0.5f * Mathf.Cos(a * 0.55f);
                         t.walk = Mathf.Abs(Mathf.Sin(a * 0.55f)); t.wide = 0.09f;
                         bool inward = Mathf.Sin(a * 0.55f) > 0f;
                         t.spot = new Vector2(home.x - s * Pace * u, z); t.yaw = inward ? -s * 90f : s * 90f; t.drop = 0.02f;
@@ -915,8 +860,21 @@ namespace SailingGame.Combat
                         RightHand(m, ref t, HandT.At(By(t, m, 0.20f, 0.84f - 0.15f * stroke, 0.27f + 0.04f * stroke), 0.2f, 0.08f).Own().Turned(new Vector3(0.1f, -1f, 0.25f), new Vector3(0f, -0.2f, -1f)));
                         break;
                     }
+                    case 12:   // a hand on his gun
+                        t.spot = GunSpot(s); t.yaw = -s * 32f + v * 12f; t.lean = 4f;
+                        t.gunHand = HandT.At(new Vector3(s * rb * 0.45f, H + rb * 0.92f, zStay + 0.38f), 0.2f, 0.25f).Laid();
+                        break;
+                    case 13:   // hands on his hips
+                        t.lean = 1f; t.yaw = -s * 30f + v * 40f;
+                        t.gunHand = HandT.At(By(t, m, -s * 0.21f, m.rig.hipHeight + 0.07f, 0.02f), 0.5f, 0.25f).Own().Turned(new Vector3(0.35f, -0.6f, 0.7f), Vector3.right);
+                        t.farHand = HandT.At(By(t, m, s * 0.21f, m.rig.hipHeight + 0.07f, 0.02f), 0.5f, 0.25f).Own().Turned(new Vector3(0.35f, -0.6f, 0.7f), Vector3.right);
+                        break;
+                    case 14:   // hands behind his back
+                        t.yaw = -s * 20f + v * 60f; Behind(m, ref t);
+                        break;
                     default:   // stands his own way
-                        if (captain) { if (m.ready == 1) Behind(m, ref t); }
+                        if (m.Lively) { }   // as the actor stands
+                        else if (captain) { if (m.ready == 1) Behind(m, ref t); }
                         else if (m.ready == 0)
                         {
                             // down on his haunches, hands on his knees
@@ -967,18 +925,19 @@ namespace SailingGame.Combat
 
         class Man : CrewBody
         {
-            public bool stout;                  // the bearded gunner: folded arms do not go round him (the user, 2026-12-18)
+            public bool stout;                  // folded arms do not go round him (the user, 2026-12-18)
             public Vector2 nudge;               // m his place is moved off his neighbours', the station's space
             public Vector3 home, claim;         // the ship's space: his place, and where he is wanted now
             public int role;                    // 0 captain, 1 sponger, 2 loader
             public float lag;                   // s he is behind the gun's clock
-            public int ready, flinch;           // how he waits, how he takes the shot
+            public int ready;                   // how he waits
             public float idleYaw;
+            public bool hauls;                  // he has got to the fall of the tackle
             public int act, more, more2;        // what he does with nothing to do (Idle); extra thumps of his rammer
             public float actA;
             float actUntil, actStart;
             public float ActT => now - actStart;
-            static readonly float[] ActMin = { 4f, 6f, 4f, 4f, 2f, 4f, 5f, 3f, 4f, 7f, 4f, 2.5f }, ActMax = { 10f, 14f, 8f, 8f, 3f, 8f, 10f, 5f, 6f, 13f, 8f, 4f };
+            static readonly float[] ActMin = { 4f, 6f, 4f, 4f, 2f, 4f, 5f, 3f, 4f, 9f, 4f, 2.5f, 7f, 5f, 7f, 9f }, ActMax = { 10f, 14f, 8f, 8f, 3f, 20f, 10f, 5f, 8f, 18f, 8f, 4f, 15f, 11f, 15f, 20f };
 
             /// <summary>When he has had enough of what he does, something else from `set`.</summary>
             public void NextAct(int[] set, Station st, Vector2 home)
@@ -995,18 +954,26 @@ namespace SailingGame.Combat
                 int n = act;
                 for (int tries = 0; tries < 6 && n == act; tries++) { n = set[rng.Next(set.Length)]; if (!st.Room(this, n, home)) n = act; }
                 if (!st.Room(this, n, home)) n = 0;
-                if (n == 6 && stout) n = 10 + rng.Next(2);
-                act = n; actStart = now; actUntil = now + Rand(ActMin[n], ActMax[n]); actA = Rand(-1f, 1f);
+                if (n == 6 && stout) n = 10;
+                if (n == 14 && stout) n = st.Room(this, 13, home) ? 13 : 0;
+                act = n; actStart = now; actUntil = now + (n == 5 ? Rand(11f, 20f) : Rand(ActMin[n], ActMax[n])); actA = Rand(-1f, 1f); mate = null;
+                if (n != 5 || ShowAct != null) return;
+                mate = st.MateOf(this); mate.mate = this;
+                mate.act = 15; mate.actStart = mate.now; mate.actUntil = mate.now + actUntil - now; mate.actA = -actA;
             }
+            public Man mate;                    // whom he talks with
+            /// <summary>He only stands about: he may be spoken to.</summary>
+            public bool CanListen => act == 0 || act == 13 || act == 14;
+            public float ActLong => actUntil - actStart;
 
             /// <summary>Back to his place for a while.</summary>
             public void Settle() { if (act != 0) { act = 0; actStart = now; } actUntil = Mathf.Max(actUntil, now + 2f); }
             public Vector3 GunWrist => (side > 0f ? rig.left : rig.right).hand.position;
 
-            public static Man Make(Station st, int role, float side, string figure, string label)
+            public static Man Make(Station st, int role, float side, CrewCast.Seaman figure, string label)
             {
-                var m = new Man { role = role, side = side, stout = figure == "Gunner", rng = new System.Random(st.Pick(1 << 30)) };
-                m.rig = CrewRig.Make(figure, label, st.lowDeck ? Mathf.Clamp(st.room - 0.05f, 1.52f, 1.66f) - m.Rand(0f, 0.04f) : m.Rand(1.63f, 1.78f));
+                var m = new Man { role = role, side = side, stout = figure.stout, armsOut = figure.armsOut, rng = new System.Random(st.Pick(1 << 30)) };
+                m.rig = CrewCast.Make(figure, label, m.rng, st.lowDeck ? Mathf.Min(figure.tall, Mathf.Clamp(st.room - 0.05f, 1.52f, 1.66f)) - m.Rand(0f, 0.04f) : 0f);
                 if (m.rig == null) return null;
                 m.lag = role == 0 ? 0f : m.Rand(0f, 0.3f);
                 m.breath = m.Rand(0f, 6f); m.nextShift = m.Rand(2f, 9f);
@@ -1019,7 +986,7 @@ namespace SailingGame.Combat
             /// <summary>A new shot: he takes it and waits for the next one his own way.</summary>
             public void NewShot()
             {
-                ready = rng.Next(3); flinch = rng.Next(3); idleYaw = Rand(-12f, 12f);
+                ready = rng.Next(3); idleYaw = Rand(-12f, 12f);
                 more = rng.Next(2); more2 = rng.Next(3); deep = Rand(0.8f, 1.25f); bend = Rand(0.8f, 1.2f);
                 act = 0; actStart = now; actUntil = now + Rand(1.5f, 5f);
             }

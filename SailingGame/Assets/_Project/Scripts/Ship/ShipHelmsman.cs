@@ -30,9 +30,12 @@ namespace SailingGame.Ship
             public string Material => "Crew/" + name + "_Mat";
         }
 
-        static readonly Figure Quartermaster = new Figure("Quartermaster", 0.9621f, 0.01f), Seaman = new Figure("Topman", 0.7869f, 0.017f);
         /// <summary>Who steers: quartermasters and able seamen, the two kinds crosswise. In the order of `men`.</summary>
-        static readonly Figure[] Watch = { Quartermaster, Seaman, Seaman, Quartermaster };
+// the best hands take the wheel: the bosun, a tall seaman; in a ship of the line two more at the forward wheel (HumanBuilder's men, M3.20)
+        static Figure[] watch;
+        static Figure[] Watch => watch ??= CrewCast.FileOf("SailorBosun") == "SailorBosun"
+            ? new[] { new Figure("SailorBosun", 0.871f, 0.012f), new Figure("SailorFreeman", 0.847f, 0.012f), new Figure("SailorTopman", 0.860f, 0.012f), new Figure("SailorOld", 0.810f, 0.012f) }
+            : new[] { new Figure("Quartermaster", 0.9621f, 0.01f), new Figure("Topman", 0.7869f, 0.017f), new Figure("Topman", 0.7869f, 0.017f), new Figure("Quartermaster", 0.9621f, 0.01f) };
 
         // The wheel as build_ship.py makes it: radius of the rim R, axle R + 0.55 m above the deck, handles from the rim to
         // 0.24 m beyond it, spindle 0.25 m beyond each wheel, 10 spokes, the first 18 degrees from the wheel's local X
@@ -141,7 +144,7 @@ namespace SailingGame.Ship
                 var m = men[i];
                 bool show = afloat && (damage == null || damage.Crew > i || !Application.isPlaying) && level != Crew.Gone;
                 if (m.figure.activeSelf != show) { m.figure.SetActive(show); if (show) pace.Hidden(); }
-                if (show) m.Detail(level);
+                if (show) m.Detail(level, far);
                 any |= show; busy |= m.Busy;
             }
             if (!any) { pace.Hidden(); WorstGap = 0f; shadows.Draw(default); return; }
@@ -256,10 +259,14 @@ namespace SailingGame.Ship
             Transform[] bones;
             CrewSkeleton skeleton;                  // the bones a pose turns, the fingers aside
             SkinnedMeshRenderer[] levels;           // most triangles first
+            int[] copyOf; int step = -1, drawn = -1;   // which of them is drawn at each step of Crew.StepAt
             int level = -1;
             public readonly CrewShadow shadow = new CrewShadow();
             float ankleHeight;
+            readonly Quaternion[] rest0 = new Quaternion[6];
             CrewJoint hips, spine, spine1, spine2, neck, head;
+            CrewJoint[] trunk;                      // of these the first six of CrewMoves.Names
+            CrewActor actor;                        // a live actor's trunk (MECHANICS.md M3.20): he stands idle at rest, goes up and down after the handle at work; null: an older figure
             Hand lastMoved;
             Quaternion modelRotInv;
             Vector3 anchor;                         // the point under his hips at sole height, in the figure's space
@@ -315,13 +322,14 @@ namespace SailingGame.Ship
                 FirstHold();
             }
 
-            /// <summary>Draws the copy of the figure for this level (Crew.LevelAt). The shadow is not the figure's own: CrewShadow.</summary>
-            public void Detail(int want)
+            /// <summary>How he is posed (Crew.LevelAt) and which copy of him is drawn (Crew.StepAt). The shadow is not the figure's own: CrewShadow.</summary>
+            public void Detail(int want, float far)
             {
-                if (want == level) return;
-                level = want;
-                int drawn = Mathf.Min(want, levels.Length - 1);
-                for (int i = 0; i < levels.Length; i++) levels[i].enabled = i == drawn;
+                level = want; step = Crew.StepAt(far, step);
+                int copy = copyOf[step];
+                if (copy == drawn) return;
+                drawn = copy;
+                for (int i = 0; i < levels.Length; i++) levels[i].enabled = i == copy;
             }
 
             public void Pose(float dt, float rise, bool wheelGone)
@@ -432,7 +440,20 @@ namespace SailingGame.Ship
                 // the feet stand; the hips go down, over a foot, round; the legs follow
                 Vector3 lAnkle = leftLeg.foot.position, rAnkle = rightLeg.foot.position;
                 Quaternion lFoot = leftLeg.foot.rotation, rFoot = rightLeg.foot.rotation;
-                float sink = KneesBent + KneesWork * effort + Squat * low + 0.012f * Mathf.Abs(weight);
+                float bend = 1f;                    // the share of the trunk's pose that is the code's own
+                if (actor != null)
+                {
+                    actor.Play(CrewMoves.Get(working ? "haul" : "idle"));
+                    if (working) actor.Lead(0.08f + 0.5f * low, dt); else actor.Tick(dt, dt);
+                    var facing = Quaternion.LookRotation(face, o.up); var back = Quaternion.Inverse(facing);
+                    // the smith at his bellows goes down further than a man at a wheel: a part of it, and the head stays up
+                    float all = Mathf.Lerp(1f, 0.4f, effort), heads = Mathf.Lerp(1f, 0.1f, effort);
+                    for (int i = 0; i < trunk.Length; i++) rest0[i] = trunk[i].rotation;
+                    hips.position += facing * actor.hips * (all * ((leftLeg.l1 + leftLeg.l2) * 0.7f));
+                    for (int i = 0; i < trunk.Length; i++) trunk[i].rotation = facing * Quaternion.Slerp(Quaternion.identity, actor.turns[i], i < 4 ? all : heads) * back * rest0[i];
+                    bend = 0.5f * effort;
+                }
+                float sink = KneesBent + (KneesWork * effort + Squat * low) * bend + 0.012f * Mathf.Abs(weight);
                 // a pull takes his seat back, against the handle; a push starts with the hips under it
                 float fore = Mathf.Lerp(-0.07f, 0.03f, push) * low + 0.05f * high;
                 hips.position += lat * (WeightShift * weight) - o.up * sink + face * fore + outb * pull.x + o.up * pull.y + bow * pull.z;
@@ -440,7 +461,7 @@ namespace SailingGame.Ship
                 Plant(leftLeg, stand, lAnkle, lFoot); Plant(rightLeg, stand, rAnkle, rFoot);
 
                 // spine: against the heel, to the wheel (more to a low handle), round with the look, breathing
-                float lean = Lean + Mathf.Lerp(LeanPull, LeanPush, push) * low - 1.5f * high;
+                float lean = (Lean + Mathf.Lerp(LeanPull, LeanPush, push) * low - 1.5f * high) * bend;
                 var upright = Quaternion.Slerp(Quaternion.identity, Quaternion.FromToRotation(o.up, Vector3.up), Balance);
                 var forward = Quaternion.AngleAxis(lean, -lat);
                 var levelled = Quaternion.AngleAxis(2.5f * weight, face);             // the shoulders stay level over tilted hips
@@ -448,7 +469,7 @@ namespace SailingGame.Ship
                 if (spine1 != null) spine1.rotation = forward * spine1.rotation;
                 if (spine2 != null) spine2.rotation = Quaternion.AngleAxis(lookYaw * 0.17f, o.up) * Quaternion.AngleAxis(0.7f * Mathf.Sin(breath), lat) * spine2.rotation;
                 if (level >= Crew.Coarse) return;                                      // a few pixels: the head goes with the back
-                float chin = lookPitch + (lean - Lean) * 1.1f;                         // bent over, he keeps his head up
+                float chin = lookPitch + (bend > 0f ? (lean - Lean) * 1.1f : -14f * low * effort);                         // bent over, he keeps his head up
                 if (neck != null) neck.rotation = Quaternion.AngleAxis(lookYaw * 0.25f, o.up) * Quaternion.AngleAxis(chin * 0.4f, lat) * neck.rotation;
                 if (head != null)
                 {
@@ -594,7 +615,7 @@ namespace SailingGame.Ship
 
             public bool Make()
             {
-                var prefab = Resources.Load<GameObject>(who.Prefab); var material = Resources.Load<Material>(who.Material);
+                var prefab = Resources.Load<GameObject>(who.Prefab); var material = Resources.Load<Material>(who.Material); var hair = Resources.Load<Material>(who.Prefab + "_Hair_Mat");
                 if (prefab == null) { Debug.LogWarning($"[Helmsman] {o.name}: no figure at Resources/{who.Prefab}"); return false; }
                 Frame();
                 figure = new GameObject(o.name + " helmsman (" + (side * end > 0f ? "port" : "starboard") + (end > 0f ? ")" : ", fore)"));
@@ -604,12 +625,13 @@ namespace SailingGame.Ship
                 System.Array.Sort(levels, (a, b) => b.sharedMesh.vertexCount.CompareTo(a.sharedMesh.vertexCount));
                 foreach (var r in levels)
                 {
-                    if (material != null) r.sharedMaterial = material;
+                    if (material != null && hair != null && r.sharedMesh.subMeshCount > 1) r.sharedMaterials = new[] { material, hair };
+                    else if (material != null) r.sharedMaterial = material;
                     r.updateWhenOffscreen = false; r.skinnedMotionVectors = false;
                     r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
                 }
 
-                CrewRig.Skin(levels);
+                copyOf = CrewRig.Skin(levels);
 
                 bones = body.GetComponentsInChildren<Transform>();
                 Transform crown = Bone("HeadTop_End"), lToe = Bone("LeftToeBase"), rToe = Bone("RightToeBase");
@@ -628,19 +650,24 @@ namespace SailingGame.Ship
                 Vector3 rightBind = (right.upper.position - left.upper.position).normalized;
                 Vector3 forwardBind = Vector3.Cross(rightBind, upBind).normalized;
                 modelRotInv = Quaternion.Inverse(Quaternion.LookRotation(forwardBind, upBind));
+                trunk = new[] { hips, spine, spine1, spine2, neck, head };
+                if (Bone("LeftHandPinky1") != null && Bone("LeftShoulder") != null && System.Array.IndexOf(trunk, null) < 0 && CrewMoves.Get("idle") != null && CrewMoves.Get("haul") != null)
+                { actor = new CrewActor(); actor.Play(CrewMoves.Get("idle"), Rand(0f, 9f)); }
                 Vector3 toes = (lToe.position + rToe.position) * 0.5f;
                 anchor = hips.position - upBind * (Vector3.Dot(hips.position - toes, upBind) + who.sole / scale);
                 foreach (var h in new[] { left, right })
                 {
                     h.l1 = (h.fore.position - h.upper.position).magnitude * scale;
                     h.l2 = (h.hand.position - h.fore.position).magnitude * scale;
-                    // in the file he stands arms out, palms forward
-                    h.palmLocal = Quaternion.Inverse(h.hand.rotation) * forwardBind;
-                    Vector3 fingers = h.f1 != null ? h.f1.position - h.hand.position : h.hand.position - h.fore.position;
-                    fingers = (fingers - forwardBind * Vector3.Dot(fingers, forwardBind)).normalized;
+                    string which = h == left ? "Left" : "Right";
+                    CrewRig.Palm(h.fore.position, h.hand.position, h.f1, Bone(which + "HandPinky1"), forwardBind, h == left ? 1f : -1f, out Vector3 fingers, out Vector3 palm);
+                    h.palmLocal = Quaternion.Inverse(h.hand.rotation) * palm;
                     h.dirLocal = Quaternion.Inverse(h.hand.rotation) * fingers;
                     h.palmFrameInv = Quaternion.Inverse(Quaternion.LookRotation(h.dirLocal, h.palmLocal));
-                    h.fingers = new CrewFingers(h.hand.bone, h.dirLocal, h.palmLocal, h.f1, h.f2, h.f3, h.t1, h.t2);
+                    CrewRig.Together(h.hand.rotation * h.palmLocal, h.f1, h.f2, Bone(which + "HandMiddle1"), Bone(which + "HandMiddle2"), Bone(which + "HandRing1"), Bone(which + "HandRing2"), Bone(which + "HandPinky1"), Bone(which + "HandPinky2"));
+                    h.fingers = new CrewFingers(h.hand.bone, h.dirLocal, h.palmLocal, h.f1, h.f2, h.f3, h.t1, h.t2,
+                        Bone(which + "HandMiddle1"), Bone(which + "HandMiddle2"), Bone(which + "HandMiddle3"), Bone(which + "HandRing1"), Bone(which + "HandRing2"), Bone(which + "HandRing3"),
+                        Bone(which + "HandPinky1"), Bone(which + "HandPinky2"), Bone(which + "HandPinky3"));   // none of them on the older figures
                 }
                 foreach (var leg in new[] { leftLeg, rightLeg })
                 {

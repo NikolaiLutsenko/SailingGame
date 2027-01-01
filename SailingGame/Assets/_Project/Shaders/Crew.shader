@@ -16,6 +16,7 @@ Shader "SailingGame/Crew"
         [HDR] _EmissionColor ("Emission", Color) = (0, 0, 0, 1)
         [HideInInspector] _Surface ("Surface", Float) = 0
         [HideInInspector] _Cull ("Cull", Float) = 2
+        [HideInInspector] _AlphaClip ("Alpha Clip", Float) = 0
         [HideInInspector] _AlphaToMask ("Alpha To Mask", Float) = 0
     }
 
@@ -35,6 +36,7 @@ Shader "SailingGame/Crew"
             #pragma vertex LitPassVertex
             #pragma fragment LitPassFragment
             #pragma shader_feature_local _NORMALMAP
+            #pragma shader_feature_local_fragment _ALPHATEST_ON
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
             #pragma multi_compile_fragment _ _ADDITIONAL_LIGHT_SHADOWS
