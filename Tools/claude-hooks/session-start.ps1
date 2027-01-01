@@ -9,4 +9,7 @@ $hooksPath = git -C $proj config core.hooksPath 2>$null
 if ($hooksPath -ne 'Tools/githooks') {
     "[hooks] git hooks are off in this copy: tell the user to run once:  git config core.hooksPath Tools/githooks"
 }
+
+# The private part of the game (docs/private-assets.md): fetched or brought up to date, said only if something happened
+git -C $proj -c "alias.private=!sh Tools/private_assets.sh quiet" private 2>&1 | ForEach-Object { "$_" }
 exit 0

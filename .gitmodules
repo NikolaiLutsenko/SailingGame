@@ -1,0 +1,4 @@
+[submodule "SailingGame/Assets/_Project/Art/Private"]
+	path = SailingGame/Assets/_Project/Art/Private
+	url = ../SailingGame-assets.git
+	branch = main

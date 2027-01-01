@@ -20,8 +20,8 @@ namespace SailingGame.Ship
             Lad = new Seaman("SailorLad", 1.58f, 4f), Old = new Seaman("SailorOld", 1.66f, 5f), Carpenter = new Seaman("SailorWaister", 1.71f, 6f),
             Freeman = new Seaman("SailorFreeman", 1.76f, 6f), Cook = new Seaman("SailorHauler", 1.62f, 10f, true);
 
-        /// <summary>The file of a figure: his own, or - where the eight are not (their heads and moves may not lie in a public
-        /// repository: .gitignore, M3.20) - one of the figures there were before, moved by code alone.</summary>
+        /// <summary>The file of a figure: his own, or - where the eight are not (a copy of the game without the
+        /// private assets: docs/private-assets.md) - one of the figures there were before, moved by code alone.</summary>
         public static string FileOf(string name)
         {
             if (!name.StartsWith("Sailor") || Resources.Load<GameObject>("Crew/" + name) != null) return name;

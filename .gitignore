@@ -189,6 +189,6 @@ CLAUDE.local.md
 /SailingGame/Assets/_Project/Scenes/Generated/World.unity.meta
 
 # The eight sailors (heads and hair of MetaHuman) and the actors' moves baked from a Fab pack: not to be given away in a public
-# repository. They are handed over apart; without them the crew of before stands in (CrewCast.FileOf, MECHANICS.md M3.20)
+# repository. Their place is the private submodule Art/Private (docs/private-assets.md); here they are kept out of it by mistake
 /SailingGame/Assets/_Project/Art/Crew/Resources/Crew/Sailor*
 /SailingGame/Assets/_Project/Art/Crew/Resources/Crew/Moves.bytes*

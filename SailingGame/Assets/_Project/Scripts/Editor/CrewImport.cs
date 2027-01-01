@@ -11,7 +11,7 @@ namespace SailingGame.EditorTools
     /// </summary>
     public class CrewImport : AssetPostprocessor
     {
-        const string Folder = "/Art/Crew/Resources/Crew/";
+        const string Folder = "/Crew/Resources/Crew/";   // in Art, and in Art/Private (docs/private-assets.md)
 
         static bool Ours(string path) => path.Replace('\\', '/').Contains(Folder);
 
