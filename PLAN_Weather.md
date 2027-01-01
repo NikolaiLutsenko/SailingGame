@@ -1,6 +1,6 @@
 # План: погода
 
-Епік [#3](https://github.com/NikolaiLutsenko/SailingGame/issues/3): задачі й статуси. Тут — спільне для них. Що вже працює — `MECHANICS.md` → M17.
+Епік [#3](https://github.com/accept-all-changes/SailingGame/issues/3): задачі й статуси. Тут — спільне для них. Що вже працює — `MECHANICS.md` → M17.
 
 ## Принципи
 

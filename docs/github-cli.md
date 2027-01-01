@@ -8,7 +8,7 @@
 
 ```sh
 gh project item-list 2 --owner NikolaiLutsenko --limit 500 --format json --jq '.items[] | select(.status == "In Progress" and (.system == "Tools" or .system == null or .system == "")) | [.content.number, .title, .status, .system, (.assignees // [] | join(", "))] | @tsv'
-gh issue view <номер> --repo NikolaiLutsenko/SailingGame --json title,body,state,assignees
+gh issue view <номер> --repo accept-all-changes/SailingGame --json title,body,state,assignees
 ```
 
 Для Git почни з `git status --porcelain | Group-Object { $_.Substring(0, 2) } | Select-Object Name, Count` у PowerShell (у Bash — `git status --porcelain | cut -c1-2 | sort | uniq -c`). Гілка — `git branch --show-current`, нові коміти колеги після fetch — `git log --oneline HEAD..origin/main`. Перелік змін показуй за шляхами задачі: `git status --short -- <шляхи>`, `git diff --stat -- <шляхи>`.
@@ -17,11 +17,11 @@ gh issue view <номер> --repo NikolaiLutsenko/SailingGame --json title,body,
 
 ```sh
 # створити issue й додати на дошку
-gh issue create --repo NikolaiLutsenko/SailingGame --title "..." --body-file <файл> --assignee @me
+gh issue create --repo accept-all-changes/SailingGame --title "..." --body-file <файл> --assignee @me
 gh project item-add 2 --owner NikolaiLutsenko --url <посилання на issue> --format json   # → id картки
 
 # призначити (@me або логін)
-gh issue edit 12 --repo NikolaiLutsenko/SailingGame --add-assignee @me
+gh issue edit 12 --repo accept-all-changes/SailingGame --add-assignee @me
 
 # змінити статус
 gh project item-edit --id <id картки> --project-id PVT_kwHOAcic7M4BvZr4 --field-id PVTSSF_lAHOAcic7M4BvZr4zhtaCuw --single-select-option-id <id статусу>
@@ -66,7 +66,7 @@ gh project item-create 2 --owner NikolaiLutsenko --title "#12: що додано
 gh project item-list 2 --owner NikolaiLutsenko --limit 500 --format json --jq '.items[] | select(.status=="Done" and .impact) | [.impact, (if .content.number then "#\(.content.number)" else .title end), (.assignees // [] | join(",")), .changelog] | @tsv'
 
 # які задачі закрито з дати
-gh issue list --repo NikolaiLutsenko/SailingGame --state closed --search "closed:>=2026-12-11" --json number,closedAt
+gh issue list --repo accept-all-changes/SailingGame --state closed --search "closed:>=2026-12-11" --json number,closedAt
 ```
 
 Id рівнів: 🔴 High `e12f6844` · 🟡 Medium `b3be1403` · ⚪ Low `d37ff3be`

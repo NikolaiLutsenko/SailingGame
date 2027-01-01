@@ -1,6 +1,6 @@
 # Ingermanland — нотатки
 
-Ігрова назва `Ingermanland`, титул «Ingermanland (1715)», нація — Росія. Задача [#285](https://github.com/NikolaiLutsenko/SailingGame/issues/285). Восьма з десяти готових моделей.
+Ігрова назва `Ingermanland`, титул «Ingermanland (1715)», нація — Росія. Задача [#285](https://github.com/accept-all-changes/SailingGame/issues/285). Восьма з десяти готових моделей.
 
 ## Джерело
 

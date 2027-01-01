@@ -1,6 +1,6 @@
 # HMS Victory V2 — нотатки
 
-Ігрова назва `HMSVictoryV2`, титул «HMS Victory V2 (1765)», нація — Англія. Задача [#268](https://github.com/NikolaiLutsenko/SailingGame/issues/268). Стара `HMSVictory` лишається окремим кораблем.
+Ігрова назва `HMSVictoryV2`, титул «HMS Victory V2 (1765)», нація — Англія. Задача [#268](https://github.com/accept-all-changes/SailingGame/issues/268). Стара `HMSVictory` лишається окремим кораблем.
 
 ## Джерело
 

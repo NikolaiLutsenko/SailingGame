@@ -1,6 +1,6 @@
 # USS Constitution — нотатки
 
-Ігрова назва `USSConstitution`, титул «USS Constitution (1798)», нація — США. Задача [#284](https://github.com/NikolaiLutsenko/SailingGame/issues/284). Сьома з десяти готових моделей.
+Ігрова назва `USSConstitution`, титул «USS Constitution (1798)», нація — США. Задача [#284](https://github.com/accept-all-changes/SailingGame/issues/284). Сьома з десяти готових моделей.
 
 ## Джерело
 

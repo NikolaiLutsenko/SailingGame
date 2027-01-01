@@ -1,6 +1,6 @@
 # Santísima Trinidad 2 — нотатки
 
-Ігрова назва `SantisimaTrinidad2`, титул «Santísima Trinidad 2 (1769)», нація — Іспанія. Задача [#270](https://github.com/NikolaiLutsenko/SailingGame/issues/270). Стара `SantisimaTrinidad` лишається окремим кораблем.
+Ігрова назва `SantisimaTrinidad2`, титул «Santísima Trinidad 2 (1769)», нація — Іспанія. Задача [#270](https://github.com/accept-all-changes/SailingGame/issues/270). Стара `SantisimaTrinidad` лишається окремим кораблем.
 
 ## Джерело
 
@@ -27,5 +27,5 @@ blender -b --factory-startup -P Tools/Blender/ShipBuilder/import_santisima_2.py 
 ## Стакселі (#280, 2026-12-20)
 
 - У грі усі п'ять стакселів моделі (рішення користувача); спершу перенесли два.
-- Чотирикутні в моделі — усі п'ять. У грі вони поки трикутні, з переднім кутом на штазі: чотирикутне полотно робиться в [#271](https://github.com/NikolaiLutsenko/SailingGame/issues/271).
+- Чотирикутні в моделі — усі п'ять. У грі вони поки трикутні, з переднім кутом на штазі: чотирикутне полотно робиться в [#271](https://github.com/accept-all-changes/SailingGame/issues/271).
 - Шкоти лежать в одному меші з вітрилом, тому кути беремо лише з полотна, а не з кінця шкота.

@@ -1,6 +1,6 @@
 # HMS Leopard — нотатки
 
-Ігрова назва `HMSLeopard`, титул «HMS Leopard (1790)», нація — Англія. Задача [#283](https://github.com/NikolaiLutsenko/SailingGame/issues/283). Шоста з десяти готових моделей.
+Ігрова назва `HMSLeopard`, титул «HMS Leopard (1790)», нація — Англія. Задача [#283](https://github.com/accept-all-changes/SailingGame/issues/283). Шоста з десяти готових моделей.
 
 ## Джерело
 

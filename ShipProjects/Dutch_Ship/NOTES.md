@@ -1,6 +1,6 @@
 # Dutch Ship — нотатки
 
-Ігрова назва `DutchShip`, титул «Dutch Ship (17th century)», нація — Нідерланди. Задача [#286](https://github.com/NikolaiLutsenko/SailingGame/issues/286). Дев'ята з десяти готових моделей.
+Ігрова назва `DutchShip`, титул «Dutch Ship (17th century)», нація — Нідерланди. Задача [#286](https://github.com/accept-all-changes/SailingGame/issues/286). Дев'ята з десяти готових моделей.
 
 ## Джерело
 

@@ -1,6 +1,6 @@
 # HMS Pandora — нотатки
 
-Ігрова назва `HMSPandora`, титул «HMS Pandora (1779)», нація — Англія. Задача [#282](https://github.com/NikolaiLutsenko/SailingGame/issues/282). П'ята з десяти готових моделей.
+Ігрова назва `HMSPandora`, титул «HMS Pandora (1779)», нація — Англія. Задача [#282](https://github.com/accept-all-changes/SailingGame/issues/282). П'ята з десяти готових моделей.
 
 ## Джерело
 

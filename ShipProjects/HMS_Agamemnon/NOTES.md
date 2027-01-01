@@ -1,6 +1,6 @@
 # HMS Agamemnon — нотатки
 
-Ігрова назва `HMSAgamemnon`, титул «HMS Agamemnon (1781)», нація — Англія. Задача [#276](https://github.com/NikolaiLutsenko/SailingGame/issues/276). Друга з десяти готових моделей.
+Ігрова назва `HMSAgamemnon`, титул «HMS Agamemnon (1781)», нація — Англія. Задача [#276](https://github.com/accept-all-changes/SailingGame/issues/276). Друга з десяти готових моделей.
 
 ## Джерело
 
@@ -32,5 +32,5 @@ blender -b --factory-startup -P Tools/Blender/ShipBuilder/import_agamemnon.py --
 ## Стакселі (#280, 2026-12-20)
 
 - У грі усі п'ять стакселів моделі (рішення користувача); спершу перенесли два.
-- Чотирикутні в моделі — чотири з них. У грі вони поки трикутні, з переднім кутом на штазі: чотирикутне полотно робиться в [#271](https://github.com/NikolaiLutsenko/SailingGame/issues/271).
+- Чотирикутні в моделі — чотири з них. У грі вони поки трикутні, з переднім кутом на штазі: чотирикутне полотно робиться в [#271](https://github.com/accept-all-changes/SailingGame/issues/271).
 - Шкоти лежать в одному меші з вітрилом, тому кути беремо лише з полотна, а не з кінця шкота.

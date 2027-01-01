@@ -1,6 +1,6 @@
 # HMS Implacable — нотатки
 
-Ігрова назва `HMSImplacable`, титул «HMS Implacable (1805)», нація — Англія. Задача [#273](https://github.com/NikolaiLutsenko/SailingGame/issues/273). Перша з десяти готових моделей.
+Ігрова назва `HMSImplacable`, титул «HMS Implacable (1805)», нація — Англія. Задача [#273](https://github.com/accept-all-changes/SailingGame/issues/273). Перша з десяти готових моделей.
 
 ## Джерело
 
@@ -28,5 +28,5 @@ blender -b --factory-startup -P Tools/Blender/ShipBuilder/import_implacable.py -
 ## Стакселі (#280, 2026-12-20)
 
 - У грі усі шість стакселів моделі (рішення користувача); спершу перенесли два.
-- Чотирикутні в моделі — п'ять з них. У грі вони поки трикутні, з переднім кутом на штазі: чотирикутне полотно робиться в [#271](https://github.com/NikolaiLutsenko/SailingGame/issues/271).
+- Чотирикутні в моделі — п'ять з них. У грі вони поки трикутні, з переднім кутом на штазі: чотирикутне полотно робиться в [#271](https://github.com/accept-all-changes/SailingGame/issues/271).
 - Шкоти лежать в одному меші з вітрилом, тому кути беремо лише з полотна, а не з кінця шкота.

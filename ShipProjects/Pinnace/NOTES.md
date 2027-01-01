@@ -1,6 +1,6 @@
 # Dutch Pinnace — нотатки
 
-Ігрова назва `Pinnace`, титул «Dutch Pinnace (c. 1700)», нація — Нідерланди. Задача [#287](https://github.com/NikolaiLutsenko/SailingGame/issues/287). Десята з десяти готових моделей.
+Ігрова назва `Pinnace`, титул «Dutch Pinnace (c. 1700)», нація — Нідерланди. Задача [#287](https://github.com/accept-all-changes/SailingGame/issues/287). Десята з десяти готових моделей.
 
 ## Джерело
 
