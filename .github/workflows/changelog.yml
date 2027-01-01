@@ -18,6 +18,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Verify project access
+        env:
+          GH_TOKEN: ${{ secrets.PROJECT_AUTOMATION_TOKEN }}
+        run: |
+          gh api user --jq '"Authenticated as " + .login'
+          gh api users/NikolaiLutsenko --jq '"Project owner: " + .login'
+          gh project view 2 --owner NikolaiLutsenko --format json --jq '"Project: " + .title'
       - name: Process every commit in the push
         env:
           GH_TOKEN: ${{ secrets.PROJECT_AUTOMATION_TOKEN }}
