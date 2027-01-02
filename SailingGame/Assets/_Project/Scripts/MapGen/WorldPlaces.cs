@@ -60,6 +60,19 @@ namespace SailingGame.MapGen
             public Faction owner;
         }
 
+        /// <summary>Where a port is shut in: who holds all the circles lets nobody out. They lie out of reach of the port's guns and of its
+        /// side's forts.</summary>
+        public sealed class Blockade
+        {
+            /// <summary>One or two, a ship to each, at first the port's own side's; a strait's own circle if the way out goes through it. None:
+            /// an open coast, for a squadron only.</summary>
+            public List<Mouth> circles = new List<Mouth>();
+            /// <summary>Those whose circles they are.</summary>
+            public List<Strait> straits = new List<Strait>();
+        }
+        /// <summary>By the port's id. None for a port whose ways out are all too shallow here to be told.</summary>
+        public readonly Dictionary<int, Blockade> blockades = new Dictionary<int, Blockade>();
+
         public readonly List<Strait> straits = new List<Strait>();
         public readonly List<Fort> forts = new List<Fort>();
         /// <summary>Whose waters, row 0 = south: 0 nobody's, else the faction + 1.</summary>
@@ -96,6 +109,16 @@ namespace SailingGame.MapGen
                     w.straits.Add(s);
                 }
             w.Join();
+            var middle = new Sea(floor, WorldPlan.Middle);
+            var shut = new Blockade[world.ports.Count];
+            Parallel.For(0, shut.Length, MapThreads.Options, k =>
+            {
+                var p = world.ports[k];
+                var guns = new List<(float x, float z)> { (p.site.x, p.site.z) };
+                foreach (var f in w.forts) if (f.owner == p.faction) guns.Add((f.x, f.z));
+                shut[k] = (p.role == 3 ? sea : middle).Shut(p, guns, w.straits);
+            });
+            for (int k = 0; k < shut.Length; k++) if (shut[k] != null) w.blockades[world.ports[k].id] = shut[k];
             w.ShareOut();
             return w;
         }
@@ -525,6 +548,149 @@ namespace SailingGame.MapGen
                     }
                 }
                 return to;
+            }
+
+            /// <summary>So wide a water one ship holds, m; of wider ones two may hold a port.</summary>
+            const float OneHolds = 6000f;
+            const int MostShips = 2;
+
+            /// <summary>
+            /// The narrowest water round a port, out of reach of the guns: the least number of cells that part its anchorage from
+            /// what lies 15 km off (the greatest flow between them, a cell letting one through). Null: no way out at this depth.
+            /// </summary>
+            public Blockade Shut(Port p, List<(float x, float z)> guns, List<Strait> straits)
+            {
+                const int R = 30, W = 2 * R + 1, S = 2 * W * W, T = S + 1, Free = 1 << 20;
+                int ci = (int)((p.site.anchorX + half) / cell), cj = (int)((p.site.anchorZ + half) / cell);
+                int At(int q) { int i = ci - R + q % W, j = cj - R + q / W; return i < 0 || j < 0 || i >= n || j >= n || !open[j * n + i] ? -1 : j * n + i; }
+                float Clear(float x, float z)
+                {
+                    float least = float.MaxValue;
+                    foreach (var g in guns) least = Math.Min(least, Sq(g.x - x, g.z - z));
+                    return (float)Math.Sqrt(least);
+                }
+
+                var head = new int[T + 1];
+                for (int k = 0; k < head.Length; k++) head[k] = -1;
+                List<int> to = new List<int>(), next = new List<int>(), cap = new List<int>();
+                int Edge(int a, int b, int c)
+                {
+                    to.Add(b); cap.Add(c); next.Add(head[a]); head[a] = to.Count - 1;
+                    to.Add(a); cap.Add(0); next.Add(head[b]); head[b] = to.Count - 1;
+                    return to.Count - 2;
+                }
+                var through = new int[W * W];
+                bool any = false;
+                for (int q = 0; q < W * W; q++)
+                {
+                    if (At(q) < 0) { through[q] = -1; continue; }
+                    int i = q % W, j = q / W;
+                    float off = Sq(i - R, j - R);
+                    through[q] = Edge(2 * q, 2 * q + 1, off <= 9f ? Free : 1);
+                    if (off <= 9f) { Edge(S, 2 * q, Free); any = true; }
+                    if (off >= (R - 1) * (R - 1)) { Edge(2 * q + 1, T, Free); continue; }
+                    for (int dj = -1; dj <= 1; dj++)
+                        for (int di = -1; di <= 1; di++)
+                            if ((di != 0 || dj != 0) && At(q + dj * W + di) >= 0) Edge(2 * q + 1, 2 * (q + dj * W + di), Free);
+                }
+                if (!any) return null;
+
+                var coast = new Blockade();
+                int flow = 0, most = (int)((MostShips + 0.2f) * OneHolds / cell);
+                float near = FortReach + LeastWatch * 0.5f;
+                var from = new int[T + 1];
+                var queue = new Queue<int>();
+                for (int tries = 0; tries < 8; tries++)
+                {
+                    for (int q = 0; q < W * W; q++)
+                        if (through[q] >= 0 && cap[through[q]] < Free / 2 && Clear(X(ci - R + q % W), X(cj - R + q / W)) < near) cap[through[q]] += Free;
+                    while (Reach())
+                    {
+                        if (++flow > most) return coast;
+                        for (int v = T; v != S; v = to[from[v] ^ 1]) { cap[from[v]]--; cap[from[v] ^ 1]++; }
+                    }
+                    if (flow == 0) return null;
+                    var cut = new List<int>();
+                    for (int q = 0; q < W * W; q++) if (through[q] >= 0 && from[2 * q] != -1 && from[2 * q + 1] == -1) cut.Add(At(q));
+                    var shut = Circles(cut, p, straits);
+                    if (shut == null) return coast;
+                    float lack = 0f;
+                    foreach (var e in shut.circles) lack = Math.Max(lack, FortReach + e.radius - Clear(e.x, e.z));
+                    if (lack <= 1f) return shut;
+                    near += Math.Max(lack, cell);
+                }
+                return coast;
+
+                // −1 in from: not reached
+                bool Reach()
+                {
+                    for (int k = 0; k < from.Length; k++) from[k] = -1;
+                    from[S] = -2;
+                    queue.Clear(); queue.Enqueue(S);
+                    while (queue.Count > 0)
+                    {
+                        int a = queue.Dequeue();
+                        for (int e = head[a]; e >= 0; e = next[e])
+                        {
+                            if (cap[e] <= 0 || from[to[e]] != -1) continue;
+                            from[to[e]] = e;
+                            if (to[e] == T) return true;
+                            queue.Enqueue(to[e]);
+                        }
+                    }
+                    return false;
+                }
+            }
+
+            /// <summary>The circles over the cells that shut a port in; null: more than two.</summary>
+            Blockade Circles(List<int> cut, Port p, List<Strait> straits)
+            {
+                float Apart(int a, int b) => (float)Math.Sqrt(Sq(a % n - b % n, a / n - b / n)) * cell;
+                float Span(List<int> all, out int a, out int b)
+                {
+                    float far = -1f;
+                    a = b = all[0];
+                    foreach (int c in all) foreach (int d in all) if (Apart(c, d) > far) { far = Apart(c, d); a = c; b = d; }
+                    return far + cell;
+                }
+                // openings that one ship holds together
+                var groups = cut.ConvertAll(c => new List<int> { c });
+                bool Merge(Func<List<int>, List<int>, bool> may)
+                {
+                    for (int a = 0; a < groups.Count; a++)
+                        for (int b = a + 1; b < groups.Count; b++)
+                            if (may(groups[a], groups[b])) { groups[a].AddRange(groups[b]); groups.RemoveAt(b); return true; }
+                    return false;
+                }
+                while (Merge((a, b) => a.Exists(c => b.Exists(d => Apart(c, d) < 2.3f * cell)))) { }
+                while (Merge((a, b) => { var both = new List<int>(a); both.AddRange(b); return Span(both, out _, out _) <= OneHolds; })) { }
+                var shut = new Blockade();
+                foreach (var g in groups)
+                {
+                    float span = Span(g, out int a, out int b);
+                    int parts = (int)Math.Ceiling(span / OneHolds);
+                    if (shut.circles.Count + parts > MostShips) return null;
+                    float vi = b % n - a % n, vj = b / n - a / n, l = Math.Max(1e-3f, Sq(vi, vj));
+                    for (int part = 0; part < parts; part++)
+                    {
+                        var own = g.FindAll(c => Math.Min(parts - 1, (int)(((c % n - a % n) * vi + (c / n - a / n) * vj) / l * parts)) == part);
+                        if (own.Count == 0) continue;
+                        float wide = Span(own, out int c0, out int c1), i = (c0 % n + c1 % n) * 0.5f, j = (c0 / n + c1 / n) * 0.5f;
+                        int mid = own[0];
+                        foreach (int c in own) if (Sq(c % n - i, c / n - j) < Sq(mid % n - i, mid / n - j)) mid = c;
+                        var e = new Mouth { x = X(mid % n), z = X(mid / n), radius = Math.Max(LeastWatch, wide + Wider) * 0.5f, owner = p.faction };
+                        foreach (var s in straits)
+                        {
+                            if (s.hidden || wide > s.wide + 2000f || Sq(s.x - e.x, s.z - e.z) > Sq(0.5f * s.wide + 2500f, 0f)) continue;
+                            // of its two entrances the farther one: out of reach sooner
+                            e = Sq(s.one.x - p.site.x, s.one.z - p.site.z) > Sq(s.other.x - p.site.x, s.other.z - p.site.z) ? s.one : s.other;
+                            shut.straits.Add(s);
+                            break;
+                        }
+                        if (!shut.circles.Contains(e)) shut.circles.Add(e);
+                    }
+                }
+                return shut;
             }
 
             /// <summary>With the opening between two banks shut, from one side to the other it is <see cref="LongRound"/> at least.</summary>

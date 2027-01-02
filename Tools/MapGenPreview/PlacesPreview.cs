@@ -56,6 +56,12 @@ namespace MapGenPreview
                     foreach (var m in new[] { s.one, s.other }) for (int d = 0; d < 4; d++) Ring(m.x, m.z, m.radius - d * 40f, Ink[(int)m.owner + 1]);
                     for (int d = 0; d < 5; d++) Ring(s.x, s.z, 300f + 40f * d, s.depth < WorldPlaces.Middling ? (255, 120, 255) : s.depth < WorldPlaces.Deep ? (255, 150, 0) : s.id >= WorldPlaces.Found ? (255, 230, 0) : (255, 0, 0));
                 }
+                foreach (var q in w.ports)
+                {
+                    for (int d = 0; d < 5; d++) Ring(q.site.x, q.site.z, 250f + 40f * d, (255, 0, 200));
+                    if (p.blockades.TryGetValue(q.id, out var shut))
+                        foreach (var e in shut.circles) { for (int d = 0; d < 5; d++) Ring(e.x, e.z, e.radius - d * 40f, (255, 0, 200)); Line((q.site.x, q.site.z), (e.x, e.z), (255, 0, 200), 2); }
+                }
                 foreach (var f in p.forts) for (int d = 0; d < 144; d++) pic.Set((int)(f.x * px + n / 2) + d % 12 - 6, (int)(n / 2 - f.z * px) + d / 12 - 6, 255, 0, 0);
                 // every strait by itself, 30 km
                 const int piece = 614, across = 5;
@@ -89,6 +95,11 @@ namespace MapGenPreview
                         float moved = Far(p.forts[q].x, p.forts[q].z, w.straits[k].forts[f], w.straits[k].forts[f + 1]);
                         if (moved > 1000f) faults.Add($"{p.forts[q].name}: {moved / 1000f:0.0} km to the coast");
                     }
+                foreach (var q in w.ports)
+                    if (p.blockades.TryGetValue(q.id, out var shut))
+                        foreach (var e in shut.circles)
+                            if (Far(e.x, e.z, q.site.x, q.site.z) - e.radius < 1990f) faults.Add($"{q.name}: blockade {(Far(e.x, e.z, q.site.x, q.site.z) - e.radius) / 1000f:0.0} km off");
+                Console.WriteLine($"seed {seed}: blockades by one {p.blockades.Values.Count(b => b.circles.Count == 1)}, two {p.blockades.Values.Count(b => b.circles.Count == 2)}, squadron {p.blockades.Values.Count(b => b.circles.Count == 0)}, unknown {w.ports.Count - p.blockades.Count}, by straits {p.blockades.Values.Count(b => b.straits.Count > 0)}");
                 bad += faults.Count;
                 Console.WriteLine($"seed {seed}: {ms} ms, {w.straits.Count} straits and {p.straits.Count - w.straits.Count} found (all: {p.straits.Count(s => s.depth >= WorldPlaces.Deep)} deep, {p.straits.Count(s => s.depth < WorldPlaces.Deep && s.depth >= WorldPlaces.Middling)} middling, {p.straits.Count(s => s.depth < WorldPlaces.Middling)} small, {p.straits.Count(s => s.depth < WorldPlaces.Small)} under {WorldPlaces.Small}; of the plan's not deep {p.straits.Take(w.straits.Count).Count(s => s.depth < WorldPlaces.Deep)}), {p.straits.Count(s => s.one.owner != s.other.owner)} held by two, {p.forts.Count} forts, held {100.0 * p.holder.Count(h => h > 0) / p.holder.Length:0} %{string.Concat(faults.Select(f => "\n  " + f))}");
             }

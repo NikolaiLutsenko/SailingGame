@@ -515,6 +515,7 @@ namespace SailingGame.UI
             Port over = null;
             WantsIsland = false;
             if (active) { Sail(dt); over = Look(at, free, dt); } else held = dragging = false;
+            overPort = over;
             Draw(dt, active && free && !dragging && !PadInput.UsingPad ? at : (Vector2?)null);
             LookForIsland();
             Tell(at, over);
@@ -1091,6 +1092,10 @@ namespace SailingGame.UI
             foreach (var (who, edge) in borders) edge.Draw(ink, world0, zoom, 1.9f * u, 14f * u, 0.64f, 1.5f * u, CareerInk.Of(world, who));
             foreach (var m in names)
             {
+                // where the port is shut in: under the mouse or bound for
+                if (m.port != null && m.told > 0f && places.blockades.TryGetValue(m.port.id, out var shut))
+                    foreach (var e in shut.circles)
+                        rings[e] = rings.TryGetValue(e, out var other) ? (Mathf.Max(other.alpha, m.told), Mathf.Max(other.told, m.told)) : (m.told, m.told);
                 if (m.fort != null && m.told > 0f) Ring(new WorldPlaces.Mouth { x = m.fort.x, z = m.fort.z, radius = WorldPlaces.FortReach, owner = m.fort.owner }, m.told, m.told);
                 if (m.fairway != null)
                 {
@@ -1157,7 +1162,7 @@ namespace SailingGame.UI
             {
                 m.nameSeen = Show(m.label, m.nameSeen, m.nameWanted);
                 if (m.pin != null) m.pinSeen = Show(m.pin, m.pinSeen, m.pinWanted);
-                bool told = m.strait != null && m.strait == overStrait || m.fort != null && m.fort == overFort;
+                bool told = m.strait != null && m.strait == overStrait || m.fort != null && m.fort == overFort || m.port != null && (m.port == overPort || Bound(m.port));
                 m.told = Mathf.MoveTowards(m.told, told ? 1f : 0f, by);
                 if (m.strait == null) continue;
                 bool drawn = told || zoom >= m.from && Mathf.Min(m.strait.one.radius, m.strait.other.radius) * zoom >= 7f * u;
@@ -1173,6 +1178,8 @@ namespace SailingGame.UI
                 return to;
             }
         }
+        bool Bound(Port p) { foreach (var s in stops) if (s.port == p) return true; return false; }
+        Port overPort;
         const float FadeTime = 0.35f;   // s
         bool eased;
 
@@ -1291,6 +1298,16 @@ namespace SailingGame.UI
             return $"Обхід: {Far(d.length, d.time / DaySeconds)} ({(more >= 0f ? "+" : "−")}{Mathf.Abs(more):0} км)";
         }
 
+        /// <summary>«·  блокада: один корабель (протока Сагамор)»</summary>
+        string BlockadeText(Port p)
+        {
+            if (places == null || !places.blockades.TryGetValue(p.id, out var shut)) return "";
+            if (shut.circles.Count == 0) return "  ·  відкритий берег, блокада лише ескадрою";
+            string by = "";
+            foreach (var s in shut.straits) if (!by.Contains(s.name)) by += (by.Length > 0 ? ", " : "") + s.name;
+            return $"  ·  блокада: {(shut.circles.Count == 1 ? "один корабель" : "два кораблі")}{(by.Length > 0 ? $" ({by})" : "")}";
+        }
+
         string StraitText(WorldPlaces.Strait s) => $"{s.name}, {(s.depth >= WorldPlaces.Deep ? "глибока" : s.depth >= WorldPlaces.Middling ? "середня" : "мала")}: {(s.depth > 25f ? "понад 25" : s.depth.ToString("0.0"))} м"
             + (depth <= 0f ? "" : s.depth >= depth - 0.01f ? ", пройдеш" : $", тобі треба {depth:0.0} м") + $"  ·  ширина {s.wide / 1000f:0.0} км  ·  " + (s.one.owner == s.other.owner
             ? $"обидва входи — {Owner(s.one.owner)}" : $"входи — {Owner(s.one.owner)} / {Owner(s.other.owner)}");
@@ -1325,7 +1342,7 @@ namespace SailingGame.UI
             status.Set(Paused && !NotSaved ? "Пауза  ·  " + text : text, color);
 
             bool other = over == null && round >= 0 && round < course.Detours.Count;
-            string told = other ? RoundText(course.Detours[round]) : over != null ? $"{over.name}, {Owner(over)}"
+            string told = other ? RoundText(course.Detours[round]) : over != null ? $"{over.name}, {Owner(over)}{BlockadeText(over)}"
                 : overFort != null ? $"{overFort.name}, {Owner(overFort.owner)}" : overStrait != null ? StraitText(overStrait) : null;
             tipBox.Show(told != null);
             if (told == null) return;
