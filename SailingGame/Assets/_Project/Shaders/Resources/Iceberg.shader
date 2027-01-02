@@ -34,10 +34,13 @@ Shader "SailingGame/Iceberg"
             return saturate((d - _LodBand.xz) / (_LodBand.yw - _LodBand.xz));
         }
 
+        // only those that change over just now (ICE_FADES): with a clip a card cannot throw out hidden pixels early
         void LodClip(float2 pixel, float2 keep)
         {
+        #if defined(ICE_FADES)
             float a = frac(52.9829189 * frac(dot(pixel, float2(0.06711056, 0.00583715))));
             clip(a < keep.x && a >= keep.y ? 1.0 : -1.0);
+        #endif
         }
 
         // 1 for the giants (their size along the sea, m)
@@ -77,6 +80,7 @@ Shader "SailingGame/Iceberg"
             #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
+            #pragma multi_compile_fragment _ ICE_FADES
             #pragma multi_compile_instancing
             #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE _MAIN_LIGHT_SHADOWS_SCREEN
             #pragma multi_compile _ _ADDITIONAL_LIGHTS_VERTEX _ADDITIONAL_LIGHTS
@@ -330,6 +334,7 @@ Shader "SailingGame/Iceberg"
             #pragma target 4.5
             #pragma vertex vertDepth
             #pragma fragment fragDepth
+            #pragma multi_compile_fragment _ ICE_FADES
             #pragma multi_compile_instancing
 
             struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
@@ -364,6 +369,7 @@ Shader "SailingGame/Iceberg"
             #pragma target 4.5
             #pragma vertex vertDN
             #pragma fragment fragDN
+            #pragma multi_compile_fragment _ ICE_FADES
             #pragma multi_compile_instancing
             #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/RenderingLayers.hlsl"
 

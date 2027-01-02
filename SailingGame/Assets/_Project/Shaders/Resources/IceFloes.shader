@@ -1,6 +1,6 @@
 // Ice floes near the camera (World/IceRenderer, MECHANICS.md M21.6): an instance is a cell of a grid round it, and by the
 // map's thickness there it is a floe or nothing. A floe rides the waves, stiff, and lies where the ships have pushed it
-// (IcePush.compute). White, turquoise at the foot. No textures, flat faces. Farther off the same floes are a picture (IceSlush.shader), and with
+// (IcePush.compute). White, turquoise at the foot. No textures, flat faces. Farther off the same floes are a picture (IceOnSea.hlsl), and with
 // _FarSide set (a second material) this draws what stands up from it: some of those floes as low upright shapes.
 Shader "SailingGame/IceFloes"
 {
@@ -68,7 +68,7 @@ Shader "SailingGame/IceFloes"
             float dist = distance(_WorldSpaceCameraPos.xz, xz);
             if (dist > _IceSlabReach || IceMaskRestDepth(sampler_LinearClamp, xz) > -0.9 * f.look.y) return false;
 
-            xz += IcePushed(cell);     // its picture goes with it (IceSlush.shader)
+            xz += IcePushed(cell);     // its picture goes with it (IceOnSea.hlsl)
             if (IceMaskDepth(sampler_LinearClamp, xz) > 0.5 * f.look.y) return false;      // a large one has drifted over it
 
             // the whole floe goes as its middle does, and tips with the long waves: it does not bend
@@ -85,7 +85,7 @@ Shader "SailingGame/IceFloes"
             uint k = vertex % 12;
             float4 pair = f.corner[k >> 1];
             float2 c = (k & 1) ? pair.zw : pair.xy;
-            // toward the end of the slabs it sinks onto its picture on the sea (IceSlush.shader)
+            // toward the end of the slabs it sinks onto its picture on the sea (IceOnSea.hlsl)
             float stands = 1.0 - smoothstep(_IceSlabReach * 0.82, _IceSlabReach, dist);
             bool foot = vertex >= 12;
             if (foot) c *= 1.0 + 0.45 / max(f.look.y, 1.0);     // it runs out under the sea

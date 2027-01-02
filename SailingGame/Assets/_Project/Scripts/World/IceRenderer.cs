@@ -52,7 +52,7 @@ namespace SailingGame.World
         }
 
         IceField field;
-        Material bergMat, floeMat, farMat, slushMat;
+        Material bergMat, bergFades, floeMat, farMat, slushMat;     // bergFades: for those between two levels of detail
         Mesh slab, upright;
         IceSheets sheets;
         Texture2D mask, maskRest;           // the large floes as they lie now, and as the battle began
@@ -73,7 +73,7 @@ namespace SailingGame.World
         Vector2Int pushAt, laneAt;
         bool pushPlaced, hidden;
         Texture2D density, sprite, scatter, spriteMiddles, scatterMiddles;
-        readonly List<Matrix4x4>[,] shown = new List<Matrix4x4>[IceMap.ShapeCount, BergForge.Lods];
+        readonly List<Matrix4x4>[,] shown = new List<Matrix4x4>[IceMap.ShapeCount, BergForge.Lods], fading = new List<Matrix4x4>[IceMap.ShapeCount, BergForge.Lods];
         readonly List<Matrix4x4>[] casting = new List<Matrix4x4>[IceMap.ShapeCount], flipped = new List<Matrix4x4>[IceMap.ShapeCount];
         float flipSlope;                    // the steepest look down that meets one upside down
         readonly MaterialPropertyBlock[,] bands = new MaterialPropertyBlock[2, BergForge.Lods];   // ordinary, giants
@@ -114,6 +114,7 @@ namespace SailingGame.World
             Destroy(farMat);
             Destroy(upright);
             Destroy(slushMat);
+            Destroy(bergFades);
             Destroy(slab);
             Destroy(mask);
             Destroy(maskRest);
@@ -168,7 +169,7 @@ namespace SailingGame.World
         }
 
         /// <summary>PerfSweep: parts of the ice not drawn.</summary>
-        internal static bool SweepNoMirror, SweepNoBergs, SweepNoSheets, SweepNoSlabs;
+        internal static bool SweepNoMirror, SweepNoBergs, SweepNoBergShadows, SweepNoSheets, SweepNoSlabs;
         float sweepStep = -1f;
         readonly List<IceDrift> sweepMoved = new List<IceDrift>();
 
@@ -245,11 +246,13 @@ namespace SailingGame.World
                 return false;
             }
             flipPass = bergMat.FindPass("Flipped");
+            bergFades = new Material(bergMat);
+            bergFades.EnableKeyword("ICE_FADES");
             for (int i = 0; i < casting.Length; i++)
             {
                 casting[i] = new List<Matrix4x4>();
                 flipped[i] = new List<Matrix4x4>();
-                for (int k = 0; k < BergForge.Lods; k++) shown[i, k] = new List<Matrix4x4>();
+                for (int k = 0; k < BergForge.Lods; k++) { shown[i, k] = new List<Matrix4x4>(); fading[i, k] = new List<Matrix4x4>(); }
             }
             for (int g = 0; g < 2; g++)
                 for (int k = 0; k < BergForge.Lods; k++)
@@ -281,11 +284,11 @@ namespace SailingGame.World
             upright.SetTriangles(new[] { 0, 1, 2, 0, 2, 3, 0, 3, 4 }, 0);
             upright.UploadMeshData(true);
             slushMat = new Material(slush);
-            slushMat.SetTexture("_IceSpriteTex", sprite);
-            slushMat.SetTexture("_IceScatterTex", scatter);
-            slushMat.SetTexture("_IceSpriteMiddles", spriteMiddles);
-            slushMat.SetTexture("_IceScatterMiddles", scatterMiddles);
-            slushMat.SetFloat("_IceSpriteTile", Pattern * FloeCell);
+            Shader.SetGlobalTexture("_IceSpriteTex", sprite);
+            Shader.SetGlobalTexture("_IceScatterTex", scatter);
+            Shader.SetGlobalTexture("_IceSpriteMiddles", spriteMiddles);
+            Shader.SetGlobalTexture("_IceScatterMiddles", scatterMiddles);
+            Shader.SetGlobalFloat("_IceSpriteTile", Pattern * FloeCell);
             pushA = Grid(PushRes, RenderTextureFormat.ARGBHalf);
             pushB = Grid(PushRes, RenderTextureFormat.ARGBHalf);
             laneA = Grid(LaneRes, RenderTextureFormat.RGFloat);     // not half: a frame takes off less than its step
@@ -402,34 +405,41 @@ namespace SailingGame.World
             var px = new Color32[SpriteRes * SpriteRes];
             for (int i = 0; i < px.Length; i++) px[i] = new Color32(0, 255, 128, 255);
             const float perM = SpriteRes / (Pattern * FloeCell);
-            for (int pass = 0; pass < 2; pass++)
-                for (int k = 0; k < kinds.Length; k++)
+            // how deep a texel lies in its floe, in texels (< 0: beside it): of two floes the one it lies deeper in has it
+            var deep = new float[px.Length];
+            System.Array.Fill(deep, float.MinValue);
+            const float Round = 1.35f;      // a floe's numbers go on this far past its edge, for the coarser mips
+            for (int k = 0; k < kinds.Length; k++)
+            {
+                var f = kinds[k];
+                if (f.place.z > 1f) continue;
+                float mx = (k % Pattern + 0.5f + f.place.x) * FloeCell * perM, my = (k / Pattern + 0.5f + f.place.y) * FloeCell * perM;
+                for (int i = 0; i < Corners; i++)
                 {
-                    var f = kinds[k];
-                    if (f.place.z > 1f) continue;
-                    float mx = (k % Pattern + 0.5f + f.place.x) * FloeCell * perM, my = (k / Pattern + 0.5f + f.place.y) * FloeCell * perM;
-                    float grow = perM * (pass == 0 ? 1.35f : 1f);
-                    for (int i = 0; i < Corners; i++)
-                    {
-                        Vector2 a = CornerOf(f, i) * grow, b = CornerOf(f, (i + 1) % Corners) * grow;
-                        float area = a.x * b.y - a.y * b.x;
-                        if (Mathf.Abs(area) < 1e-4f) continue;
-                        int x0 = Mathf.FloorToInt(mx + Mathf.Min(0f, Mathf.Min(a.x, b.x))), x1 = Mathf.CeilToInt(mx + Mathf.Max(0f, Mathf.Max(a.x, b.x)));
-                        int y0 = Mathf.FloorToInt(my + Mathf.Min(0f, Mathf.Min(a.y, b.y))), y1 = Mathf.CeilToInt(my + Mathf.Max(0f, Mathf.Max(a.y, b.y)));
-                        for (int y = y0; y <= y1; y++)
-                            for (int x = x0; x <= x1; x++)
-                            {
-                                float qx = x + 0.5f - mx, qy = y + 0.5f - my;
-                                float u = (qx * b.y - qy * b.x) / area, v = (a.x * qy - a.y * qx) / area;
-                                if (u < 0f || v < 0f || u + v > 1f) continue;
-                                int at = (y & (SpriteRes - 1)) * SpriteRes + (x & (SpriteRes - 1));
-                                ways[2 * at] = (byte)Mathf.Clamp(Mathf.RoundToInt(128f - qx / perM * (127f / 24f)), 0, 255);
-                                ways[2 * at + 1] = (byte)Mathf.Clamp(Mathf.RoundToInt(128f - qy / perM * (127f / 24f)), 0, 255);
-                                px[at] =
-                                    new Color32((byte)(pass * 255), (byte)(f.place.z * 255f), (byte)(f.place.w * 255f), (byte)((u + v) * 255f));
-                            }
-                    }
+                    Vector2 a = CornerOf(f, i) * perM, b = CornerOf(f, (i + 1) % Corners) * perM;
+                    float area = a.x * b.y - a.y * b.x;
+                    if (Mathf.Abs(area) < 1e-4f) continue;
+                    float toSide = Mathf.Abs(area) / (b - a).magnitude;
+                    int x0 = Mathf.FloorToInt(mx + Round * Mathf.Min(0f, Mathf.Min(a.x, b.x))), x1 = Mathf.CeilToInt(mx + Round * Mathf.Max(0f, Mathf.Max(a.x, b.x)));
+                    int y0 = Mathf.FloorToInt(my + Round * Mathf.Min(0f, Mathf.Min(a.y, b.y))), y1 = Mathf.CeilToInt(my + Round * Mathf.Max(0f, Mathf.Max(a.y, b.y)));
+                    for (int y = y0; y <= y1; y++)
+                        for (int x = x0; x <= x1; x++)
+                        {
+                            float qx = x + 0.5f - mx, qy = y + 0.5f - my;
+                            float u = (qx * b.y - qy * b.x) / area, v = (a.x * qy - a.y * qx) / area;
+                            if (u < 0f || v < 0f || u + v > Round) continue;
+                            int at = (y & (SpriteRes - 1)) * SpriteRes + (x & (SpriteRes - 1));
+                            float d = (1f - u - v) * toSide;
+                            if (d <= deep[at]) continue;
+                            deep[at] = d;
+                            ways[2 * at] = (byte)Mathf.Clamp(Mathf.RoundToInt(128f - qx / perM * (127f / 24f)), 0, 255);
+                            ways[2 * at + 1] = (byte)Mathf.Clamp(Mathf.RoundToInt(128f - qy / perM * (127f / 24f)), 0, 255);
+                            // the edge is a slope 3 texels wide, half at the edge itself: the shader makes it sharp again at any
+                            // size (Pictured, IceOnSea.hlsl); a plain yes or no was all steps near the camera
+                            px[at] = new Color32((byte)(Mathf.Clamp01(0.5f + d / 3f) * 255f), (byte)(f.place.z * 255f), (byte)(f.place.w * 255f), (byte)(Mathf.Min(u + v, 1f) * 255f));
+                        }
                 }
+            }
             middles = new Texture2D(SpriteRes, SpriteRes, TextureFormat.RG16, false, true)
             { name = "Ice Floes Middles", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Point };
             middles.SetPixelData(ways, 0);
@@ -596,6 +606,7 @@ namespace SailingGame.World
         void Bergs(Camera cam, Vector3 eye)
         {
             foreach (var l in shown) l.Clear();
+            foreach (var l in fading) l.Clear();
             foreach (var l in casting) l.Clear();
             foreach (var l in flipped) l.Clear();
             flipSlope = 0f;
@@ -625,21 +636,25 @@ namespace SailingGame.World
                 }
                 var reach = b.shapeIndex < IceMap.OrdinaryShapes ? OrdinaryReach : GiantReach;
                 for (int k = 0; k < BergForge.Lods; k++)
-                    if ((k == 0 || far > reach[k - 1] * FadeFrom) && (k == reach.Length || far < reach[k])) shown[b.shapeIndex, k].Add(b.toWorld);
+                    if ((k == 0 || far > reach[k - 1] * FadeFrom) && (k == reach.Length || far < reach[k]))
+                        (k > 0 && far < reach[k - 1] * 1.01f || k < reach.Length && far > reach[k] * FadeFrom * 0.99f ? fading : shown)[b.shapeIndex, k].Add(b.toWorld);
             }
             if (SweepNoBergs) return;
             var rp = new RenderParams(bergMat) { worldBounds = new Bounds(eye, Vector3.one * 20000f), receiveShadows = true };
             for (int i = 0; i < shapes.Length; i++)
             {
                 rp.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
+                rp.material = bergMat;
                 rp.matProps = null;
-                if (casting[i].Count > 0) Graphics.RenderMeshInstanced(rp, shapes[i].lods[1], 0, casting[i]);
+                if (casting[i].Count > 0 && !SweepNoBergShadows) Graphics.RenderMeshInstanced(rp, shapes[i].lods[1], 0, casting[i]);
                 rp.shadowCastingMode = ShadowCastingMode.Off;
                 for (int k = 0; k < BergForge.Lods; k++)
                 {
-                    if (shown[i, k].Count == 0) continue;
                     rp.matProps = bands[i < IceMap.OrdinaryShapes ? 0 : 1, k];
-                    Graphics.RenderMeshInstanced(rp, shapes[i].lods[k], 0, shown[i, k]);
+                    rp.material = bergMat;
+                    if (shown[i, k].Count > 0) Graphics.RenderMeshInstanced(rp, shapes[i].lods[k], 0, shown[i, k]);
+                    rp.material = bergFades;
+                    if (fading[i, k].Count > 0) Graphics.RenderMeshInstanced(rp, shapes[i].lods[k], 0, fading[i, k]);
                 }
             }
         }

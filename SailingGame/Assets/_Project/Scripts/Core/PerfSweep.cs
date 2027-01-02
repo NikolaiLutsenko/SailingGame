@@ -1260,6 +1260,7 @@ namespace SailingGame.Core
                 void Ice(string step, Action<bool> without) => list.Add(new Step { name = step, off = () => without(true), on = () => without(false) });
                 Ice("iceMirror", v => SailingGame.World.IceRenderer.SweepNoMirror = v);
                 Ice("iceBergs", v => SailingGame.World.IceRenderer.SweepNoBergs = v);
+                Ice("iceBergShadows", v => SailingGame.World.IceRenderer.SweepNoBergShadows = v);
                 Ice("iceSheets", v => SailingGame.World.IceRenderer.SweepNoSheets = v);
                 Ice("iceSlabs", v => SailingGame.World.IceRenderer.SweepNoSlabs = v);
                 Ice("iceFloes", v => { SailingGame.World.IceRenderer.SweepNoSheets = SailingGame.World.IceRenderer.SweepNoSlabs = v; ice.Sweep(true, !v); });
