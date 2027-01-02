@@ -18,11 +18,111 @@ namespace SailingGame.MapGen
             public float Radius => Math.Max(rx, rz);
         }
 
+        /// <summary>A large floe, flat and solid (M21.8): its outline is count points of <see cref="outlines"/> from first.</summary>
+        public struct Floe
+        {
+            public float x, z;          // map coordinates of its middle, m
+            public float radius, area;  // m to the farthest point; m²
+            public float high;          // its top over the sea, m
+            public float shade;         // its own, 0 … 1
+            public bool field;          // a whole field, hundreds of metres; else a middling one
+            public int first, count;
+            /// <summary>The giant iceberg frozen into it: its number in <see cref="bergs"/> + 1; 0 — none.</summary>
+            public int berg;
+        }
+
         public int res;                 // texels per side of density
         public float size, cell, origin;
         /// <summary>Floes, 0 (open water) … 255 (packed), res², row 0 = south; texel centres at origin + (i + 0.5) · cell.</summary>
         public byte[] density;
         public List<Berg> bergs = new List<Berg>();
+        public List<Floe> floes = new List<Floe>();
+        /// <summary>x, z of the floes' outline points from their middles, m; anticlockwise (x to z).</summary>
+        public float[] outlines = new float[0];
+
+        /// <summary>
+        /// How deep inside the nearest large floe each texel is, m (&lt; 0: outside), 128 + 6 × it in a byte; true within 12 m
+        /// of an edge, farther ± 21. MaskSide², row 0 = south, texel centres at origin + (i + 0.5) · size / MaskSide.
+        /// The drawing, the starts, the bots' chart and the minimaps read it. Null in the arena once the chart is made.
+        /// </summary>
+        public byte[] mask;
+        public const int MaskSide = 2048;
+
+        /// <summary>Is there a large floe here, or nearer than <paramref name="near"/> m (up to 12)?</summary>
+        public bool FloeAt(float x, float z, float near)
+        {
+            int i = (int)((x - origin) / size * MaskSide), j = (int)((z - origin) / size * MaskSide);
+            return x >= origin && z >= origin && i < MaskSide && j < MaskSide && mask[j * MaskSide + i] > 128f - 6f * near;
+        }
+
+        /// <summary>Each floe's rows filled, then the distances along its edges only: a polygon asked at every texel took seconds in Mono.</summary>
+        internal void MakeMask()
+        {
+            const float Band = 12f, Unset = 1e9f;
+            const int Side = MaskSide, Strip = 64;
+            float step = size / Side;
+            var all = new byte[Side * Side];
+            var line = outlines;
+            System.Threading.Tasks.Parallel.For(0, Side / Strip, MapThreads.Options, () => new float[0], (strip, _, near) =>
+            {
+                int from = strip * Strip, to = from + Strip;
+                var cuts = new float[64];
+                foreach (var f in floes)
+                {
+                    float r = f.radius + Band;
+                    int j0 = Math.Max(from, (int)((f.z - r - origin) / step)), j1 = Math.Min(to - 1, (int)((f.z + r - origin) / step));
+                    if (j0 > j1) continue;
+                    int i0 = Math.Max(0, (int)((f.x - r - origin) / step)), i1 = Math.Min(Side - 1, (int)((f.x + r - origin) / step));
+                    int wide = i1 - i0 + 1, n = wide * (j1 - j0 + 1);
+                    if (wide <= 0) continue;
+                    if (near.Length < n) near = new float[n];
+                    for (int k = 0; k < n; k++) near[k] = Unset;
+                    // from the floe's middle to the box's first texel
+                    float ox = origin + (i0 + 0.5f) * step - f.x, oz = origin + (j0 + 0.5f) * step - f.z;
+                    int last = f.first + f.count - 1;
+                    for (int e = f.first, p = last; e <= last; p = e++)
+                    {
+                        float ax = line[2 * p], az = line[2 * p + 1], ex = line[2 * e] - ax, ez = line[2 * e + 1] - az;
+                        float over = 1f / Math.Max(ex * ex + ez * ez, 1e-9f);
+                        int u0 = Math.Max(0, (int)((Math.Min(ax, ax + ex) - Band - ox) / step)), u1 = Math.Min(wide - 1, (int)((Math.Max(ax, ax + ex) + Band - ox) / step));
+                        int v0 = Math.Max(0, (int)((Math.Min(az, az + ez) - Band - oz) / step)), v1 = Math.Min(j1 - j0, (int)((Math.Max(az, az + ez) + Band - oz) / step));
+                        for (int v = v0; v <= v1; v++)
+                            for (int u = u0; u <= u1; u++)
+                            {
+                                float x = ox + u * step - ax, z = oz + v * step - az, t = (x * ex + z * ez) * over;
+                                if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
+                                x -= ex * t; z -= ez * t;
+                                float d = x * x + z * z;
+                                if (d < near[v * wide + u]) near[v * wide + u] = d;
+                            }
+                    }
+                    for (int v = 0; v <= j1 - j0; v++)
+                    {
+                        float z = oz + v * step;
+                        int c = 0;
+                        for (int e = f.first, p = last; e <= last; p = e++)
+                        {
+                            float az = line[2 * p + 1], bz = line[2 * e + 1];
+                            if (az > z != bz > z && c < cuts.Length) cuts[c++] = line[2 * p] + (line[2 * e] - line[2 * p]) * (z - az) / (bz - az);
+                        }
+                        Array.Sort(cuts, 0, c);
+                        int past = 0, row = (j0 + v) * Side + i0;
+                        for (int u = 0; u < wide; u++)
+                        {
+                            float x = ox + u * step, d2 = near[v * wide + u];
+                            while (past < c && cuts[past] < x) past++;
+                            bool inside = (past & 1) == 1;
+                            if (!inside && d2 > Band * Band) continue;
+                            float d = d2 > Band * Band ? 21f : (float)Math.Sqrt(d2);
+                            byte b = (byte)Math.Max(0f, Math.Min(255f, 128f + 6f * (inside ? d : -d)));
+                            if (b > all[row + u]) all[row + u] = b;
+                        }
+                    }
+                }
+                return near;
+            }, _ => { });
+            mask = all;
+        }
         /// <summary>The same map as obstacles only (heights: 0 — ice, deep elsewhere): where a battle may start (MapData.FindSpot).</summary>
         public MapData starts;
         public float iceShare;          // of the map, for the menu
@@ -134,6 +234,8 @@ namespace SailingGame.MapGen
                     float x = ice.origin + (i + 0.5f) * ice.cell;
                     // ragged edge: a few floes adrift outside it, packed 130 m in, thinner and thicker in patches
                     float d = Smooth(-70f, 130f, into[k]) * (0.82f + 0.3f * Noise2D.Fbm(s + 16, x / 170f, z / 170f, 2));
+                    // here close together, there with water between them (#402)
+                    d *= 0.5f + 0.5f * Smooth(-0.35f, 0.3f, Noise2D.Simplex(s + 18, x / 260f, z / 260f));
                     if (way[k] < 25f)
                     {
                         float inWay = 1f - Smooth(-20f, 25f, way[k]);
@@ -147,6 +249,8 @@ namespace SailingGame.MapGen
             ice.iceShare = iceCells / (float)n;
 
             Bergs(ice, into, way, gates, ref rng);
+            FloeBreaker.Break(ice, into, way, MapHash.Hash(s, 402UL));
+            ice.MakeMask();
             ice.starts = Starts(ice);
 
             return new MapData
@@ -158,13 +262,13 @@ namespace SailingGame.MapGen
         }
 
         /// <summary>How far from the map's middle, as by a square of this half-side with its corners rounded off, m.</summary>
-        static float Round(float x, float z, float half)
+        internal static float Round(float x, float z, float half)
         {
             float u = x / half, v = z / half;
             return half * (float)Math.Sqrt(Math.Sqrt(u * u * u * u + v * v * v * v));
         }
 
-        static float Smooth(float a, float b, float x)
+        internal static float Smooth(float a, float b, float x)
         {
             float t = Math.Max(0f, Math.Min(1f, (x - a) / (b - a)));
             return t * t * (3f - 2f * t);
@@ -391,6 +495,10 @@ namespace SailingGame.MapGen
                 for (int j = j0; j <= j1; j++)
                     for (int i = i0; i <= i1; i++) m.height[j * res + i] = 0f;
             }
+            // a middling floe may lie in thin ice
+            for (int j = 0; j < res; j++)
+                for (int i = 0; i < res; i++)
+                    if (ice.FloeAt(m.origin + i * m.cellSize, m.origin + j * m.cellSize, 12f)) m.height[j * res + i] = 0f;
             return m;
         }
     }

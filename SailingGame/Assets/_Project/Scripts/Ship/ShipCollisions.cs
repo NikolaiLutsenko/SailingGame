@@ -307,46 +307,60 @@ namespace SailingGame.Ship
             foreach (int id in ice.Near(o.centre, o.radius))
             {
                 var g = ice.Bergs[id];
-                float reach = o.radius + g.radius;
-                if ((o.centre - g.centre).sqrMagnitude > reach * reach) continue;
-                berg.pts = g.outline; berg.centre = g.centre; berg.radius = g.radius;
-                float depth = 0f;
-                Vector2 at = default, n2 = default;
-                Deepest(o, berg, ref depth, ref at, ref n2, false);
-                Deepest(berg, o, ref depth, ref at, ref n2, true);
-                if (depth <= 0f) continue;
-
-                Vector3 n = new Vector3(n2.x, 0f, n2.y), p = new Vector3(at.x, o.waterY, at.y);
-                Vector3 v = o.rb.GetPointVelocity(p);
-                v.y = 0f;
-                float vn = Vector3.Dot(v, n), k = InvMass(o.rb, p, n);
-                Vector3 tang = v - n * vn;
-                if (v.sqrMagnitude > 0.04f) Touching.Add(new Touch { a = o.ship, b = null, point = p, slide = tang.magnitude });
-                if (vn < 0f && k > 0f)
-                {
-                    float j = -(1f + shoreRestitution) * vn / k;
-                    Vector3 imp = n * j;
-                    float ts = tang.magnitude;
-                    if (ts > 0.01f)
-                    {
-                        Vector3 td = tang / ts;
-                        float kt = InvMass(o.rb, p, td);
-                        imp -= td * Mathf.Min(bergFriction * j, kt > 0f ? ts / kt : 0f);
-                    }
-                    o.rb.AddForceAtPosition(imp, p, ForceMode.Impulse);
-                }
-                if (CanShift(o.rb)) o.rb.position += n * Mathf.Min(depth * pushOut, maxPushOut);
-
-                if (k <= 0f || -vn < minShoreSpeed) continue;
-                int ship = o.ship.GetInstanceID();
-                if (lastShore.TryGetValue(ship, out float last) && Time.time - last < shoreCooldown) continue;
-                lastShore[ship] = Time.time;
-                // a bit of ice gives way where a mountain of it does not: the berg's part of the two masses
-                float weight = g.mass / (g.mass + o.rb.mass);
-                float energy = 0.5f * vn * vn * (1f - shoreRestitution * shoreRestitution) / k * 1e-6f * weight;
-                float share = Mathf.Min(shoreHullShare * vn * vn, maxShoreHullShare) * weight;
-                GroundBlow(o, Biome.Water, true, true, p, n, -vn, energy, share);
+                Ice(o, g.outline, g.centre, g.radius, g.mass, 1f);
             }
+            foreach (int id in ice.NearFloes(o.centre, o.radius))
+            {
+                var f = ice.Floes[id];
+                Ice(o, f.outline, f.centre, f.radius, f.mass, FloeBlow);
+            }
+        }
+
+        /// <summary>A flat floe breaks at its edge where a berg does not: its blow is this much of a berg's as heavy (M21.8).
+        /// A constant: the scene keeps a field's first value.</summary>
+        const float FloeBlow = 0.4f;
+
+        void Ice(Outline o, Vector2[] outline, Vector2 centre, float radius, float mass, float blow)
+        {
+            float reach = o.radius + radius;
+            if ((o.centre - centre).sqrMagnitude > reach * reach) return;
+            berg.pts = outline; berg.centre = centre; berg.radius = radius;
+            float depth = 0f;
+            Vector2 at = default, n2 = default;
+            Deepest(o, berg, ref depth, ref at, ref n2, false);
+            Deepest(berg, o, ref depth, ref at, ref n2, true);
+            if (depth <= 0f) return;
+
+            Vector3 n = new Vector3(n2.x, 0f, n2.y), p = new Vector3(at.x, o.waterY, at.y);
+            Vector3 v = o.rb.GetPointVelocity(p);
+            v.y = 0f;
+            float vn = Vector3.Dot(v, n), k = InvMass(o.rb, p, n);
+            Vector3 tang = v - n * vn;
+            if (v.sqrMagnitude > 0.04f) Touching.Add(new Touch { a = o.ship, b = null, point = p, slide = tang.magnitude });
+            if (vn < 0f && k > 0f)
+            {
+                float j = -(1f + shoreRestitution) * vn / k;
+                Vector3 imp = n * j;
+                float ts = tang.magnitude;
+                if (ts > 0.01f)
+                {
+                    Vector3 td = tang / ts;
+                    float kt = InvMass(o.rb, p, td);
+                    imp -= td * Mathf.Min(bergFriction * j, kt > 0f ? ts / kt : 0f);
+                }
+                o.rb.AddForceAtPosition(imp, p, ForceMode.Impulse);
+            }
+            if (CanShift(o.rb)) o.rb.position += n * Mathf.Min(depth * pushOut, maxPushOut);
+
+            if (k <= 0f || -vn < minShoreSpeed) return;
+            int ship = o.ship.GetInstanceID();
+            if (lastShore.TryGetValue(ship, out float last) && Time.time - last < shoreCooldown) return;
+            lastShore[ship] = Time.time;
+            // a bit of ice gives way where a mountain of it does not: the berg's part of the two masses
+            float weight = blow * mass / (mass + o.rb.mass);
+            float energy = 0.5f * vn * vn * (1f - shoreRestitution * shoreRestitution) / k * 1e-6f * weight;
+            float share = Mathf.Min(shoreHullShare * vn * vn, maxShoreHullShare) * weight;
+            GroundBlow(o, Biome.Water, true, true, p, n, -vn, energy, share);
         }
 
         // ------------------------------------------------------------------ one pair

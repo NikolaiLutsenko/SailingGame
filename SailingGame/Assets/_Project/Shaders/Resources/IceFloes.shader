@@ -1,15 +1,16 @@
 // Ice floes near the camera (World/IceRenderer, MECHANICS.md M21.6): an instance is a cell of a grid round it, and by the
 // map's thickness there it is a floe or nothing. A floe rides the waves, stiff, and lies where the ships have pushed it
-// (IcePush.compute). Grey, wet. No textures, flat faces. Farther off the same floes are a picture (IceSlush.shader), and with
+// (IcePush.compute). White, turquoise at the foot. No textures, flat faces. Farther off the same floes are a picture (IceSlush.shader), and with
 // _FarSide set (a second material) this draws what stands up from it: some of those floes as low upright shapes.
 Shader "SailingGame/IceFloes"
 {
     Properties
     {
-        _Light ("Lightest floe", Color) = (0.72, 0.77, 0.80, 1)
-        _Dark ("Darkest floe", Color) = (0.42, 0.48, 0.52, 1)
+        _Light ("Lightest floe", Color) = (0.92, 0.94, 0.96, 1)
+        _Dark ("Darkest floe", Color) = (0.74, 0.81, 0.86, 1)
         _Freeboard ("How high a floe stands out of the sea, m", Float) = 0.28
         _FloeDraft ("How deep its side goes below, m", Float) = 0.7
+        _Foot ("Its side under the sea", Color) = (0.42, 0.80, 0.85, 1)
         _FarSide ("Far floes: cells a side of a level (0: slabs)", Float) = 0
         _IceCull ("Cull", Float) = 2
     }
@@ -24,30 +25,33 @@ Shader "SailingGame/IceFloes"
         #include "../OceanCommon.hlsl"
 
         CBUFFER_START(UnityPerMaterial)
-        half4 _Light, _Dark;
+        half4 _Light, _Dark, _Foot;
         float _Freeboard, _FloeDraft;
-        float4 _FloeGrid;           // xy: the first cell; z: cells per side; w: a cell, m
+        float4 _FloeGrid;           // w: a cell, m
         float _IceSea, _FarSide, _IceCull;
         CBUFFER_END
         // set for all (World/IceRenderer)
         #include "../IceThick.hlsl"
-        Texture2D<float4> _IcePushTex;
-        float4 _IcePushRect;        // xy: the first floe's cell; w: cells per side (0: none yet)
+        #include "../IceMask.hlsl"
+        #include "../IcePushed.hlsl"
+        #define FLOE_BLOCK 16       // cells a side: the slabs are drawn by blocks, those in view only
+        float4 _IceFloeBlocks[100];  // xy: a block's first cell
         float _IceSlabReach;        // the slabs end here, m
 
         struct FloeKind
         {
             float4 place;           // xy: off its cell's middle, in cells; z: from this thickness it is there; w: shade
             float4 look;            // x: its height; y: its radius, m
-            float4 corner[4];       // 7 corners, m from its middle, two in each
+            float4 corner[6];       // 12 corners, m from its middle, two in each
         };
-        StructuredBuffer<FloeKind> _Floes;   // 32 x 32, repeating
+        StructuredBuffer<FloeKind> _Floes;   // 64 x 64, repeating
 
-        float LongWaves(float2 xz)
+        // calm: the short waves' share here (a ship's trail stills them, and the floes on it with them)
+        float LongWaves(float2 xz, float calm)
         {
             // waves shorter than a floe do not tip it (4 m: the mips' texel)
             return SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.x, 0, 1.0).y
-                 + SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.y, 1, 3.6).y;
+                 + SAMPLE_TEXTURE2D_ARRAY_LOD(_OceanDisplacement, sampler_OceanDisplacement, xz / _OceanLengthScales.y, 1, 3.6).y * calm;
         }
 
         // False: no floe in this cell. shade: its own, 0 … 1
@@ -55,32 +59,36 @@ Shader "SailingGame/IceFloes"
         {
             posWS = 0.0;
             shade = 0.0;
-            uint side = (uint)_FloeGrid.z;
-            int2 cell = (int2)_FloeGrid.xy + int2(instance % side, instance / side);
-            FloeKind f = _Floes[(uint)(cell.y & 31) * 32 + (uint)(cell.x & 31)];
+            uint own = instance % (FLOE_BLOCK * FLOE_BLOCK);
+            int2 cell = (int2)_IceFloeBlocks[instance / (FLOE_BLOCK * FLOE_BLOCK)].xy + int2(own % FLOE_BLOCK, own / FLOE_BLOCK);
+            FloeKind f = _Floes[(uint)(cell.y & 63) * 64 + (uint)(cell.x & 63)];
             float2 xz = ((float2)cell + 0.5 + f.place.xy) * _FloeGrid.w;
 
             if (f.place.z >= IceThick(xz) * 1.08) return false;
             float dist = distance(_WorldSpaceCameraPos.xz, xz);
-            if (dist > _IceSlabReach) return false;
+            if (dist > _IceSlabReach || IceMaskDepth(sampler_LinearClamp, xz) > -0.9 * f.look.y) return false;
 
-            // pushed aside
-            int2 px = cell - (int2)_IcePushRect.xy;
-            if (all(px >= 0) && all(px < (int)_IcePushRect.w)) xz += _IcePushTex.Load(int3(px, 0)).xy;
+            xz += IcePushed(cell);     // its picture goes with it (IceSlush.shader)
 
             // the whole floe goes as its middle does, and tips with the long waves: it does not bend
             float3 d = OceanSampleDisplacement(xz, dist);
-            const float e = 2.5;
-            float3 n = normalize(float3(LongWaves(xz - float2(e, 0)) - LongWaves(xz + float2(e, 0)), 2.0 * e,
-                                        LongWaves(xz - float2(0, e)) - LongWaves(xz + float2(0, e))));
+            float e = max(2.5, 0.6 * f.look.y), calm = OceanShelter(xz);
+            // and with the ships' own waves, and lies on their crests: one under its edge would wash over it
+            float4 own_ = float4(OceanWakeSample(xz - float2(e, 0)).x, OceanWakeSample(xz + float2(e, 0)).x,
+                                 OceanWakeSample(xz - float2(0, e)).x, OceanWakeSample(xz + float2(0, e)).x);
+            d.y += clamp(0.5 * max(own_.x + own_.y, own_.z + own_.w) - OceanWakeSample(xz).x, 0.0, 0.6);
+            float3 n = normalize(float3(LongWaves(xz - float2(e, 0), calm) - LongWaves(xz + float2(e, 0), calm) + own_.x - own_.y, 2.0 * e,
+                                        LongWaves(xz - float2(0, e), calm) - LongWaves(xz + float2(0, e), calm) + own_.z - own_.w));
             float3 across = normalize(float3(n.y, -n.x, 0.0)), along = cross(across, n);
 
-            uint k = vertex % 7;
+            uint k = vertex % 12;
             float4 pair = f.corner[k >> 1];
             float2 c = (k & 1) ? pair.zw : pair.xy;
             // toward the end of the slabs it sinks onto its picture on the sea (IceSlush.shader)
             float stands = 1.0 - smoothstep(_IceSlabReach * 0.82, _IceSlabReach, dist);
-            float up = vertex >= 7 ? -_FloeDraft : (_Freeboard * f.look.x + dist * 0.0006) * stands - 0.15 * (1.0 - stands);
+            bool foot = vertex >= 12;
+            if (foot) c *= 1.0 + 0.45 / max(f.look.y, 1.0);     // it runs out under the sea
+            float up = foot ? -_FloeDraft : (_Freeboard * f.look.x + dist * 0.0006) * stands - 0.15 * (1.0 - stands);
             posWS = float3(xz.x, _IceSea, xz.y) + d + across * c.x + along * c.y + n * up;
             shade = f.place.w;
             return true;
@@ -109,11 +117,11 @@ Shader "SailingGame/IceFloes"
             h = (h ^ (h >> 15)) * 0x2c1b3c6du;
             h = (h ^ (h >> 12)) * 0x297a2d39u;
             h ^= h >> 15;
-            FloeKind f = _Floes[h & 1023u];
+            FloeKind f = _Floes[h & 4095u];
             float2 xz = ((float2)c + float2((h >> 10) & 2047u, h >> 21) / 2047.0) * size;   // anywhere in its cell: no rows
             h = h * 0x2c1b3c6du;
             h ^= h >> 15;
-            if ((h & 1023u) / 1023.0 >= IceThick(xz) * 1.08) return false;
+            if ((h & 1023u) / 1023.0 >= IceThick(xz) * 1.08 || IceMaskDepth(sampler_LinearClamp, xz) > -2.0) return false;
             to.xz = xz - _WorldSpaceCameraPos.xz;
             dist = length(to.xz);
             float stands = smoothstep(from, from * 1.25, dist) * (1.0 - smoothstep(from * 2.0, from * 2.5, dist));
@@ -196,8 +204,8 @@ Shader "SailingGame/IceFloes"
                 if (_FarSide > 0.5) n = normalize(n * 0.5h + half3(0, 1, 0));   // an upright shape stands for a floe lying
                 half3 albedo = lerp(_Dark.rgb, _Light.rgb, i.shadeFog.x);
                 half rim = smoothstep(0.55, 0.95, length(i.at.xy));
-                albedo *= 1.0h - 0.3h * rim;                 // the sea washes over the edge
-                albedo *= i.at.z > 0.99 ? 1.0h : 0.7h;
+                albedo *= 1.0h - 0.08h * rim;                // the sea washes over the edge
+                if (_FarSide < 0.5) albedo = lerp(albedo, _Foot.rgb, (half)smoothstep(0.02, 0.55, 1.0 - i.at.z));
 
                 SurfaceData sd = (SurfaceData)0;
                 sd.albedo = albedo;

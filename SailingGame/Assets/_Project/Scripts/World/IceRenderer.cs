@@ -27,14 +27,17 @@ namespace SailingGame.World
         const float LaneCell = 1f;          // m
         const int MaxShips = 4;             // as IcePush.compute
         /// <summary>The lane behind a ship is closed after about this much way, m.</summary>
-        const float LaneLength = 75f;
+        const float LaneLength = 220f;
+        /// <summary>The ice pressed white along her sides is gone after this much way, m.</summary>
+        const float WhiteLength = 40f;
         /// <summary>Times a frame the floes push each other apart.</summary>
         const int RelaxSteps = 3;
         /// <summary>The floes are slabs to here, a picture on the sea beyond, m.</summary>
         const float SlabReach = 320f;
         const float FloeCell = 5f;          // m
-        const int Pattern = 32;             // the floes repeat after this many cells (a power of two)
-        const int Corners = 7;
+        const int Pattern = 64;             // the floes repeat after this many cells (a power of two)
+        const int Corners = 12;
+        const int Block = 16;               // cells a side, as FLOE_BLOCK of IceFloes.shader
         /// <summary>The far floes (IceFloes.shader, FarFloe): rings, each twice as far as the last (to 7.7 km), and cells a side in each.</summary>
         const int FarRings = 5, FarSide = 80;
         const int SpriteRes = 1024;
@@ -43,18 +46,22 @@ namespace SailingGame.World
         {
             public Vector4 place;           // xy: off its cell's middle, in cells; z: from this thickness it is there; w: shade
             public Vector4 look;            // x: its height; y: its radius, m
-            public Vector4 corner01, corner23, corner45, corner6;   // m from its middle
+            public Vector4 c0, c1, c2, c3, c4, c5;   // m from its middle
         }
 
         IceField field;
         Material bergMat, floeMat, farMat, slushMat;
         Mesh slab, upright;
+        IceSheets sheets;
+        Texture2D mask;
+        readonly Vector4[] blocks = new Vector4[100];
         ComputeShader push;
         ComputeBuffer floes;
         RenderTexture pushA, pushB, laneA, laneB;
+        RenderTexture over;                 // which pushed floe lies over each metre: its picture is drawn there
         Vector2Int pushAt, laneAt;
         bool pushPlaced, hidden;
-        Texture2D density, sprite, scatter;
+        Texture2D density, sprite, scatter, spriteMiddles, scatterMiddles;
         readonly List<Matrix4x4>[,] shown = new List<Matrix4x4>[IceMap.ShapeCount, BergForge.Lods];
         readonly List<Matrix4x4>[] casting = new List<Matrix4x4>[IceMap.ShapeCount];
         readonly MaterialPropertyBlock[,] bands = new MaterialPropertyBlock[2, BergForge.Lods];   // ordinary, giants
@@ -63,8 +70,9 @@ namespace SailingGame.World
             moves = new Vector4[MaxShips], widths = new Vector4[MaxShips * 4];
 
         static readonly int PushTexId = Shader.PropertyToID("_IcePushTex"), PushRectId = Shader.PropertyToID("_IcePushRect"),
-            LaneTexId = Shader.PropertyToID("_IceLaneTex"), LaneRectId = Shader.PropertyToID("_IceLaneRect"),
+            LaneTexId = Shader.PropertyToID("_IceLaneTex"), OverTexId = Shader.PropertyToID("_IceOverTex"), LaneRectId = Shader.PropertyToID("_IceLaneRect"),
             DensityTexId = Shader.PropertyToID("_IceDensityTex"), DensityRectId = Shader.PropertyToID("_IceDensityRect"),
+            MaskTexId = Shader.PropertyToID("_IceMaskTex"), MaskRectId = Shader.PropertyToID("_IceMaskRect"), BlocksId = Shader.PropertyToID("_IceFloeBlocks"),
             GridId = Shader.PropertyToID("_FloeGrid"), SeaId = Shader.PropertyToID("_IceSea"), ReachId = Shader.PropertyToID("_IceSlabReach");
 
         void Awake()
@@ -82,6 +90,7 @@ namespace SailingGame.World
             if (pushB != null) pushB.Release();
             if (laneA != null) laneA.Release();
             if (laneB != null) laneB.Release();
+            if (over != null) over.Release();
             floes?.Release();
             Destroy(density);
             Destroy(sprite);
@@ -91,6 +100,9 @@ namespace SailingGame.World
             Destroy(upright);
             Destroy(slushMat);
             Destroy(slab);
+            Destroy(mask);
+            sheets?.Dispose();
+            Shader.SetGlobalVector(MaskRectId, Vector4.zero);
         }
 
         /// <summary>A battle in the ice begins (or one out of it).</summary>
@@ -101,6 +113,7 @@ namespace SailingGame.World
             if (field.On && floeMat == null && !MakeArt()) { enabled = false; return; }
             SlushOnSea(field.On);
             FadeShadows(field.On);
+            MaskSea();
             if (!field.On) return;
             var map = field.Map;
             if (density == null || density.width != map.res)
@@ -113,7 +126,20 @@ namespace SailingGame.World
             Shader.SetGlobalTexture(DensityTexId, density);
             Shader.SetGlobalVector(DensityRectId, new Vector4(field.Corner.x, field.Corner.y, 1f / map.size, 0f));
             Shader.SetGlobalFloat(ReachId, SlabReach);
+            sheets.Make(map, field.Corner, field.Sea);
+            if (map.mask != null)
+            {
+                if (mask == null) mask = new Texture2D(IceMap.MaskSide, IceMap.MaskSide, TextureFormat.R8, false, true) { name = "Ice Sheets Mask", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+                mask.SetPixelData(map.mask, 0);
+                mask.Apply(false, false);
+                Shader.SetGlobalTexture(MaskTexId, mask);
+            }
+            MaskSea();
         }
+
+        /// <summary>The sea and the small floes keep out of the large ones (IceMask.hlsl), while those are drawn.</summary>
+        void MaskSea() => Shader.SetGlobalVector(MaskRectId, field.On && !hidden && mask != null && field.Map.mask != null
+            ? new Vector4(field.Corner.x, field.Corner.y, 1f / field.Map.size, 1f) : Vector4.zero);
 
         void FadeShadows(bool on)
         {
@@ -126,6 +152,7 @@ namespace SailingGame.World
         public void Sweep(bool all, bool slush)
         {
             hidden = !all;
+            MaskSea();
             SlushOnSea(slush && field.On);
         }
 
@@ -148,10 +175,11 @@ namespace SailingGame.World
             bergMat = Resources.Load<Material>("IcebergInstanced");
             var floeShader = Resources.Load<Shader>("IceFloes");
             var slush = Resources.Load<Shader>("IceSlush");
+            var sheet = Resources.Load<Shader>("IceSheets");
             push = Resources.Load<ComputeShader>("IcePush");
-            if (bergMat == null || floeShader == null || slush == null || push == null)
+            if (bergMat == null || floeShader == null || slush == null || sheet == null || push == null)
             {
-                Debug.LogError("[Ice] art missing in Resources (IcebergInstanced, IceFloes, IceSlush, IcePush): the ice is not drawn");
+                Debug.LogError("[Ice] art missing in Resources (IcebergInstanced, IceFloes, IceSlush, IceSheets, IcePush): the ice is not drawn");
                 return false;
             }
             for (int i = 0; i < casting.Length; i++)
@@ -169,12 +197,13 @@ namespace SailingGame.World
                     bands[g, k] = new MaterialPropertyBlock();
                     bands[g, k].SetVector("_LodBand", band);
                 }
+            sheets = new IceSheets(sheet);
             slab = Slab();
-            var kinds = MakeFloes();
-            floes = new ComputeBuffer(kinds.Length, 6 * 16);
+            var kinds = MakeFloes(3UL);
+            floes = new ComputeBuffer(kinds.Length, 8 * 16);
             floes.SetData(kinds);
-            sprite = Paint(kinds);
-            scatter = Paint(Scatter());
+            sprite = Paint(kinds, out spriteMiddles);
+            scatter = Paint(MakeFloes(4UL), out scatterMiddles);
             floeMat = new Material(floeShader);
             floeMat.SetBuffer("_Floes", floes);
             farMat = new Material(floeShader);
@@ -190,11 +219,17 @@ namespace SailingGame.World
             slushMat = new Material(slush);
             slushMat.SetTexture("_IceSpriteTex", sprite);
             slushMat.SetTexture("_IceScatterTex", scatter);
+            slushMat.SetTexture("_IceSpriteMiddles", spriteMiddles);
+            slushMat.SetTexture("_IceScatterMiddles", scatterMiddles);
             slushMat.SetFloat("_IceSpriteTile", Pattern * FloeCell);
             pushA = Grid(PushRes, RenderTextureFormat.ARGBHalf);
             pushB = Grid(PushRes, RenderTextureFormat.ARGBHalf);
-            laneA = Grid(LaneRes, RenderTextureFormat.RGHalf);
-            laneB = Grid(LaneRes, RenderTextureFormat.RGHalf);
+            laneA = Grid(LaneRes, RenderTextureFormat.RGFloat);     // not half: a frame takes off less than its step
+            laneB = Grid(LaneRes, RenderTextureFormat.RGFloat);
+            int metres = (int)(PushRes * FloeCell);
+            over = new RenderTexture(metres, metres, 0, UnityEngine.Experimental.Rendering.GraphicsFormat.R32_UInt)
+            { name = "Ice Pushed Over", enableRandomWrite = true, filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp };
+            over.Create();
             return true;
         }
 
@@ -208,111 +243,98 @@ namespace SailingGame.World
 
         // ------------------------------------------------------------------ the floes' pattern
 
-        /// <summary>The floes of one square of the pattern: the slabs and the picture are made from the same ones, so one takes the other's place.</summary>
-        static FloeKind[] MakeFloes()
+        /// <summary>
+        /// The small floes of one square of the pattern, 3–20 m across (#402): of all sizes, the large first, each filling the
+        /// room its neighbours leave it, so that they fit each other and none lies over another. The slabs and the picture are
+        /// made from the same ones, so one takes the other's place.
+        /// </summary>
+        static FloeKind[] MakeFloes(ulong stream)
         {
-            var rng = new MapRandom(MapHash.Hash(0x1CEF10E5UL, 3UL));
+            var rng = new MapRandom(MapHash.Hash(0x1CEF10E5UL, stream));
             var kinds = new FloeKind[Pattern * Pattern];
-            const float Turn = 2f * Mathf.PI / Pattern;
+            var radius = new float[kinds.Length];       // 0: no floe has its middle in this cell
+            const int Tries = 40000, Near = 4;          // cells: two of the largest radii
+            for (int t = 0; t < Tries; t++)
+            {
+                int x = rng.Range(0, Pattern), y = rng.Range(0, Pattern), k = y * Pattern + x;
+                // not quite to the cell's edge: the picture tells a floe's cell by its middle, to 0.1 m
+                float dx = rng.Range(-0.46f, 0.46f), dy = rng.Range(-0.46f, 0.46f), u = rng.NextFloat();
+                // a few large ones, ever more smaller ones between them
+                float r = 1.5f + 8f * u * u * u * (1f - 0.95f * Mathf.Sqrt(t / (float)Tries));
+                if (radius[k] > 0f) continue;
+                bool room = true;
+                for (int j = -Near; j <= Near && room; j++)
+                    for (int i = -Near; i <= Near && room; i++)
+                    {
+                        int o = Cell(x + i, y + j);
+                        if (radius[o] <= 0f) continue;
+                        var d = new Vector2(i + kinds[o].place.x - dx, j + kinds[o].place.y - dy) * FloeCell;
+                        float need = 0.92f * (r + radius[o]);
+                        room = d.sqrMagnitude >= need * need;
+                    }
+                if (!room) continue;
+                radius[k] = r;
+                // the large ones only where the ice lies thick
+                kinds[k].place = new Vector4(dx, dy, Mathf.Lerp(rng.Range(0.03f, 1f), rng.Range(0.3f, 1f), Mathf.InverseLerp(3f, 8f, r)), rng.NextFloat());
+                kinds[k].look = new Vector4(rng.Range(0.6f, 1.4f) * Mathf.Lerp(0.8f, 1.7f, Mathf.InverseLerp(1.5f, 9.5f, r)), 0.9f * r, 0f, 0f);
+            }
+            var far = new float[Corners];
             for (int k = 0; k < kinds.Length; k++)
             {
-                // the rows of cells bent, so that no square grid shows (the same after Pattern cells)
+                if (radius[k] <= 0f) { kinds[k].place.z = 9f; continue; }
                 int x = k % Pattern, y = k / Pattern;
-                float dx = 0.8f * Mathf.Sin(Turn * 2 * y + 1f) + 0.5f * Mathf.Sin(Turn * (3 * x + y)) + rng.Range(-0.35f, 0.35f);
-                float dy = 0.8f * Mathf.Sin(Turn * 2 * x + 2f) + 0.5f * Mathf.Sin(Turn * (3 * y - x) + 4f) + rng.Range(-0.35f, 0.35f);
-                kinds[k] = MakeFloe(ref rng, FloeCell * rng.Range(0.36f, 0.64f), new Vector2(dx, dy));
-            }
-            Apart(kinds);
-            return kinds;
-        }
-
-        static FloeKind MakeFloe(ref MapRandom rng, float radius, Vector2 place)
-        {
-            var p = new Vector2[Corners];
-            float turn = rng.Range(0f, 2f * Mathf.PI), narrow = rng.Range(0.65f, 1f);
-            float c = Mathf.Cos(turn), s = Mathf.Sin(turn);
-            for (int i = 0; i < Corners; i++)
-            {
-                float a = i * 2f * Mathf.PI / Corners, r = radius * rng.Range(0.76f, 1.1f);
-                float x = Mathf.Cos(a) * r, z = Mathf.Sin(a) * r * narrow;
-                p[i] = new Vector2(x * c - z * s, x * s + z * c);
-            }
-            return new FloeKind
-            {
-                place = new Vector4(place.x, place.y, rng.Range(0.03f, 1f), rng.NextFloat()),
-                look = new Vector4(rng.Range(0.6f, 1.4f), 0f, 0f, 0f),
-                corner01 = new Vector4(p[0].x, p[0].y, p[1].x, p[1].y), corner23 = new Vector4(p[2].x, p[2].y, p[3].x, p[3].y),
-                corner45 = new Vector4(p[4].x, p[4].y, p[5].x, p[5].y), corner6 = new Vector4(p[6].x, p[6].y, 0f, 0f),
-            };
-        }
-
-        /// <summary>Floes of all sizes thrown over the pattern's square wherever there is room: the picture that is shown enlarged far off.</summary>
-        static FloeKind[] Scatter()
-        {
-            var rng = new MapRandom(MapHash.Hash(0x1CEF10E5UL, 4UL));
-            const float size = Pattern * FloeCell;
-            var kinds = new List<FloeKind>();
-            var put = new List<Vector3>();      // x, y, radius
-            for (int n = 0; n < 900; n++)
-            {
-                float radius = Mathf.Lerp(11f, 1.6f, Mathf.Pow(n / 900f, 0.4f));   // the large first
-                for (int tries = 0; tries < 40; tries++)
+                float gap = rng.Range(0.2f, 0.7f), turn = rng.Range(0f, 1f);
+                for (int c = 0; c < Corners; c++)
                 {
-                    float x = rng.Range(0f, size), y = rng.Range(0f, size);
-                    bool room = true;
-                    foreach (var o in put)
-                    {
-                        float dx = Mathf.Abs(o.x - x), dy = Mathf.Abs(o.y - y), need = o.z + radius;
-                        dx = Mathf.Min(dx, size - dx);
-                        dy = Mathf.Min(dy, size - dy);
-                        if (dx * dx + dy * dy < need * need) { room = false; break; }
-                    }
-                    if (!room) continue;
-                    put.Add(new Vector3(x, y, radius));
-                    // Paint counts the place from the middle of the cell of its number
-                    int k = kinds.Count;
-                    kinds.Add(MakeFloe(ref rng, radius, new Vector2(x / FloeCell - k % Pattern - 0.5f, y / FloeCell - k / Pattern - 0.5f)));
-                    break;
+                    float a = (c + turn) * 2f * Mathf.PI / Corners;
+                    var way = new Vector2(Mathf.Cos(a), Mathf.Sin(a));
+                    far[c] = radius[k] * rng.Range(1.25f, 1.75f);
+                    for (int j = -Near - 1; j <= Near + 1; j++)
+                        for (int i = -Near - 1; i <= Near + 1; i++)
+                        {
+                            int o = Cell(x + i, y + j);
+                            if (o == k || radius[o] <= 0f) continue;
+                            var d = new Vector2(i + kinds[o].place.x - kinds[k].place.x, j + kinds[o].place.y - kinds[k].place.y) * FloeCell;
+                            float len = d.magnitude, along = Vector2.Dot(way, d) / len;
+                            if (along <= 0.05f) continue;
+                            float half = (len * len + radius[k] * radius[k] - radius[o] * radius[o]) / (2f * len) - gap;
+                            far[c] = Mathf.Min(far[c], Mathf.Max(half, 0.3f) / along);
+                        }
+                }
+                for (int c = 0; c < Corners; c++)
+                {
+                    // worn: never farther out than its room
+                    float mean = 0.25f * far[(c + Corners - 1) % Corners] + 0.5f * far[c] + 0.25f * far[(c + 1) % Corners];
+                    float a = (c + turn) * 2f * Mathf.PI / Corners, r = Mathf.Min(far[c], mean);
+                    Corner(ref kinds[k], c, new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r);
                 }
             }
-            return kinds.ToArray();
+            return kinds;
+
+            static int Cell(int x, int y) => (y & (Pattern - 1)) * Pattern + (x & (Pattern - 1));
         }
 
-        /// <summary>Makes the floes as small as it takes for none to lie over another: the ships' pushes keep them so (IcePush.compute).</summary>
-        static void Apart(FloeKind[] kinds)
+        static void Corner(ref FloeKind f, int i, Vector2 at)
         {
-            var radius = new float[kinds.Length];
-            for (int k = 0; k < kinds.Length; k++)
-                for (int i = 0; i < Corners; i++) radius[k] = Mathf.Max(radius[k], CornerOf(kinds[k], i).magnitude);
-            for (int k = 0; k < kinds.Length; k++)
-            {
-                float fit = 1f;
-                for (int y = -3; y <= 3; y++)
-                    for (int x = -3; x <= 3; x++)
-                    {
-                        if (x == 0 && y == 0) continue;
-                        int o = ((k / Pattern + y) & (Pattern - 1)) * Pattern + ((k % Pattern + x) & (Pattern - 1));
-                        float dx = (x + kinds[o].place.x - kinds[k].place.x) * FloeCell, dz = (y + kinds[o].place.y - kinds[k].place.y) * FloeCell;
-                        fit = Mathf.Min(fit, 0.98f * Mathf.Sqrt(dx * dx + dz * dz) / (radius[k] + radius[o]));
-                    }
-                ref var f = ref kinds[k];
-                f.look.y = radius[k] * fit;
-                f.corner01 *= fit; f.corner23 *= fit; f.corner45 *= fit; f.corner6 *= fit;
-            }
+            ref Vector4 v = ref f.c0;
+            switch (i / 2) { case 1: v = ref f.c1; break; case 2: v = ref f.c2; break; case 3: v = ref f.c3; break; case 4: v = ref f.c4; break; case 5: v = ref f.c5; break; }
+            if (i % 2 == 0) { v.x = at.x; v.y = at.y; } else { v.z = at.x; v.w = at.y; }
         }
 
         static Vector2 CornerOf(in FloeKind f, int i)
         {
-            Vector4 v = i < 2 ? f.corner01 : i < 4 ? f.corner23 : i < 6 ? f.corner45 : f.corner6;
+            Vector4 v = (i / 2) switch { 0 => f.c0, 1 => f.c1, 2 => f.c2, 3 => f.c3, 4 => f.c4, _ => f.c5 };
             return i % 2 == 0 ? new Vector2(v.x, v.y) : new Vector2(v.z, v.w);
         }
 
         /// <summary>
         /// The picture of the pattern: r — a floe, g — from what thickness of the ice it is there, b — its shade, a — how near
-        /// its edge. First every floe a third larger without r, so that g and b do not change across a floe's edge.
+        /// its edge. Middles: the way to the floe's middle, ±24 m: a ship's lane takes or leaves a floe whole. First every floe a third larger without r, so that g and b do not change across a floe's edge.
         /// </summary>
-        static Texture2D Paint(FloeKind[] kinds)
+        static Texture2D Paint(FloeKind[] kinds, out Texture2D middles)
         {
+            var ways = new byte[SpriteRes * SpriteRes * 2];
+            System.Array.Fill(ways, (byte)128);
             var px = new Color32[SpriteRes * SpriteRes];
             for (int i = 0; i < px.Length; i++) px[i] = new Color32(0, 255, 128, 255);
             const float perM = SpriteRes / (Pattern * FloeCell);
@@ -320,6 +342,7 @@ namespace SailingGame.World
                 for (int k = 0; k < kinds.Length; k++)
                 {
                     var f = kinds[k];
+                    if (f.place.z > 1f) continue;
                     float mx = (k % Pattern + 0.5f + f.place.x) * FloeCell * perM, my = (k / Pattern + 0.5f + f.place.y) * FloeCell * perM;
                     float grow = perM * (pass == 0 ? 1.35f : 1f);
                     for (int i = 0; i < Corners; i++)
@@ -335,11 +358,18 @@ namespace SailingGame.World
                                 float qx = x + 0.5f - mx, qy = y + 0.5f - my;
                                 float u = (qx * b.y - qy * b.x) / area, v = (a.x * qy - a.y * qx) / area;
                                 if (u < 0f || v < 0f || u + v > 1f) continue;
-                                px[(y & (SpriteRes - 1)) * SpriteRes + (x & (SpriteRes - 1))] =
+                                int at = (y & (SpriteRes - 1)) * SpriteRes + (x & (SpriteRes - 1));
+                                ways[2 * at] = (byte)Mathf.Clamp(Mathf.RoundToInt(128f - qx / perM * (127f / 24f)), 0, 255);
+                                ways[2 * at + 1] = (byte)Mathf.Clamp(Mathf.RoundToInt(128f - qy / perM * (127f / 24f)), 0, 255);
+                                px[at] =
                                     new Color32((byte)(pass * 255), (byte)(f.place.z * 255f), (byte)(f.place.w * 255f), (byte)((u + v) * 255f));
                             }
                     }
                 }
+            middles = new Texture2D(SpriteRes, SpriteRes, TextureFormat.RG16, false, true)
+            { name = "Ice Floes Middles", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Point };
+            middles.SetPixelData(ways, 0);
+            middles.Apply(false, true);
             var t = new Texture2D(SpriteRes, SpriteRes, TextureFormat.RGBA32, true, true)
             { name = "Ice Floes Picture", wrapMode = TextureWrapMode.Repeat, filterMode = FilterMode.Trilinear, anisoLevel = 8 };
             t.SetPixels32(px);
@@ -382,6 +412,7 @@ namespace SailingGame.World
             Bergs(cam, eye);
             Push(eye);
             Floes(eye);
+            sheets.Draw(planes, eye);
         }
 
         // ------------------------------------------------------------------ icebergs
@@ -435,17 +466,28 @@ namespace SailingGame.World
             Shader.SetGlobalTexture(PushTexId, pushA);
             Shader.SetGlobalVector(PushRectId, new Vector4(pushAt.x, pushAt.y, FloeCell, pushPlaced ? PushRes : 0f));
             Shader.SetGlobalTexture(LaneTexId, laneA);
+            Shader.SetGlobalTexture(OverTexId, over);
             Shader.SetGlobalVector(LaneRectId, new Vector4(laneAt.x, laneAt.y, LaneCell, pushPlaced ? LaneRes : 0f));
-            int side = Mathf.CeilToInt(SlabReach / FloeCell) * 2;
-            // the cell under the camera less half the square: where the first one is
-            floeMat.SetVector(GridId, new Vector4(Mathf.Floor(eye.x / FloeCell) - side / 2, Mathf.Floor(eye.z / FloeCell) - side / 2, side, FloeCell));
+            // the blocks of the square round the camera that are in view
+            const int Across = 10;     // the nearest whole blocks: 360 m and more each way
+            const float Wide = Block * FloeCell;
+            int bx = Mathf.RoundToInt(eye.x / Wide) - Across / 2, by = Mathf.RoundToInt(eye.z / Wide) - Across / 2, seen = 0;
+            for (int j = by; j < by + Across; j++)
+                for (int i = bx; i < bx + Across; i++)
+                {
+                    // the floes reach out of their block: pushed, and by their own size
+                    var box = new Bounds(new Vector3((i + 0.5f) * Wide, field.Sea, (j + 0.5f) * Wide), new Vector3(Wide + 50f, 30f, Wide + 50f));
+                    if (box.SqrDistance(eye) < SlabReach * SlabReach && GeometryUtility.TestPlanesAABB(planes, box)) blocks[seen++] = new Vector4(i * Block, j * Block, 0f, 0f);
+                }
+            Shader.SetGlobalVectorArray(BlocksId, blocks);
+            floeMat.SetVector(GridId, new Vector4(0f, 0f, 0f, FloeCell));
             floeMat.SetFloat(SeaId, field.Sea);
             var rp = new RenderParams(floeMat)
             {
                 worldBounds = new Bounds(new Vector3(eye.x, field.Sea, eye.z), new Vector3(SlabReach * 2f, 40f, SlabReach * 2f)),
                 shadowCastingMode = ShadowCastingMode.Off, receiveShadows = true,
             };
-            Graphics.RenderMeshPrimitives(rp, slab, 0, side * side);
+            if (seen > 0) Graphics.RenderMeshPrimitives(rp, slab, 0, seen * Block * Block);
 
             farMat.SetFloat(SeaId, field.Sea);
             rp.material = farMat;
@@ -521,7 +563,7 @@ namespace SailingGame.World
             push.SetVector("_LaneGrid", new Vector4(lane.x, lane.y, LaneCell, dt));
             // x: m the floes come back this step (about a half-width over the lane's length); y: the slush closes by this;
             // z: how far a floe may be shoved by the others in a step; w: the white along her sides fades by this
-            push.SetVector("_Back", new Vector4((widest + 5f) * speed / LaneLength * dt, speed / LaneLength * dt, (fastest + 3f) * dt, 3f * speed / LaneLength * dt));
+            push.SetVector("_Back", new Vector4((widest + 5f) * speed / LaneLength * dt, speed / LaneLength * dt, (fastest + 3f) * dt, speed / WhiteLength * dt));
             push.SetVector(DensityRectId, new Vector4(field.Corner.x, field.Corner.y, 1f / field.Map.size, 0f));
             push.SetInt("_Ships", n);
             push.SetVectorArray("_Hulls", hulls);
@@ -534,6 +576,9 @@ namespace SailingGame.World
             push.SetTexture(0, DensityTexId, density);
             push.SetBuffer(0, "_Floes", floes);
             push.SetBuffer(1, "_Floes", floes);
+            bool sheetsOn = mask != null && field.Map.mask != null;
+            push.SetVector(MaskRectId, new Vector4(field.Corner.x, field.Corner.y, 1f / field.Map.size, sheetsOn ? 1f : 0f));
+            for (int k = 0; k < 2; k++) push.SetTexture(k, MaskTexId, sheetsOn ? mask : Texture2D.blackTexture);
             for (int step = 0; step <= RelaxSteps; step++)
             {
                 int kernel = step == 0 ? 0 : 1;
@@ -546,6 +591,13 @@ namespace SailingGame.World
             push.SetTexture(2, "_OutLane", laneB);
             push.Dispatch(2, LaneRes / 8, LaneRes / 8, 1);
             (laneA, laneB) = (laneB, laneA);
+
+            push.SetTexture(3, "_Over", over);
+            push.Dispatch(3, over.width / 8, over.width / 8, 1);
+            push.SetBuffer(4, "_Floes", floes);
+            push.SetTexture(4, "_Prev", pushA);
+            push.SetTexture(4, "_Over", over);
+            push.Dispatch(4, PushRes / 8, PushRes / 8, 1);
         }
     }
 }

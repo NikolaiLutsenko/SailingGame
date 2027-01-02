@@ -64,6 +64,7 @@ Shader "SailingGame/Ocean"
         #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
         #include "OceanCommon.hlsl"
         #include "OceanMirror.hlsl"
+        #include "IceMask.hlsl"
 
         CBUFFER_START(UnityPerMaterial)
             half4 _DeepColor;
@@ -235,6 +236,8 @@ Shader "SailingGame/Ocean"
             {
                 float3 posWS = i.positionWS;
                 clip(OceanInsideHull(posWS) ? -1.0 : 1.0);
+                UNITY_BRANCH
+                if (_IceMaskRect.w > 0.5) clip(ICE_SEA_ENDS - IceMaskDepth(sampler_LinearClamp, posWS.xz));
                 float3 V = GetWorldSpaceNormalizeViewDir(posWS);
                 float dist = distance(_WorldSpaceCameraPos, posWS);
 

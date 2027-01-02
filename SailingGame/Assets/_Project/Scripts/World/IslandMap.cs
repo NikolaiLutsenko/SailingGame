@@ -408,7 +408,7 @@ namespace SailingGame.World
                 Debug.LogWarning($"[Map] seed {lastSeed}: no open water for this battle's ships; islands moved away");
             }
             PlaceTerrain();
-            Debug.Log($"[Map] seed {lastSeed}: {Map.theme}, {(Map.ice != null ? $"{Map.ice.iceShare:P0} ice, {Map.ice.bergs.Count} icebergs, {Map.ice.passages} passages ({Map.ice.blocked} choked)" : $"{Map.style}, {Map.islands.Count} islands")}; " +
+            Debug.Log($"[Map] seed {lastSeed}: {Map.theme}, {(Map.ice != null ? $"{Map.ice.iceShare:P0} ice, {Map.ice.bergs.Count} icebergs, {Map.ice.floes.Count} large floes, {Map.ice.passages} passages ({Map.ice.blocked} choked)" : $"{Map.style}, {Map.islands.Count} islands")}; " +
                       $"start spot {(found ? "found" : "NOT found")} in {t.ElapsedMilliseconds} ms");
             Changed?.Invoke(this);
             if (newMapEachBattle && SailingGame.Core.GameSettings.PrepareNextMap)   // off: the new battle window begins it (issue 108)
@@ -1186,6 +1186,11 @@ namespace SailingGame.World
                         if (dx * dx + dz * dz < r * r) chart[j * n + i] = 2f;   // as land: the bots keep off it
                     }
             }
+            // the large floes too (M21.8): she goes by the leads between them
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++)
+                    if (chart[j * n + i] < 0f && map.ice.FloeAt(map.origin + (i + 0.5f) * cell, map.origin + (j + 0.5f) * cell, cell * 0.6f)) chart[j * n + i] = 2f;
+            if (SailingGame.Core.Looks.Off) map.ice.mask = null;
             b.nav = chart; b.navRes = n; b.navCell = size / n;
             p.Step("Мапа", 0.7f);
             if (!SailingGame.Core.Looks.Off)   // the arena shows no minimaps and no mirror (M20.2)

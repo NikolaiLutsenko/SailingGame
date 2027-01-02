@@ -201,6 +201,10 @@ namespace SailingGame.World
                     result[y * px + x] = new Color32(B(14 + 136 * d), B(62 + 110 * d), B(104 + 82 * d), 255);
                 }
             float k = px / ice.size;
+            // the large floes (M21.8) in their outlines
+            for (int y = 0; y < px; y++)
+                for (int x = 0; x < px; x++)
+                    if (ice.FloeAt(m.origin + (x + 0.5f) / k, m.origin + (y + 0.5f) / k, 0f)) result[y * px + x] = new Color32(204, 218, 228, 255);
             // at least a pixel and a bit, so that the small ones are seen; the rims first, the ice over all of them
             for (int pass = 0; pass < 2; pass++)
                 foreach (var b in ice.bergs)

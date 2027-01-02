@@ -1,25 +1,31 @@
-// How the ships push the ice floes aside (World/IceRenderer, MECHANICS.md M21.5), three kernels:
+// How the ships push the ice floes aside (World/IceRenderer, MECHANICS.md M21.5), five kernels:
 // Push — every floe round the ship (a texel is a floe, by its cell): xy — where it is now, m off its own place in world
 //   x and z; z — 1 if there is a floe; w — its radius. A floe is moved by the hull's own way: the nearer it is to the
 //   side, the more of the speed at which that side comes at it, so floes gather before the bow, slide off round it and
 //   along the sides, and drift back once she is past.
 // Relax — the floes push each other: none goes through another.
-// Lane — x: where a hull has just been (no slush there), the more the nearer to her keel: it dies away, so the lane
-// narrows from its sides as soon as she is past; y: ice pressed white along her sides.
+// Lane — x: where a hull has just been (no slush there), a little more the nearer to her keel: it dies away, here
+// sooner, there later, so the lane closes from its sides unevenly; y: ice pressed white along her sides, none in her way.
+// Clear, Over — which pushed floe lies over each metre (IcePushed.hlsl): its picture on the sea is drawn there.
 #pragma kernel Push
 #pragma kernel Relax
 #pragma kernel Lane
+#pragma kernel Clear
+#pragma kernel Over
 
 #define MAX_SHIPS 4
 
-struct FloeKind { float4 place; float4 look; float4 corner[4]; };   // as IceFloes.shader
+struct FloeKind { float4 place; float4 look; float4 corner[6]; };   // as IceFloes.shader
 StructuredBuffer<FloeKind> _Floes;
 #include "../IceThick.hlsl"
+#include "../IceMask.hlsl"
+SamplerState ice_linear_clamp_sampler;
 
 Texture2D<float4> _Prev;
 RWTexture2D<float4> _Out;
 Texture2D<float2> _PrevLane;
 RWTexture2D<float2> _OutLane;
+RWTexture2D<uint> _Over;
 
 int _Res, _LaneRes;
 int2 _Shift, _LaneShift;        // the grids moved by this many cells since the last step
@@ -78,16 +84,16 @@ float Astern(int s, float2 off)
 // Where a floe lies when nothing pushes it
 float2 Rest(int2 cell)
 {
-    return ((float2)cell + 0.5 + _Floes[(uint)(cell.y & 31) * 32 + (uint)(cell.x & 31)].place.xy) * _Grid.z;
+    return ((float2)cell + 0.5 + _Floes[(uint)(cell.y & 63) * 64 + (uint)(cell.x & 63)].place.xy) * _Grid.z;
 }
 
 [numthreads(8, 8, 1)]
 void Push(uint3 id : SV_DispatchThreadID)
 {
     int2 p = int2(id.xy), q = p + _Shift, cell = (int2)_Grid.xy + p;
-    FloeKind f = _Floes[(uint)(cell.y & 31) * 32 + (uint)(cell.x & 31)];
+    FloeKind f = _Floes[(uint)(cell.y & 63) * 64 + (uint)(cell.x & 63)];
     float2 rest = Rest(cell);
-    if (f.place.z >= IceThick(rest) * 1.08) { _Out[p] = 0.0; return; }
+    if (f.place.z >= IceThick(rest) * 1.08 || IceMaskDepth(ice_linear_clamp_sampler, rest) > -0.9 * f.look.y) { _Out[p] = 0.0; return; }
 
     float2 c = 0.0;
     if (all(q >= 0) && all(q < _Res)) c = _Prev[q].xy;
@@ -148,11 +154,35 @@ void Relax(uint3 id : SV_DispatchThreadID)
             sum += (dist > 0.01 ? d / dist : -normalize((float2)o)) * (room - dist) * 0.5;
             n += 1.0;
         }
-    if (n < 0.5) return;
+    // and a large floe does not let it in
+    float in_ = IceMaskDepth(ice_linear_clamp_sampler, at) + 0.8 * me.w;
+    bool held = in_ > 0.0;
+    if (n < 0.5 && !held) return;
     float2 move = sum * (1.2 / (1.0 + 0.4 * n));
+    if (held)
+    {
+        const float2 e = float2(4.0, 0.0);
+        float2 deeper = float2(IceMaskDepth(ice_linear_clamp_sampler, at + e.xy) - IceMaskDepth(ice_linear_clamp_sampler, at - e.xy),
+                               IceMaskDepth(ice_linear_clamp_sampler, at + e.yx) - IceMaskDepth(ice_linear_clamp_sampler, at - e.yx));
+        move -= deeper / max(length(deeper), 1e-3) * in_;
+    }
     float len = length(move);
     if (len > _Back.z) move *= _Back.z / len;
     _Out[p] = float4(me.xy + move, me.zw);
+}
+
+float Hash(float2 p)
+{
+    float3 a = frac(p.xyx * 0.1031);
+    a += dot(a, a.yzx + 33.33);
+    return frac((a.x + a.y) * a.z);
+}
+
+float Uneven(float2 p)
+{
+    float2 i = floor(p), f = p - i;
+    f = f * f * (3.0 - 2.0 * f);
+    return lerp(lerp(Hash(i), Hash(i + float2(1, 0)), f.x), lerp(Hash(i + float2(0, 1)), Hash(i + 1.0), f.x), f.y);
 }
 
 [numthreads(8, 8, 1)]
@@ -160,17 +190,42 @@ void Lane(uint3 id : SV_DispatchThreadID)
 {
     int2 p = int2(id.xy), q = p + _LaneShift;
     float2 lane = 0.0;
-    if (all(q >= 0) && all(q < _LaneRes)) lane = max(_PrevLane[q] - _Back.yw, 0.0);
     float2 at = (_LaneGrid.xy + float2(p) + 0.5) * _LaneGrid.z;
+    float closes = 0.4 + 0.8 * Uneven(at / 23.0) + 0.6 * Uneven(at / 7.0 + 31.0);
+    if (all(q >= 0) && all(q < _LaneRes)) lane = max(_PrevLane[q] - _Back.yw * float2(closes, 1.0), 0.0);
     for (int s = 0; s < _Ships; s++)
     {
         float2 off;
         float side, fore;
         float gap = FromHull(s, at - _Places[s].xy, off, side, fore);
-        float open = saturate(0.3 - 0.7 * gap / max(_Hulls[s].w * 0.8, 1.0)) * (1.0 - smoothstep(-0.5, 0.5, gap));
+        float open = saturate(0.7 - 0.35 * gap / max(_Hulls[s].w * 0.8, 1.0)) * (1.0 - smoothstep(-0.5, 0.5, gap));
         float white = smoothstep(-2.0, -0.5, gap) * (1.0 - smoothstep(1.0, 4.5, gap)) * (1.0 - Astern(s, off)) *
                       smoothstep(0.3, 2.0, length(_Moves[s].xy));
-        lane = max(lane, float2(open, white));
+        lane.y *= smoothstep(-1.5, 0.0, gap);       // the bow pressed it, the hull went over it
+        lane = max(lane, float2(open, white * smoothstep(-1.5, 0.0, gap)));
     }
     _OutLane[p] = lane;
+}
+
+[numthreads(8, 8, 1)]
+void Clear(uint3 id : SV_DispatchThreadID) { _Over[id.xy] = 0u; }
+
+[numthreads(8, 8, 1)]
+void Over(uint3 id : SV_DispatchThreadID)
+{
+    float4 me = _Prev[id.xy];
+    if (me.z < 0.5 || all(me.xy == 0.0)) return;
+    float2 at = Rest((int2)_Grid.xy + int2(id.xy)) + me.xy - _Grid.xy * _Grid.z;      // m from the square's corner
+    float reach = me.w * 1.6;
+    int side = (int)(_Res * _Grid.z);
+    int2 from = max((int2)floor(at - reach), 0), to = min((int2)floor(at + reach), side - 1);
+    uint own = id.y * (uint)_Res + id.x + 1u;
+    for (int y = from.y; y <= to.y; y++)
+        for (int x = from.x; x <= to.x; x++)
+        {
+            float d = length(float2(x, y) + 0.5 - at) / reach;
+            if (d >= 1.0) continue;
+            // between two the nearer, by their sizes: the same one every frame
+            InterlockedMax(_Over[uint2(x, y)], ((uint)((1.0 - d) * 65535.0) << 15) | own);
+        }
 }

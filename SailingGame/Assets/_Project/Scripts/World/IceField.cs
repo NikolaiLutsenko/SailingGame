@@ -26,6 +26,17 @@ namespace SailingGame.World
         }
 
         public readonly List<Berg> Bergs = new List<Berg>();
+
+        /// <summary>A large flat floe (M21.8): she cannot sail through it; a ball flies over it.</summary>
+        public struct Floe
+        {
+            public Vector2 centre;      // world x, z
+            public float radius;
+            public Vector2[] outline;   // world x, z
+            public float mass;          // kg
+        }
+
+        public readonly List<Floe> Floes = new List<Floe>();
         /// <summary>The map the ice is on; null without ice.</summary>
         public IceMap Map { get; private set; }
         /// <summary>World x, z of the map's corner.</summary>
@@ -40,7 +51,10 @@ namespace SailingGame.World
         const float Cell = 80f;
         const float IceDensity = 900f, SeaDensity = 1025f;   // kg/m³
         readonly Dictionary<(int, int), List<int>> grid = new Dictionary<(int, int), List<int>>();
+        readonly Dictionary<(int, int), List<int>> floeGrid = new Dictionary<(int, int), List<int>>();
         readonly List<int> near = new List<int>();
+        /// <summary>How thick the ice of a field and of a middling floe is taken to be, m.</summary>
+        const float FieldThick = 2.6f, FloeThick = 1.8f;
         float highest;
 
         void Awake()
@@ -63,6 +77,8 @@ namespace SailingGame.World
             Map = map.Map != null ? map.Map.ice : null;
             Bergs.Clear();
             grid.Clear();
+            Floes.Clear();
+            floeGrid.Clear();
             highest = 0f;
             if (OceanFFT.Instance != null) OceanFFT.Instance.SetFetchShare(On ? WindRoom : 1f);
             if (Map != null)
@@ -71,6 +87,7 @@ namespace SailingGame.World
                 Corner = new Vector2(map.Offset.x + Map.origin, map.Offset.z + Map.origin);
                 var shapes = BergShape.All;
                 foreach (var g in Map.bergs) Place(g, shapes[g.shape], map.Offset);
+                foreach (var f in Map.floes) Place(f, map.Offset);
             }
             if (On || had) Changed?.Invoke();
         }
@@ -94,14 +111,30 @@ namespace SailingGame.World
             }
             highest = Mathf.Max(highest, Sea + shape.top * size.y);
 
-            int index = Bergs.Count;
+            File(grid, Bergs.Count, b.centre, g.Radius * 1.1f);
             Bergs.Add(b);
-            // in every cell it reaches: a spot needs only its own cell looked up
-            float r = g.Radius * 1.1f;
-            for (int j = Index(b.centre.y - r); j <= Index(b.centre.y + r); j++)
-                for (int i = Index(b.centre.x - r); i <= Index(b.centre.x + r); i++)
+        }
+
+        void Place(in IceMap.Floe f, Vector3 offset)
+        {
+            var b = new Floe
+            {
+                centre = new Vector2(f.x + offset.x, f.z + offset.z), radius = f.radius, outline = new Vector2[f.count],
+                mass = f.area * (f.field ? FieldThick : FloeThick) * IceDensity,
+            };
+            for (int i = 0; i < f.count; i++)
+                b.outline[i] = b.centre + new Vector2(Map.outlines[2 * (f.first + i)], Map.outlines[2 * (f.first + i) + 1]);
+            File(floeGrid, Floes.Count, b.centre, f.radius);
+            Floes.Add(b);
+        }
+
+        /// <summary>Into every cell it reaches: a spot needs only its own cell looked up.</summary>
+        static void File(Dictionary<(int, int), List<int>> cells, int index, Vector2 centre, float r)
+        {
+            for (int j = Index(centre.y - r); j <= Index(centre.y + r); j++)
+                for (int i = Index(centre.x - r); i <= Index(centre.x + r); i++)
                 {
-                    if (!grid.TryGetValue((i, j), out var list)) grid[(i, j)] = list = new List<int>();
+                    if (!cells.TryGetValue((i, j), out var list)) cells[(i, j)] = list = new List<int>();
                     list.Add(index);
                 }
         }
@@ -109,12 +142,17 @@ namespace SailingGame.World
         static int Index(float v) => Mathf.FloorToInt(v / Cell);
 
         /// <summary>The icebergs that may be within <paramref name="reach"/> of a spot (the list is used again by the next call).</summary>
-        public List<int> Near(Vector2 at, float reach)
+        public List<int> Near(Vector2 at, float reach) => Near(grid, at, reach);
+
+        /// <summary>The same for the large floes (the same list again).</summary>
+        public List<int> NearFloes(Vector2 at, float reach) => Near(floeGrid, at, reach);
+
+        List<int> Near(Dictionary<(int, int), List<int>> cells, Vector2 at, float reach)
         {
             near.Clear();
             for (int j = Index(at.y - reach); j <= Index(at.y + reach); j++)
                 for (int i = Index(at.x - reach); i <= Index(at.x + reach); i++)
-                    if (grid.TryGetValue((i, j), out var list))
+                    if (cells.TryGetValue((i, j), out var list))
                         foreach (int k in list)
                             if (!near.Contains(k)) near.Add(k);
             return near;
