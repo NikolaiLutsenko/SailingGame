@@ -287,6 +287,7 @@ namespace MapGenPreview
                     case "--outline": return WorldPreview.OutlineError(int.Parse(Next()), int.Parse(Next()));
                     case "--chart": return ChartPreview.Charts(int.Parse(Next()), int.Parse(Next()));
                     case "--routes": return ChartPreview.Routes(int.Parse(Next()), int.Parse(Next()));
+                    case "--control": return PlacesPreview.Run(args.Skip(a + 1).Select(int.Parse).ToArray());
                     case "--strait": return TacksPreview.Strait();
                     case "--shifts": return TacksPreview.Shifts(int.Parse(Next()));
                     case "--tacks": return TacksPreview.Run(int.Parse(Next()), int.Parse(Next()));

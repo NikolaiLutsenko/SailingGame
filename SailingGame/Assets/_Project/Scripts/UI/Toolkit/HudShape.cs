@@ -197,6 +197,39 @@ namespace SailingGame.UI.Toolkit
             End(8, 30);
         }
 
+        /// <summary>A line through many points, smooth at its edges and whole at its corners; <paramref name="press"/>, 0..1, is how hard the
+        /// pencil is pressed at each of them.</summary>
+        public void Line(IReadOnlyList<Vector2> at, IReadOnlyList<float> press, float wide, Color c)
+        {
+            int count = at.Count;
+            if (count < 2 || count > 15000 || wide <= 0f) return;
+            c.a *= Mathf.Min(1f, wide);
+            if (C(c).a == 0) return;
+            int vn = count * 4, iN = (count - 1) * 18;
+            Begin(null, vn, iN);
+            int n = points.Count - runs[runs.Count - 1].v0;
+            float inner = Mathf.Max(0f, wide * 0.5f - 0.5f), outer = wide * 0.5f + 0.5f;
+            for (int k = 0; k < count; k++)
+            {
+                Vector2 along = (at[Mathf.Min(count - 1, k + 1)] - at[Mathf.Max(0, k - 1)]).normalized, across = new Vector2(-along.y, along.x);
+                var tint = c;
+                tint.a *= press[k];
+                var col = C(tint);
+                var clear = col;
+                clear.a = 0;
+                Add(at[k] - across * outer, clear); Add(at[k] - across * inner, col); Add(at[k] + across * inner, col); Add(at[k] + across * outer, clear);
+                if (k == 0) continue;
+                for (int r = 0; r < 3; r++)
+                {
+                    int q = n + (k - 1) * 4 + r;
+                    corners.Add((ushort)q); corners.Add((ushort)(q + 4)); corners.Add((ushort)(q + 5));
+                    corners.Add((ushort)q); corners.Add((ushort)(q + 5)); corners.Add((ushort)(q + 1));
+                }
+            }
+            End(vn, iN);
+            void Add(Vector2 p, Color32 tint) { points.Add(new Vector3(p.x, p.y, Vertex.nearZ)); uvs.Add(Vector2.zero); colors.Add(tint); }
+        }
+
         void Tris(int n)
         {
             corners.Add((ushort)n); corners.Add((ushort)(n + 1)); corners.Add((ushort)(n + 2));

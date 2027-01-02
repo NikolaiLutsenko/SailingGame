@@ -45,6 +45,11 @@ namespace SailingGame.UI
         Texture2D picture;
         WorldRoute sea;
         WorldMapPainter.Rose rose;
+        Task<(WorldPlaces places, List<(Faction who, CareerLine line)> borders)> placing;
+        WorldPlaces places;      // null: could not be worked out
+        List<(Faction who, CareerLine line)> borders;   // of whose waters they are
+        WorldPlaces.Strait overStrait;   // under the mouse
+        WorldPlaces.Fort overFort;
 
         // the voyage
         readonly CareerCourse course;
@@ -76,7 +81,11 @@ namespace SailingGame.UI
         // the elements
         VisualElement view, marks;
         Image token;
-        static Texture2D shipPicture, pinPicture;
+        static readonly Color BankInk = new Color(0.07f, 0.23f, 0.28f, 0.8f), FairwayInk = new Color(0.07f, 0.23f, 0.28f);
+        static Texture2D shipPicture, blot;
+        static readonly Texture2D[] pins = new Texture2D[3];   // by PinHead
+        static readonly Dictionary<Faction, Texture2D> fortPictures = new Dictionary<Faction, Texture2D>();
+        static WorldData fortsOf;   // an empire's colour is its world's
         static float pinFor;     // the scale it was painted at
         HudShape ink;
         Label status, tip, scaleText, dayText;
@@ -87,6 +96,7 @@ namespace SailingGame.UI
         Vector2 windShown;       // the pointer: where the wind blows, as long as it is strong, 0..1; eased
         bool windKnown;
         float u, laidZoom;
+        int laidFor;             // the ports she was bound for then
 
         sealed class Mark
         {
@@ -96,7 +106,15 @@ namespace SailingGame.UI
             public float width, height;   // of the text, px
             public float from;       // shown from this zoom, px per m
             public Port port;
+            public WorldPlaces.Fort fort;
+            public WorldPlaces.Strait strait;
+            public CareerLine fairway;
             public VisualElement pin;
+            public float grow = 1f, pinFrom;   // the pin's size beside a great port's; it is shown from this zoom
+            public float turn;       // of the name, degrees clockwise
+            // how far each is in sight, 0..1 (Ease); −1: not laid yet
+            public bool nameWanted, pinWanted;
+            public float nameSeen = -1f, pinSeen = -1f, drawn, told;
         }
         readonly List<Mark> names = new List<Mark>();
         readonly List<Rect> taken = new List<Rect>();
@@ -126,6 +144,7 @@ namespace SailingGame.UI
             float start = StartZoom;
             _ = CareerChartTiles.WarmStart(cacheFile, PaperAt(start, cx, cz), ScreenArea, world.size);
             charting = Chart();
+            placing = Task.Run(() => { var p = WorldPlaces.Of(world); return (p, p.borders.ConvertAll(b => ((Faction)(b.who - 1), new CareerLine(b.line, true, 2)))); });
         }
 
         /// <summary>The sea as it is for the active ship: her shoals by her draught.</summary>
@@ -159,7 +178,7 @@ namespace SailingGame.UI
         /// <summary>Takes what the workers have made; true once, when the map can be shown.</summary>
         public bool TakeReady()
         {
-            if (Ready || Failed || !painting.IsCompleted) return false;
+            if (Ready || Failed || !painting.IsCompleted || !placing.IsCompleted) return false;
             if (painting.Status != TaskStatus.RanToCompletion)
             {
                 if (painting.IsFaulted) Debug.LogException(painting.Exception);
@@ -167,6 +186,13 @@ namespace SailingGame.UI
                 Failed = true;
                 return false;
             }
+            if (placing.IsFaulted) Debug.LogException(placing.Exception);
+            else
+            {
+                places = placing.Result.places;
+                borders = placing.Result.borders;
+            }
+            placing = null;
             float made = Time.realtimeSinceStartup;
             var result = painting.Result;
             rose = result.rose;
@@ -209,7 +235,8 @@ namespace SailingGame.UI
 
         /// <summary>The lands as the old map has them, with flourishes; the ports as if somebody wrote them in by hand.</summary>
         static readonly Hand Script = new Hand(UiTheme.CareerLandFont, 0.035f, new Color(74f / 255f, 47f / 255f, 27f / 255f)),   // the coasts' ink (WorldMapPainter)
-            Written = new Hand(UiTheme.CareerPortFont, 0f, new Color(0.04f, 0.09f, 0.30f));
+            Written = new Hand(UiTheme.CareerPortFont, 0f, new Color(0.04f, 0.09f, 0.30f)),
+            Waterway = new Hand(UiTheme.CareerLandFont, 0.035f, new Color(0.07f, 0.21f, 0.36f));
 
         Label Name(VisualElement parent, string text, int size, Hand hand)
         {
@@ -227,13 +254,25 @@ namespace SailingGame.UI
         {
             u = scale;
             laidZoom = 0f;
+            eased = false;
+            circles.Clear();
             names.Clear();
             float min = Screen.height * 0.98f / world.size;   // the sheet fills the screen's height: the names are counted from it
             if (zoom <= 0f) zoom = zoomTo = StartZoom;
             zoom = Mathf.Clamp(zoom, MinZoom, MaxZoom);
             zoomTo = Mathf.Clamp(zoomTo, MinZoom, MaxZoom);
 
-            if (pinPicture == null || pinFor != u) { if (pinPicture != null) UnityEngine.Object.Destroy(pinPicture); pinPicture = PaintPin(); pinFor = u; }
+            if (pinFor != u || pins[0] == null)
+            {
+                for (int k = 0; k < pins.Length; k++) { if (pins[k] != null) UnityEngine.Object.Destroy(pins[k]); pins[k] = PaintPin((PinHead)k); }
+            }
+            if (pinFor != u || fortsOf != world)
+            {
+                foreach (var t in fortPictures.Values) UnityEngine.Object.Destroy(t);
+                fortPictures.Clear();
+                fortsOf = world;
+            }
+            pinFor = u;
             view = Ui.Box(root, null, "Map");
             view.Place(0f, 0f, Screen.width, Screen.height);
             view.style.overflow = Overflow.Hidden;
@@ -255,12 +294,36 @@ namespace SailingGame.UI
 
             foreach (var p in world.ports)
             {
-                var m = Add(p.name, 23, p.site.x, p.site.z, 0f, min * 1.5f, Written);
+                // the smaller ones come nearer by; a world of version 1 knows no sizes
+                var m = Add(p.name, p.role == 1 ? 20 : 23, p.site.x, p.site.z, 0f, p.role == 3 ? 0f : p.role == 1 ? min * 3f : min * 1.5f, Written);
                 m.port = p;
-                m.pin = Ui.Picture(marks, pinPicture);
+                m.pinFrom = p.role == 1 ? min * 2f : p.role == 2 ? min * 1.3f : 0f;
+                m.grow = p.role == 1 ? 0.62f : p.role == 2 ? 0.8f : 1f;
+                m.pin = Ui.Picture(marks, pins[(int)(p.role == 0 ? PinHead.Ball : p.place == PortPlace.City ? PinHead.Star : p.place == PortPlace.Mine ? PinHead.Picks : PinHead.Ball)]);
                 var cloth = Ui.Picture(m.pin, ShipPennants.EnsignPicture(p.firstOwner));
                 cloth.Place(PinLeft + FlagX + PinEdge, PinTop - FlagUp - FlagH + PinEdge, FlagW - 2f * PinEdge, FlagH - 2f * PinEdge);
                 m.pin.style.transformOrigin = new TransformOrigin(PinLeft, PinTop);   // its point stays in its place
+            }
+            if (places != null)
+            {
+                foreach (var s in places.straits)
+                {
+                    if (s.hidden) continue;   // no chart shows it
+                    var m = Add(s.name, s.gateway ? 26 : 21, s.x, s.z, 0f, s.gateway ? 0f : s.wide > 3000f ? min * 2.5f : min * 5f, Waterway);
+                    m.strait = s;
+                    if (s.fairway.Count > 1) m.fairway = new CareerLine(s.fairway, false);
+                    float turn = Mathf.Atan2(s.one.z - s.other.z, s.other.x - s.one.x) * Mathf.Rad2Deg;   // along the water, never upside down
+                    m.turn = turn > 90f ? turn - 180f : turn < -90f ? turn + 180f : turn;
+                    m.label.style.rotate = new Rotate(new Angle(m.turn, AngleUnit.Degree));
+                }
+                foreach (var f in places.forts)
+                {
+                    var m = Add(f.name, 20, f.x, f.z, 0f, min * 5f, Written);
+                    m.fort = f;
+                    m.pinFrom = min * 1.5f;
+                    if (!fortPictures.TryGetValue(f.owner, out var plan)) fortPictures[f.owner] = plan = PaintFort(CareerInk.Of(world, f.owner));
+                    m.pin = Ui.Picture(marks, plan);
+                }
             }
             foreach (var a in world.archipelagos)
             {
@@ -392,7 +455,7 @@ namespace SailingGame.UI
         }
 
         /// <summary>A port's pin, stuck into the sheet: a steel needle with a brass head and the paper of its flag. The flag's cloth is put over it. Painted at the largest size it is shown.</summary>
-        Texture2D PaintPin()
+        Texture2D PaintPin(PinHead head)
         {
             float u = PinU, edge = PinEdge;
             float x0 = PinLeft, foot = Mathf.Round(2f * u), w = FlagW, h = FlagH, ball = 3.6f * u, needle = Mathf.Max(0.8f, 0.9f * u), left = FlagX, up = FlagUp, top = up + h + 1.5f * u;
@@ -403,7 +466,37 @@ namespace SailingGame.UI
                 if (x >= left && x < left + w && y >= up && y < up + h)
                     c = x < left + edge || x >= left + w - edge || y < up + edge || y >= up + h - edge ? new Color(Ink.r, Ink.g, Ink.b, 1f) : Paper;
                 if (y >= 0f && y < top && Mathf.Abs(x) < needle * Mathf.Clamp01(0.35f + y / (4f * u))) c = x < 0f ? new Color(0.62f, 0.60f, 0.56f) : new Color(0.24f, 0.22f, 0.20f);
+                if (head == PinHead.Star)
+                {
+                    float deep = CareerInk.Star(x / (6f * u), (y - top) / (6f * u), 5, 0.5f);
+                    return deep < 0f ? c : deep < 0.16f ? new Color(Ink.r, Ink.g, Ink.b, 1f) : Gold;
+                }
+                if (head == PinHead.Picks)
+                {
+                    float px1 = x / (6f * u), py1 = (y - top) / (6f * u), a = Mathf.Abs(px1), far = Mathf.Sqrt(px1 * px1 + (py1 + 0.35f) * (py1 + 0.35f));
+                    bool haft = Mathf.Abs(a - Mathf.Abs(py1)) < 0.16f && a < 0.72f, iron = Mathf.Abs(far - 1f) < 0.17f && py1 > 0.1f;   // two crossed, their irons one arc
+                    return iron ? new Color(0.24f, 0.22f, 0.20f) : haft ? Gold : c;
+                }
                 return Over(c, Ball(x / ball, (y - top) / ball));
+            });
+        }
+
+        /// <summary>A port's pin has a brass ball for a head, the great city's a star, the gold mine's crossed picks.</summary>
+        enum PinHead { Ball, Star, Picks }
+        static readonly Color Gold = new Color(0.93f, 0.70f, 0.26f);
+
+        // a fort's plan, px at its largest
+        float FortHalf => Mathf.Round(12f * PinU);
+
+        /// <summary>A fort from above, as engineers drew them: a star of bastions in ink, in its holder's colour, a yard in the middle.</summary>
+        Texture2D PaintFort(Color holder)
+        {
+            float half = FortHalf, pen = 1.5f * PinU / half;
+            var ink = new Color(Ink.r, Ink.g, Ink.b, 1f);
+            return PaintSmall("Career fort", Mathf.RoundToInt(2f * half), Mathf.RoundToInt(2f * half), (px, py) =>
+            {
+                float x = px / half - 1f, y = py / half - 1f, deep = CareerInk.Star(x, y, 5, 0.58f), yard = Mathf.Sqrt(x * x + y * y);
+                return deep < 0f ? Color.clear : deep < pen || Mathf.Abs(yard - 0.26f) < pen * 0.4f ? ink : yard < 0.26f ? Paper : Color.Lerp(holder, Paper, 0.15f);
             });
         }
 
@@ -445,7 +538,8 @@ namespace SailingGame.UI
                     cz += (at.y - heldAt.y) / zoom;
                     heldAt = at;
                 }
-                if (free && !dragging) over = PortAt(at);
+                overStrait = null; overFort = null;
+                if (free && !dragging) { over = PortAt(at); if (over == null) PlaceAt(at); }
                 round = free && !dragging && over == null ? RoundAt(at) : -1;
                 if (free && mouse.rightButton.wasPressedThisFrame) TakeBack(kb == null || !kb.shiftKey.isPressed);
                 if (mouse.leftButton.wasReleasedThisFrame)
@@ -480,6 +574,8 @@ namespace SailingGame.UI
                 float z = PadInput.Stick(pad.rightStick).y;
                 if (z != 0f) Zoom(Mathf.Exp(z * dt * 2.5f), middle);
                 over = PortAt(middle);
+                overStrait = null; overFort = null;
+                if (over == null) PlaceAt(middle);
                 round = over == null ? RoundAt(middle) : -1;
                 if (PadInput.Take(pad.buttonSouth)) SailTo(middle, over, PadInput.LookHeld);   // L2 held: another stop
                 if (PadInput.Take(pad.rightStickButton)) TakeBack(!PadInput.LookHeld);   // L2 held: only the last stop
@@ -523,15 +619,38 @@ namespace SailingGame.UI
 
         Port PortAt(Vector2 at)
         {
-            float s = PinScale, w = FlagW * s, h = FlagH * s, up = FlagUp * s;
             foreach (var m in names)
             {
-                if (m.port == null) continue;
+                if (m.port == null || !PinShown(m)) continue;
+                float s = PinScale * m.grow, w = FlagW * s, h = FlagH * s, up = FlagUp * s;
                 Vector2 p = ToScreen(m.x, m.z);
                 var r = new Rect(p.x - 7f * u, p.y - h - up - 2f * u, w + 14f * u, h + up + 9f * u);
                 if (r.Contains(at)) return m.port;
             }
             return null;
+        }
+
+        /// <summary>The fort or the strait there, for the hint.</summary>
+        void PlaceAt(Vector2 at)
+        {
+            if (places == null) return;
+            foreach (var m in names)
+                if (m.fort != null && PinShown(m) && (ToScreen(m.x, m.z) - at).magnitude < FortHalf * PinScale + 3f * u) { overFort = m.fort; return; }
+            foreach (var m in names)
+            {
+                if (m.strait == null || zoom < m.from) continue;
+                var s = m.strait;
+                if ((ToScreen(s.x, s.z) - at).magnitude < Mathf.Max(14f * u, s.wide * 0.5f * zoom) || In(s.one) || In(s.other)) { overStrait = s; return; }
+            }
+            bool In(WorldPlaces.Mouth e) => (ToScreen(e.x, e.z) - at).magnitude < e.radius * zoom;
+        }
+
+        /// <summary>A pin is shown from its own zoom on; where she is bound for, always.</summary>
+        bool PinShown(Mark m)
+        {
+            if (zoom >= m.pinFrom) return true;
+            foreach (var s in stops) if (s.port != null && s.port == m.port) return true;
+            return false;
         }
 
         // ------------------------------------------------------------------ the voyage
@@ -541,13 +660,14 @@ namespace SailingGame.UI
         /// <summary>The island she can go up to; −1: none, the open sea.</summary>
         public int Near { get; private set; } = -1;
         /// <summary>Whose the port is, for the player: a country's name or the faction's own (#364).</summary>
-        string Owner(Port p) => world.version < 2 ? ShipCard.NationName(p.firstOwner) : p.faction switch
+        string Owner(Port p) => world.version < 2 || p.faction == Faction.FirstEmpire || p.faction == Faction.SecondEmpire ? ShipCard.NationName(p.firstOwner) : Owner(p.faction);
+        string Owner(Faction who) => who switch
         {
             Faction.NewWorld => "Міста Нового Світу",
             Faction.FreeHavens => "Вільні гавані",
             Faction.Company => "Торгова компанія",
             Faction.Natives => "місцева громада",
-            _ => ShipCard.NationName(p.firstOwner),
+            _ => ShipCard.NationName(CareerInk.NationOf(world, who)),
         };
         public string NearName => world.islands[Near].name;
         /// <summary>The key for it was pressed this frame.</summary>
@@ -910,7 +1030,10 @@ namespace SailingGame.UI
             table.Show(bare);
             if (bare) table.PlaceMoving(lies);
             marks.Move(origin.x, origin.y);   // not to whole pixels: the names would jump against the picture
-            if (laidZoom != zoom) { laidZoom = zoom; Lay(); }
+            int bound = 0;
+            foreach (var stop in stops) bound = bound * 97 + (stop.port != null ? stop.port.id + 1 : 0);
+            if (laidZoom != zoom || laidFor != bound) { laidZoom = zoom; laidFor = bound; Lay(); }
+            Ease(dt);
 
             float hour = (float)career.Hour;
             cabin.Tick(career.Climate, Sailing, dt);
@@ -918,6 +1041,7 @@ namespace SailingGame.UI
             DrawDial(hour, dt);
             float ship = ShipSide;
             ink.Clear();
+            DrawPlaces();
             if (way != null)
             {
                 float pen = ship / ShipUsual;   // the way grows as she does
@@ -955,6 +1079,102 @@ namespace SailingGame.UI
 
             cross.Show(PadInput.UsingPad);
         }
+
+        /// <summary>Whose waters: dashes along their edges, each holder's on its own side. The straits' deep ways, seen from afar too: thick in a
+        /// deep one, thin in a middling one, dots in a small one; near by the deep water's edges. The circles before them,
+        /// whence ships catch those who go in, dashed round a light wash; round the fort under the mouse, how far its guns reach.</summary>
+        void DrawPlaces()
+        {
+            if (places == null) return;
+            rings.Clear();
+            var world0 = ToScreen(0f, 0f);
+            foreach (var (who, edge) in borders) edge.Draw(ink, world0, zoom, 1.9f * u, 14f * u, 0.64f, 1.5f * u, CareerInk.Of(world, who));
+            foreach (var m in names)
+            {
+                if (m.fort != null && m.told > 0f) Ring(new WorldPlaces.Mouth { x = m.fort.x, z = m.fort.z, radius = WorldPlaces.FortReach, owner = m.fort.owner }, m.told, m.told);
+                if (m.fairway != null)
+                {
+                    bool small = m.strait.depth < WorldPlaces.Middling, deep = m.strait.depth >= WorldPlaces.Deep;
+                    m.fairway.Draw(ink, world0, zoom, 0f, small ? 4.5f * u : 0f, 0.5f, (deep ? 2.8f : small ? 2f : 1.4f) * u, FairwayInk);
+                }
+                if (m.strait == null || m.drawn <= 0f) continue;
+                var s = m.strait;
+                // one circle may be before two straits
+                foreach (var e in new[] { s.one, s.other })
+                    rings[e] = rings.TryGetValue(e, out var had) ? (Mathf.Max(had.alpha, m.drawn), Mathf.Max(had.told, m.told)) : (m.drawn, m.told);
+                var mid = ToScreen(s.x, s.z);
+                float room = 4f * (s.one.radius + s.other.radius) * zoom;
+                if (mid.x < -room || mid.y < -room || mid.x > Screen.width + room || mid.y > Screen.height + room) continue;
+                var c = BankInk;
+                c.a *= m.drawn * Mathf.InverseLerp(14f * u, 24f * u, Mathf.Min(s.one.radius, s.other.radius) * zoom);
+                if (c.a <= 0f) continue;
+                foreach (var bank in s.banks)
+                {
+                    line.Clear(); press.Clear();
+                    float along = 0f;
+                    for (int k = 0; k < bank.Count; k++)
+                    {
+                        var p = ToScreen(bank[k].x, bank[k].z);
+                        if (line.Count > 0)
+                        {
+                            float step = (p - line[line.Count - 1]).magnitude;
+                            if (step < 2f && k < bank.Count - 1) continue;
+                            along += step;
+                        }
+                        line.Add(p);
+                        press.Add(CareerInk.Press(along / u, bank[0].x * 0.001f) * Mathf.Clamp01(0.3f + Mathf.Min(k, bank.Count - 1 - k) * 0.25f));   // the pen is set down and lifted
+                    }
+                    ink.Line(line, press, u, c);
+                }
+            }
+            foreach (var e in rings) Ring(e.Key, e.Value.alpha, e.Value.told);
+
+            void Ring(WorldPlaces.Mouth e, float alpha, float told)
+            {
+                var mid = ToScreen(e.x, e.z);
+                float r = e.radius * zoom;
+                if (mid.x < -r || mid.y < -r || mid.x > Screen.width + r || mid.y > Screen.height + r) return;
+                Color wash = CareerInk.Of(world, e.owner), pencil = wash;
+                wash.a = alpha * Mathf.Lerp(0.24f, 0.42f, told);
+                pencil.a = alpha;
+                float seed = e.x * 0.0013f + e.z * 0.0007f;
+                ink.Turned(mid, 2f * r, seed * 360f, blot ??= PaintSmall("Career blot", 192, 192, (x, y) => CareerInk.Blot(x / 96f - 1f, y / 96f - 1f)), wash);
+                if (!circles.TryGetValue((e.x, e.z, e.radius), out var circle)) circles[(e.x, e.z, e.radius)] = circle = CareerLine.Circle(e.x, e.z, e.radius);
+                circle.Draw(ink, ToScreen(0f, 0f), zoom, 0f, 8f * u, 0.58f, Mathf.Lerp(1.2f, 2f, told) * u, pencil);
+            }
+        }
+        readonly Dictionary<(float x, float z, float radius), CareerLine> circles = new Dictionary<(float x, float z, float radius), CareerLine>();
+        readonly Dictionary<WorldPlaces.Mouth, (float alpha, float told)> rings = new Dictionary<WorldPlaces.Mouth, (float alpha, float told)>();
+        readonly List<Vector2> line = new List<Vector2>();
+        readonly List<float> press = new List<float>();
+
+        /// <summary>What comes into sight with the zoom or goes out of it does so gently; at once only when the map is opened.</summary>
+        void Ease(float dt)
+        {
+            float by = eased ? dt / FadeTime : 1f;
+            eased = true;
+            foreach (var m in names)
+            {
+                m.nameSeen = Show(m.label, m.nameSeen, m.nameWanted);
+                if (m.pin != null) m.pinSeen = Show(m.pin, m.pinSeen, m.pinWanted);
+                bool told = m.strait != null && m.strait == overStrait || m.fort != null && m.fort == overFort;
+                m.told = Mathf.MoveTowards(m.told, told ? 1f : 0f, by);
+                if (m.strait == null) continue;
+                bool drawn = told || zoom >= m.from && Mathf.Min(m.strait.one.radius, m.strait.other.radius) * zoom >= 7f * u;
+                m.drawn = Mathf.MoveTowards(m.drawn, drawn ? 1f : 0f, by);
+            }
+
+            float Show(VisualElement e, float seen, bool wanted)
+            {
+                float to = Mathf.MoveTowards(Mathf.Max(0f, seen), wanted ? 1f : 0f, by);
+                if (to == seen) return seen;
+                e.Show(to > 0f);
+                e.style.opacity = Mathf.SmoothStep(0f, 1f, to);
+                return to;
+            }
+        }
+        const float FadeTime = 0.35f;   // s
+        bool eased;
 
         /// <summary>The track's far end goes out: beyond half a day nobody knows the wind.</summary>
         void DrawTrack(float wide)
@@ -1019,27 +1239,45 @@ namespace SailingGame.UI
             taken.Clear();
             float dialHalf = rose.radius * zoom * CareerDial.Half;   // no name on the dial or the day under it
             taken.Add(new Rect(rose.x * zoom - dialHalf, -rose.z * zoom - dialHalf, dialHalf * 2f, dialHalf * 2.35f));
-            float s = PinScale, flagW = FlagW * s, flagH = FlagH * s, flagUp = FlagUp * s;
-            var grown = new Scale(new Vector2(s, s));
-            foreach (var m in names)
-                if (m.port != null)
-                {
-                    float px = Mathf.Round(m.x * zoom), py = Mathf.Round(-m.z * zoom);
-                    var f = new Rect(px + FlagX * s, py - flagUp - flagH, flagW, flagH);
-                    m.pin.Place(px - PinLeft, py - PinTop, pinPicture.width, pinPicture.height);
-                    m.pin.style.scale = grown;
-                    taken.Add(f);
-                }
             foreach (var m in names)
             {
-                float x = m.x * zoom, y = -m.z * zoom;
-                var r = m.port != null ? new Rect(x + flagW + 5f * u, y - flagUp - flagH * 0.5f - m.height * 0.5f, m.width, m.height)
+                if (m.pin == null) continue;
+                bool seen = PinShown(m);
+                m.pinWanted = seen;
+                if (!seen && m.pinSeen <= 0f) continue;
+                float px = Mathf.Round(m.x * zoom), py = Mathf.Round(-m.z * zoom), s = PinScale * m.grow;
+                if (m.port != null)
+                {
+                    var t = pins[0];
+                    m.pin.Place(px - PinLeft, py - PinTop, t.width, t.height);
+                    if (seen) taken.Add(new Rect(px + FlagX * s, py - (FlagUp + FlagH) * s, FlagW * s, FlagH * s));
+                }
+                else
+                {
+                    float half = FortHalf;
+                    m.pin.Place(px - half, py - half, 2f * half, 2f * half);
+                    if (seen) taken.Add(new Rect(px - half * s, py - half * s, 2f * half * s, 2f * half * s));
+                }
+                m.pin.style.scale = new Scale(new Vector2(s, s));
+            }
+            foreach (var m in names)
+            {
+                float x = m.x * zoom, y = -m.z * zoom, s = PinScale * m.grow;
+                var r = m.port != null ? new Rect(x + FlagW * s + 5f * u, y - (FlagUp + FlagH * 0.5f) * s - m.height * 0.5f, m.width, m.height)
+                    : m.fort != null ? new Rect(x + FortHalf * s + 3f * u, y - m.height * 0.5f, m.width, m.height)
                     : new Rect(x - m.width * 0.5f, m.below > 0f ? y + 2f * u : y - m.height * 0.5f, m.width, m.height);
-                bool shown = zoom >= m.from;
-                for (int i = 0; shown && i < taken.Count; i++) shown = !taken[i].Overlaps(r);
-                m.label.Show(shown);
-                if (!shown) continue;
-                taken.Add(r);
+                var room = r;
+                if (m.turn != 0f)
+                {
+                    float cos = Mathf.Abs(Mathf.Cos(m.turn * Mathf.Deg2Rad)), sin = Mathf.Abs(Mathf.Sin(m.turn * Mathf.Deg2Rad));
+                    float w = r.width * cos + r.height * sin, h = r.width * sin + r.height * cos;
+                    room = new Rect(r.center.x - w * 0.5f, r.center.y - h * 0.5f, w, h);
+                }
+                bool shown = zoom >= m.from && (m.pin == null || PinShown(m)) || m.port != null && zoom < m.pinFrom && PinShown(m);   // the port she is bound for, by its name too
+                for (int i = 0; shown && i < taken.Count; i++) shown = !taken[i].Overlaps(room);
+                m.nameWanted = shown;
+                if (shown) taken.Add(room);
+                else if (m.nameSeen <= 0f) continue;   // one that goes out still moves with the rest
                 m.label.Place(Mathf.Round(r.x), Mathf.Round(r.y), Mathf.Round(r.width), Mathf.Round(r.height));
             }
         }
@@ -1052,6 +1290,10 @@ namespace SailingGame.UI
             float more = (d.length - (course.At(stops[0].at) - course.Along)) / 1000f;
             return $"Обхід: {Far(d.length, d.time / DaySeconds)} ({(more >= 0f ? "+" : "−")}{Mathf.Abs(more):0} км)";
         }
+
+        string StraitText(WorldPlaces.Strait s) => $"{s.name}, {(s.depth >= WorldPlaces.Deep ? "глибока" : s.depth >= WorldPlaces.Middling ? "середня" : "мала")}: {(s.depth > 25f ? "понад 25" : s.depth.ToString("0.0"))} м"
+            + (depth <= 0f ? "" : s.depth >= depth - 0.01f ? ", пройдеш" : $", тобі треба {depth:0.0} м") + $"  ·  ширина {s.wide / 1000f:0.0} км  ·  " + (s.one.owner == s.other.owner
+            ? $"обидва входи — {Owner(s.one.owner)}" : $"входи — {Owner(s.one.owner)} / {Owner(s.other.owner)}");
 
         void Tell(Vector2 at, Port over)
         {
@@ -1083,11 +1325,12 @@ namespace SailingGame.UI
             status.Set(Paused && !NotSaved ? "Пауза  ·  " + text : text, color);
 
             bool other = over == null && round >= 0 && round < course.Detours.Count;
-            tipBox.Show(over != null || other);
-            if (over == null && !other) return;
-            string what = other ? RoundText(course.Detours[round]) : $"{over.name}, {Owner(over)}";
-            tip.Set(what, Color.white);
-            float w = Mathf.Round(Ui.TextWidth(what, Mathf.RoundToInt(17f * u), false) + 24f * u), h = Mathf.Round(32f * u);
+            string told = other ? RoundText(course.Detours[round]) : over != null ? $"{over.name}, {Owner(over)}"
+                : overFort != null ? $"{overFort.name}, {Owner(overFort.owner)}" : overStrait != null ? StraitText(overStrait) : null;
+            tipBox.Show(told != null);
+            if (told == null) return;
+            tip.Set(told, Color.white);
+            float w = Mathf.Round(Ui.TextWidth(told, Mathf.RoundToInt(17f * u), false) + 24f * u), h = Mathf.Round(32f * u);
             if (PadInput.UsingPad) at = new Vector2(Screen.width * 0.5f, Screen.height * 0.5f);
             tipBox.PlaceMoving(new Rect(Mathf.Min(at.x + 18f * u, Screen.width - w), Mathf.Min(at.y + 18f * u, Screen.height - h), w, h));
             tip.Place(0f, 0f, w, h);
