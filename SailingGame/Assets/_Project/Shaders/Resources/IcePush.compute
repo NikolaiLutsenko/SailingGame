@@ -93,7 +93,7 @@ void Push(uint3 id : SV_DispatchThreadID)
     int2 p = int2(id.xy), q = p + _Shift, cell = (int2)_Grid.xy + p;
     FloeKind f = _Floes[(uint)(cell.y & 63) * 64 + (uint)(cell.x & 63)];
     float2 rest = Rest(cell);
-    if (f.place.z >= IceThick(rest) * 1.08 || IceMaskDepth(ice_linear_clamp_sampler, rest) > -0.9 * f.look.y) { _Out[p] = 0.0; return; }
+    if (f.place.z >= IceThick(rest) * 1.08 || IceMaskRestDepth(ice_linear_clamp_sampler, rest) > -0.9 * f.look.y) { _Out[p] = 0.0; return; }
 
     float2 c = 0.0;
     if (all(q >= 0) && all(q < _Res)) c = _Prev[q].xy;

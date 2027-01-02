@@ -145,7 +145,7 @@
 & ".\SailingGame\Builds\Game\SailingGame.exe" -captureIslands -captureVolley -volleySide port -volleyRepeats 2
 ```
 
-Модифікатори різних замірів можуть читатися тільки у своїй гілці. Для `-sweepLive`, `-terrainBench`, `-mirrorBench`, `-sailBench`, `-sailScript`, `-sweepRock`, `-crewAt`, `-sweepIsland` і `-sweepFleetView` починай із `-captureIslands -capturePerf`. Для сценаріїв без додаткових модифікаторів використай перший рядок таблиці або потрібну окрему точку входу.
+Модифікатори різних замірів можуть читатися тільки у своїй гілці. Для `-sweepLive`, `-terrainBench`, `-mirrorBench`, `-iceBench`, `-sailBench`, `-sailScript`, `-sweepRock`, `-crewAt`, `-sweepIsland` і `-sweepFleetView` починай із `-captureIslands -capturePerf`. Для сценаріїв без додаткових модифікаторів використай перший рядок таблиці або потрібну окрему точку входу.
 
 | Прапорець і приклад | Дія |
 | --- | --- |
@@ -180,6 +180,7 @@
 | `-sailBenchShot canvas` | Задає ім’я для знімків крупного ракурсу вітрил. |
 | `-sailScript` | Окремий замір коду вітрил. |
 | `-mirrorBench` | Запускає A/B замір відбиттів. |
+| `-iceBench` | Замір льоду на північній мапі з трьох ракурсів: айсберги, великі крижини, велетень. Разом із `-captureIslands -capturePerf -slotFile <файл бою з "ice": true> -sweepOnly ice`. Кроки: `iceMirror`, `iceBergs`, `iceSheets`, `iceSlabs`, `iceSlush`, `iceFloes`, `iceRide`, `iceMoving` (навпаки: у кроці «off» рухаються 20 шматків). |
 | `-mirrorViews island,veil,open` | Вибирає ракурси заміру відбиттів. |
 | `-mirrorProfile` | Замість звичайних кроків заміру відбиттів запускає профіль кожного ракурсу. |
 

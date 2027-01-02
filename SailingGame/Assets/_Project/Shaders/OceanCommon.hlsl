@@ -49,10 +49,10 @@ float3 OceanIslandSample(float2 xz)
 }
 
 // What the sea mirrors besides the sky (World/IslandMap.PushMirror): the islands' water map above (top in .w, distance
-// to the shore in .y) or, in the north, the icebergs' (top in .x, distance to the nearest berg in .y; #65, M21.6)
+// to the shore in .y). The north's icebergs are mirrored by their models (IceMirror.hlsl)
 TEXTURE2D(_MirrorMapTex); SAMPLER(sampler_MirrorMapTex);
 float4 _MirrorMapParams;   // as _IslandMapParams
-float4 _MirrorMapInfo;     // x = on, y = ice (its colour), z = 1: the top is in .x, not .w
+float4 _MirrorMapInfo;     // x = on
 
 // The mirror map's texel as it is (#169: the ground .x under the crowns .w, for the islands' colour in the mirror)
 float4 MirrorMapRaw(float2 xz)
@@ -67,7 +67,7 @@ float2 MirrorMapAt(float2 xz, out bool onMap)
     float2 uv = ((xz - _MirrorMapParams.xy) * _MirrorMapParams.z + 0.5) / _MirrorMapParams.w;
     onMap = all(uv >= 0.0) && all(uv <= 1.0);
     float4 m = SAMPLE_TEXTURE2D_LOD(_MirrorMapTex, sampler_MirrorMapTex, uv, 0);
-    return float2(_MirrorMapInfo.z > 0.5 ? m.x : m.w, m.y);
+    return float2(m.w, m.y);
 }
 
 // The sea's zones, baked once a map (IslandMap.Zones; #164, MECHANICS.md M8.12; was openness alone, M19.13):

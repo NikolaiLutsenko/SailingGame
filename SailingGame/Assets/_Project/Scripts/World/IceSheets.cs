@@ -16,7 +16,7 @@ namespace SailingGame.World
         /// <summary>A tile nearer than this has the deep end of its foot too, m.</summary>
         const float WholeReach = 500f;
 
-        struct Vertex { public Vector3 at; public uint normal; public Color32 kind; }
+        struct Vertex { public Vector3 at; public uint normal; public Color32 kind; public uint floe; }
 
         struct Tile { public Mesh mesh; public Bounds bounds; public Vector3 at; }
 
@@ -25,9 +25,15 @@ namespace SailingGame.World
             new VertexAttributeDescriptor(VertexAttribute.Position, VertexAttributeFormat.Float32, 3),
             new VertexAttributeDescriptor(VertexAttribute.Normal, VertexAttributeFormat.SNorm8, 4),
             new VertexAttributeDescriptor(VertexAttribute.Color, VertexAttributeFormat.UNorm8, 4),
+            new VertexAttributeDescriptor(VertexAttribute.TexCoord0, VertexAttributeFormat.UInt32, 1),
         };
 
         readonly List<Tile> tiles = new List<Tile>();
+        /// <summary>Where a floe is now: as IceSheets.shader. A field's radius is 0: it neither drifts nor rides the waves.</summary>
+        struct Pose { public Vector2 rest; public float radius, yaw; public Vector2 moved, lean; }
+        Pose[] poses = new Pose[0];
+        int[] tileOf = new int[0];
+        ComputeBuffer poseBuffer;
         readonly Material material;
 
         public IceSheets(Shader shader) { material = new Material(shader); }
@@ -35,6 +41,7 @@ namespace SailingGame.World
         public void Dispose()
         {
             Clear();
+            poseBuffer?.Release();
             UnityEngine.Object.Destroy(material);
         }
 
@@ -56,6 +63,21 @@ namespace SailingGame.World
                 int i = Mathf.Clamp((int)((map.floes[k].x - map.origin) / TileSize), 0, side - 1), j = Mathf.Clamp((int)((map.floes[k].z - map.origin) / TileSize), 0, side - 1);
                 (of[j * side + i] ??= new List<int>()).Add(k);
             }
+            int count = Mathf.Max(map.floes.Count, 1);
+            if (poses.Length != count)
+            {
+                poses = new Pose[count];
+                tileOf = new int[count];
+                poseBuffer?.Release();
+                poseBuffer = new ComputeBuffer(count, 8 * 4);
+            }
+            for (int k = 0; k < map.floes.Count; k++)
+            {
+                var f = map.floes[k];
+                poses[k] = new Pose { rest = new Vector2(f.x - map.origin, f.z - map.origin) + corner, radius = f.field ? 0f : f.radius };
+            }
+            poseBuffer.SetData(poses);
+            material.SetBuffer("_IcePoses", poseBuffer);
             var verts = new List<Vertex>();
             var near = new List<ushort>();
             var far = new List<ushort>();
@@ -66,8 +88,11 @@ namespace SailingGame.World
                 verts.Clear(); near.Clear(); far.Clear();
                 foreach (int k in of[t])
                 {
+                    int from = verts.Count;
+                    tileOf[k] = tiles.Count;
                     Floe(map, map.floes[k], middle, verts, near, far);
                     if (map.floes[k].berg > 0) Frozen(map, map.floes[k], middle, verts, near, far);
+                    for (int v = from; v < verts.Count; v++) { var at_ = verts[v]; at_.floe = (uint)k; verts[v] = at_; }
                 }
                 var at = new Vector3(corner.x + middle.x, sea, corner.y + middle.y);
                 var mesh = new Mesh { name = "Ice sheets", hideFlags = HideFlags.DontSave };
@@ -79,6 +104,7 @@ namespace SailingGame.World
                 mesh.SetIndexBufferData(far, 0, near.Count, far.Count, quiet);
                 var box = new Bounds(verts[0].at, Vector3.zero);
                 foreach (var v in verts) box.Encapsulate(v.at);
+                box.Expand(new Vector3(0f, 6f, 0f));       // they ride the waves
                 mesh.subMeshCount = 2;
                 mesh.SetSubMesh(0, new SubMeshDescriptor(0, near.Count) { bounds = box, vertexCount = verts.Count }, quiet);
                 mesh.SetSubMesh(1, new SubMeshDescriptor(near.Count, far.Count) { bounds = box, vertexCount = verts.Count }, quiet);
@@ -87,6 +113,17 @@ namespace SailingGame.World
                 box.center += at;
                 tiles.Add(new Tile { mesh = mesh, bounds = box, at = at });
             }
+        }
+
+        /// <summary>A floe a ship has moved, as it is to be drawn now.</summary>
+        public void Move(IceDrift d, Vector2 at, float yaw, Vector2 lean)
+        {
+            ref var p = ref poses[d.index];
+            p.moved = at - p.rest; p.yaw = yaw; p.lean = lean;
+            poseBuffer.SetData(poses, d.index, d.index, 1);
+            var t = tiles[tileOf[d.index]];
+            t.bounds.Encapsulate(new Bounds(new Vector3(at.x, t.at.y, at.y), new Vector3(2f * d.radius, 6f, 2f * d.radius)));
+            tiles[tileOf[d.index]] = t;
         }
 
         /// <summary>Its middle, then five rings: on top near the rim, the rim, the side at the sea, the shelf under it, the foot drawn in below.</summary>

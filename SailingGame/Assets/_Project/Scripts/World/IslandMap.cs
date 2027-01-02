@@ -238,21 +238,15 @@ namespace SailingGame.World
             public Rock[] rocks;
             /// <summary>Layer weights for the custom shader: <see cref="ControlSlices"/> RGBA8 slices of ar², 4 layers each.</summary>
             public byte[] control;
-            /// <summary>The north (M21.2): the icebergs for the sea's mirror, RG half per texel: top of the ice above the sea (m;
-            /// −10 where none), distance to the nearest berg (m). <see cref="IceMirror"/>; null in the arena.</summary>
-            public ushort[] iceMirror;
-            public int iceMirrorRes;
             /// <summary>The highest tops of the sea's mirror map (#294), every mip after the one before; <see cref="MirrorPyramid"/>.</summary>
             public ushort[] mirrorMax;
         }
 
         Texture2D waterTex;
         int waterRes;
-        Texture2D iceMirrorTex;
-        Texture2D mirrorMaxTex;   // #294: of whichever map the battle has, the islands' or the ice's
+        Texture2D mirrorMaxTex;   // #294
         static readonly int MirrorMaxTexId = Shader.PropertyToID("_MirrorMaxTex");
         static readonly int MirrorMaxInfoId = Shader.PropertyToID("_MirrorMaxInfo");
-        int iceMirrorRes;
         Texture2D aoTex, spotTex;
         Texture2D nrmTex;   // M19.18: the land's normals (Built.nrm)
         Texture2D exposureTex, harborSurfTex;
@@ -335,7 +329,6 @@ namespace SailingGame.World
             StopSailing();
             Destroy(data);
             Destroy(waterTex);
-            Destroy(iceMirrorTex);
             Destroy(mirrorMaxTex);
             Destroy(aoTex);
             Destroy(spotTex);
@@ -1193,10 +1186,8 @@ namespace SailingGame.World
             if (SailingGame.Core.Looks.Off) map.ice.mask = null;
             b.nav = chart; b.navRes = n; b.navCell = size / n;
             p.Step("Мапа", 0.7f);
-            if (!SailingGame.Core.Looks.Off)   // the arena shows no minimaps and no mirror (M20.2)
+            if (!SailingGame.Core.Looks.Off)   // the arena shows no minimaps (M20.2)
             {
-                b.iceMirror = IceMirror(map, out b.iceMirrorRes);
-                b.mirrorMax = MirrorPyramid(b.iceMirror, b.iceMirrorRes, 2, 0);
                 b.minimap = MapMinimap.Ice(map, MinimapSize);
                 b.hudMinimap = MapMinimap.Ice(map, HudMinimapSize);
             }
@@ -1204,53 +1195,6 @@ namespace SailingGame.World
             b.seconds = t.ElapsedMilliseconds / 1000f;
             b.stages = p.Times;
             return b;
-        }
-
-        /// <summary>Texels a side of the icebergs' mirror map: ≈ 5 m on a battle map (10 km), as fine on a smaller one.</summary>
-        const float IceMirrorCell = 5f;
-
-        /// <summary>
-        /// The icebergs in the sea's mirror (#65, 2026-12-12): the same march as the islands' (Ocean.shader), over a map of
-        /// the ice's top — each berg's shape (BergForge.TopAt) scaled and turned as in the battle — and of the distance to
-        /// the nearest berg, which lets the ray jump over open water. Worker thread.
-        /// </summary>
-        static ushort[] IceMirror(MapData map, out int res)
-        {
-            var ice = map.ice;
-            res = Mathf.Clamp(Mathf.CeilToInt(ice.size / IceMirrorCell) + 1, 64, 2049);
-            int n = res * res;
-            float cell = ice.size / (res - 1);
-            var top = new float[n];
-            for (int k = 0; k < n; k++) top[k] = -10f;
-            var forms = BergForge.All;
-            foreach (var g in ice.bergs)
-            {
-                var f = forms[g.shape];
-                double a = g.yaw * System.Math.PI / 180.0;
-                float cos = (float)System.Math.Cos(a), sin = (float)System.Math.Sin(a);
-                float r = g.Radius * 1.5f + cell;
-                int i0 = Mathf.Max(0, (int)((g.x - r - ice.origin) / cell)), i1 = Mathf.Min(res - 1, (int)((g.x + r - ice.origin) / cell) + 1);
-                int j0 = Mathf.Max(0, (int)((g.z - r - ice.origin) / cell)), j1 = Mathf.Min(res - 1, (int)((g.z + r - ice.origin) / cell) + 1);
-                for (int j = j0; j <= j1; j++)
-                    for (int i = i0; i <= i1; i++)
-                    {
-                        // the texel into the shape's unit space: undo the turn (Quaternion.Euler(0, yaw, 0)), then the size
-                        float dx = ice.origin + i * cell - g.x, dz = ice.origin + j * cell - g.z;
-                        float u = f.TopAt((dx * cos - dz * sin) / g.rx, (dx * sin + dz * cos) / g.rz);
-                        if (u >= 0f) top[j * res + i] = Mathf.Max(top[j * res + i], u * g.ry);
-                    }
-            }
-            var site = new bool[n];
-            for (int k = 0; k < n; k++) site[k] = top[k] > 0f;
-            var dist = new float[n];
-            DistanceField.Compute(site, res, dist);
-            var px = new ushort[n * 2];
-            for (int k = 0; k < n; k++)
-            {
-                px[2 * k] = FloatToHalf(top[k]);
-                px[2 * k + 1] = FloatToHalf(Mathf.Min(dist[k] * cell, 4000f));
-            }
-            return px;
         }
 
         /// <summary>
@@ -1300,7 +1244,7 @@ namespace SailingGame.World
             DestroyImmediate(mirrorMaxTex);
             mirrorMaxTex = null;
             if (b.mirrorMax == null) return;
-            int side = Mathf.NextPowerOfTwo((b.iceMirror != null ? b.iceMirrorRes : b.waterRes) - 1);
+            int side = Mathf.NextPowerOfTwo(b.waterRes - 1);
             mirrorMaxTex = new Texture2D(side, side, TextureFormat.RHalf, true, true)
             {
                 name = "Sea Mirror Tops", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Point,
@@ -1322,22 +1266,6 @@ namespace SailingGame.World
             OceanFFT.WaveScaleTop = 1f;
             SetMirrorMax(b);
             zoneLong = zoneShort = null;   // no zones in the north: the open sea's waves (× the ice's own, M21.7)
-            if (b.iceMirror != null)
-            {
-                iceMirrorRes = b.iceMirrorRes;
-                if (iceMirrorTex == null || iceMirrorTex.width != iceMirrorRes)
-                {
-                    if (iceMirrorTex != null) DestroyImmediate(iceMirrorTex);
-                    iceMirrorTex = new Texture2D(iceMirrorRes, iceMirrorRes, TextureFormat.RGHalf, false, true)
-                    {
-                        name = "Ice Mirror Map", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear,
-                        hideFlags = HideFlags.DontSave,
-                    };
-                }
-                iceMirrorTex.SetPixelData(b.iceMirror, 0);
-                iceMirrorTex.Apply(false, false);
-            }
-            else if (iceMirrorTex != null) { DestroyImmediate(iceMirrorTex); iceMirrorTex = null; }
             lastSeed = b.map.seed;
             nav = b.nav; navRes = b.navRes; navCell = b.navCell;
             if (terrain != null) terrain.gameObject.SetActive(false);
@@ -2893,24 +2821,20 @@ namespace SailingGame.World
 
         /// <summary>
         /// What the sea's mirror marches (Ocean.shader, MECHANICS M19.6 / M21.6): the islands' own water map (top of the land
-        /// and its plants in .w, distance to the shore in .y), or in the north the icebergs' (.x, .y). Info: x = on,
-        /// y = ice (its colour), z = 1 when the top is in .x.
+        /// and its plants in .w, distance to the shore in .y). Info: x = on. The north's icebergs: IceRenderer.Flip.
         /// </summary>
         void PushMirror(bool islands)
         {
-            bool ice = !islands && Map != null && Map.ice != null && iceMirrorTex != null;
-            if (islands || ice)
+            if (islands)
             {
-                Texture tex = !islands ? iceMirrorTex : skin != null ? skin.water : waterTex;
-                int res = islands ? waterRes : iceMirrorRes;
-                Shader.SetGlobalTexture(MirrorTexId, tex);
-                Shader.SetGlobalVector(MirrorParamsId, new Vector4(Offset.x + Map.origin, Offset.z + Map.origin, (res - 1) / Map.size, res));
+                Shader.SetGlobalTexture(MirrorTexId, skin != null ? skin.water : waterTex);
+                Shader.SetGlobalVector(MirrorParamsId, new Vector4(Offset.x + Map.origin, Offset.z + Map.origin, (waterRes - 1) / Map.size, waterRes));
             }
             Texture highest = skin != null ? skin.tops : mirrorMaxTex;
-            bool tops = (islands || ice) && highest != null;
+            bool tops = islands && highest != null;
             if (tops) Shader.SetGlobalTexture(MirrorMaxTexId, highest);
             Shader.SetGlobalVector(MirrorMaxInfoId, tops ? new Vector4(1f, highest.mipmapCount - 1, highest.width, 0f) : Vector4.zero);
-            Shader.SetGlobalVector(MirrorInfoId, new Vector4(islands || ice ? 1f : 0f, ice ? 1f : 0f, ice ? 1f : 0f, 0f));
+            Shader.SetGlobalVector(MirrorInfoId, new Vector4(islands ? 1f : 0f, 0f, 0f, 0f));
         }
 
         /// <summary>Share of the sea floor's light under which it counts as hidden by the water (M19.26).</summary>
@@ -2953,8 +2877,6 @@ namespace SailingGame.World
             if (terrain != null) DestroyImmediate(terrain.gameObject);
             if (data != null) DestroyImmediate(data);
             if (waterTex != null) DestroyImmediate(waterTex);
-            if (iceMirrorTex != null) DestroyImmediate(iceMirrorTex);
-            iceMirrorTex = null;
             if (aoTex != null) DestroyImmediate(aoTex);
             if (nrmTex != null) DestroyImmediate(nrmTex);
             if (exposureTex != null) DestroyImmediate(exposureTex);

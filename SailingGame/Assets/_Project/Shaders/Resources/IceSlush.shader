@@ -164,8 +164,10 @@ Shader "SailingGame/IceSlush"
                     if (byShip)
                     {
                         // those the ships have pushed: gone from their places, and drawn where they lie now
-                        int2 cell = (int2)floor((xz + WayToMiddle(_IceSpriteMiddles, tile)) / _IcePushRect.z), over;
-                        floe.x *= any(IcePushed(cell) != 0.0) ? 0.0 : 1.0;
+                        float2 middle = xz + WayToMiddle(_IceSpriteMiddles, tile);
+                        int2 cell = (int2)floor(middle / _IcePushRect.z), over;
+                        // nor are there any where a large floe lay before a ship moved it
+                        floe.x *= any(IcePushed(cell) != 0.0) || IceMaskRestDepth(sampler_LinearClamp, middle) > -1.5 ? 0.0 : 1.0;
                         if (IceOver(xz, over))
                         {
                             float2 at = xz - IcePushed(over), atTile = at / _IceSpriteTile;

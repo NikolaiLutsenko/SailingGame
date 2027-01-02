@@ -58,71 +58,89 @@ namespace SailingGame.MapGen
         /// <summary>Each floe's rows filled, then the distances along its edges only: a polygon asked at every texel took seconds in Mono.</summary>
         internal void MakeMask()
         {
-            const float Band = 12f, Unset = 1e9f;
             const int Side = MaskSide, Strip = 64;
-            float step = size / Side;
             var all = new byte[Side * Side];
-            var line = outlines;
-            System.Threading.Tasks.Parallel.For(0, Side / Strip, MapThreads.Options, () => new float[0], (strip, _, near) =>
+            System.Threading.Tasks.Parallel.For(0, Side / Strip, MapThreads.Options, () => new MaskStamp(), (strip, _, stamp) =>
             {
-                int from = strip * Strip, to = from + Strip;
-                var cuts = new float[64];
-                foreach (var f in floes)
-                {
-                    float r = f.radius + Band;
-                    int j0 = Math.Max(from, (int)((f.z - r - origin) / step)), j1 = Math.Min(to - 1, (int)((f.z + r - origin) / step));
-                    if (j0 > j1) continue;
-                    int i0 = Math.Max(0, (int)((f.x - r - origin) / step)), i1 = Math.Min(Side - 1, (int)((f.x + r - origin) / step));
-                    int wide = i1 - i0 + 1, n = wide * (j1 - j0 + 1);
-                    if (wide <= 0) continue;
-                    if (near.Length < n) near = new float[n];
-                    for (int k = 0; k < n; k++) near[k] = Unset;
-                    // from the floe's middle to the box's first texel
-                    float ox = origin + (i0 + 0.5f) * step - f.x, oz = origin + (j0 + 0.5f) * step - f.z;
-                    int last = f.first + f.count - 1;
-                    for (int e = f.first, p = last; e <= last; p = e++)
-                    {
-                        float ax = line[2 * p], az = line[2 * p + 1], ex = line[2 * e] - ax, ez = line[2 * e + 1] - az;
-                        float over = 1f / Math.Max(ex * ex + ez * ez, 1e-9f);
-                        int u0 = Math.Max(0, (int)((Math.Min(ax, ax + ex) - Band - ox) / step)), u1 = Math.Min(wide - 1, (int)((Math.Max(ax, ax + ex) + Band - ox) / step));
-                        int v0 = Math.Max(0, (int)((Math.Min(az, az + ez) - Band - oz) / step)), v1 = Math.Min(j1 - j0, (int)((Math.Max(az, az + ez) + Band - oz) / step));
-                        for (int v = v0; v <= v1; v++)
-                            for (int u = u0; u <= u1; u++)
-                            {
-                                float x = ox + u * step - ax, z = oz + v * step - az, t = (x * ex + z * ez) * over;
-                                if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
-                                x -= ex * t; z -= ez * t;
-                                float d = x * x + z * z;
-                                if (d < near[v * wide + u]) near[v * wide + u] = d;
-                            }
-                    }
-                    for (int v = 0; v <= j1 - j0; v++)
-                    {
-                        float z = oz + v * step;
-                        int c = 0;
-                        for (int e = f.first, p = last; e <= last; p = e++)
-                        {
-                            float az = line[2 * p + 1], bz = line[2 * e + 1];
-                            if (az > z != bz > z && c < cuts.Length) cuts[c++] = line[2 * p] + (line[2 * e] - line[2 * p]) * (z - az) / (bz - az);
-                        }
-                        Array.Sort(cuts, 0, c);
-                        int past = 0, row = (j0 + v) * Side + i0;
-                        for (int u = 0; u < wide; u++)
-                        {
-                            float x = ox + u * step, d2 = near[v * wide + u];
-                            while (past < c && cuts[past] < x) past++;
-                            bool inside = (past & 1) == 1;
-                            if (!inside && d2 > Band * Band) continue;
-                            float d = d2 > Band * Band ? 21f : (float)Math.Sqrt(d2);
-                            byte b = (byte)Math.Max(0f, Math.Min(255f, 128f + 6f * (inside ? d : -d)));
-                            if (b > all[row + u]) all[row + u] = b;
-                        }
-                    }
-                }
-                return near;
+                stamp.Over(all, strip * Strip * Side, Side, 0, strip * Strip, Side, Strip, size / Side);
+                foreach (var f in floes) stamp.Put(f.x - origin, f.z - origin, f.radius, outlines, f.first, f.count);
+                return stamp;
             }, _ => { });
             mask = all;
         }
+
+        /// <summary>Puts floes into a rectangle of the mask; each thread its own.</summary>
+        public sealed class MaskStamp
+        {
+            const float Band = 12f, Unset = 1e9f;
+            float[] near = new float[0];
+            readonly float[] cuts = new float[64];
+            byte[] to;
+            int start, stride, left, low, wide, high;
+            float step;
+
+            /// <param name="start">the rectangle's first texel in to</param>
+            /// <param name="left">its first texel in the whole mask, and low the same up it</param>
+            public void Over(byte[] to, int start, int stride, int left, int low, int wide, int high, float step)
+            {
+                this.to = to; this.start = start; this.stride = stride; this.left = left; this.low = low; this.wide = wide; this.high = high; this.step = step;
+            }
+
+            /// <param name="cx">the floe's middle from the mask's corner, m; its outline is from that middle</param>
+            public void Put(float cx, float cz, float radius, float[] line, int first, int count)
+            {
+                float r = radius + Band;
+                int j0 = Math.Max(low, (int)((cz - r) / step)), j1 = Math.Min(low + high - 1, (int)((cz + r) / step));
+                if (j0 > j1) return;
+                int i0 = Math.Max(left, (int)((cx - r) / step)), i1 = Math.Min(left + wide - 1, (int)((cx + r) / step));
+                int w = i1 - i0 + 1, n = w * (j1 - j0 + 1);
+                if (w <= 0) return;
+                if (near.Length < n) near = new float[n];
+                for (int k = 0; k < n; k++) near[k] = Unset;
+                // from the floe's middle to the box's first texel
+                float ox = (i0 + 0.5f) * step - cx, oz = (j0 + 0.5f) * step - cz;
+                int last = first + count - 1;
+                for (int e = first, p = last; e <= last; p = e++)
+                {
+                    float ax = line[2 * p], az = line[2 * p + 1], ex = line[2 * e] - ax, ez = line[2 * e + 1] - az;
+                    float over = 1f / Math.Max(ex * ex + ez * ez, 1e-9f);
+                    int u0 = Math.Max(0, (int)((Math.Min(ax, ax + ex) - Band - ox) / step)), u1 = Math.Min(w - 1, (int)((Math.Max(ax, ax + ex) + Band - ox) / step));
+                    int v0 = Math.Max(0, (int)((Math.Min(az, az + ez) - Band - oz) / step)), v1 = Math.Min(j1 - j0, (int)((Math.Max(az, az + ez) + Band - oz) / step));
+                    for (int v = v0; v <= v1; v++)
+                        for (int u = u0; u <= u1; u++)
+                        {
+                            float x = ox + u * step - ax, z = oz + v * step - az, t = (x * ex + z * ez) * over;
+                            if (t < 0f) t = 0f; else if (t > 1f) t = 1f;
+                            x -= ex * t; z -= ez * t;
+                            float d = x * x + z * z;
+                            if (d < near[v * w + u]) near[v * w + u] = d;
+                        }
+                }
+                for (int v = 0; v <= j1 - j0; v++)
+                {
+                    float z = oz + v * step;
+                    int c = 0;
+                    for (int e = first, p = last; e <= last; p = e++)
+                    {
+                        float az = line[2 * p + 1], bz = line[2 * e + 1];
+                        if (az > z != bz > z && c < cuts.Length) cuts[c++] = line[2 * p] + (line[2 * e] - line[2 * p]) * (z - az) / (bz - az);
+                    }
+                    Array.Sort(cuts, 0, c);
+                    int past = 0, row = start + (j0 + v - low) * stride + i0 - left;
+                    for (int u = 0; u < w; u++)
+                    {
+                        float x = ox + u * step, d2 = near[v * w + u];
+                        while (past < c && cuts[past] < x) past++;
+                        bool inside = (past & 1) == 1;
+                        if (!inside && d2 > Band * Band) continue;
+                        float d = d2 > Band * Band ? 21f : (float)Math.Sqrt(d2);
+                        byte b = (byte)Math.Max(0f, Math.Min(255f, 128f + 6f * (inside ? d : -d)));
+                        if (b > to[row + u]) to[row + u] = b;
+                    }
+                }
+            }
+        }
+
         /// <summary>The same map as obstacles only (heights: 0 — ice, deep elsewhere): where a battle may start (MapData.FindSpot).</summary>
         public MapData starts;
         public float iceShare;          // of the map, for the menu

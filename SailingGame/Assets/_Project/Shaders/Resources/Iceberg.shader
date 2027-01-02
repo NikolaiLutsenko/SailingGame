@@ -1,5 +1,6 @@
 // Icebergs (World/IceRenderer, MECHANICS.md M21.6): flat-faced blocks, instanced. No textures: snow on what faces up,
-// bluish walls, deeper blue low down, a dark wet band at the sea. They sway a little, here in the vertex shader.
+// bluish walls, deeper blue low down, a dark wet band at the sea. They sway a little, here in the vertex shader; the
+// small ones ride the waves.
 Shader "SailingGame/Iceberg"
 {
     Properties
@@ -23,6 +24,8 @@ Shader "SailingGame/Iceberg"
         float _WetBand, _Sway;
         float4 _LodBand;            // this level of detail fades in from x to y m, out from z to w (World/IceRenderer)
         CBUFFER_END
+        #include "../OceanCommon.hlsl"
+        #include "../IceRide.hlsl"
 
         // How much of it is there by that, x — in, y — out; the next level is the rest
         float2 LodKeep(float4x4 m)
@@ -45,14 +48,23 @@ Shader "SailingGame/Iceberg"
         {
             float3 at = float3(m._m03, m._m13, m._m23);
             float size = length(float3(m._m00, m._m10, m._m20));
-            hash = frac(sin(dot(floor(at.xz), float2(12.9898, 78.233))) * 43758.5453);
+            hash = frac(size * 7.31 + length(float3(m._m01, m._m11, m._m21)) * 3.77);      // by its sizes: a ship may move it
             float pace = 6.2831853 / (4.0 + 1.1 * sqrt(size) + 2.0 * hash);
             float less = 4.0 / (4.0 + 0.12 * size) * (1.0 - Giant(size));   // the giants stand still
-            float2 a = radians(_Sway) * less * float2(sin(_Time.y * pace + hash * 40.0), sin(_Time.y * pace * 0.83 + hash * 71.0));
+            float rides = 1.0 - smoothstep(24.0, 34.0, size);              // those a ship can push (IceField.LooseBerg)
+            float2 a = radians(_Sway) * less * (1.0 - 0.6 * rides) * float2(sin(_Time.y * pace + hash * 40.0), sin(_Time.y * pace * 0.83 + hash * 71.0));
             float3 r = posWS - at;
             r += float3(-a.x * r.y, a.x * r.x - a.y * r.z, a.y * r.y);
             nWS = normalize(nWS + float3(-a.x * nWS.y, a.x * nWS.x - a.y * nWS.z, a.y * nWS.y));
             posWS = at + r + float3(0.0, 0.2 * less * sin(_Time.y * pace * 0.61 + hash * 23.0), 0.0);
+            UNITY_BRANCH
+            if (rides > 0.0)
+            {
+                float3 ride = IceRide(at.xz, max(size, 3.0)) * rides;
+                r = posWS - at;
+                IceTip(ride.yz, r, nWS);
+                posWS = at + r + float3(0.0, 0.8 * ride.x, 0.0);
+            }
         }
         ENDHLSL
 
@@ -98,10 +110,13 @@ Shader "SailingGame/Iceberg"
                 float4x4 m = UNITY_MATRIX_M;
                 o.up = p.y - m._m13;
                 o.lodGiant = float3(LodKeep(m), Giant(length(float3(m._m00, m._m10, m._m20))));
-                o.ice = p;
+                // its own axes, not the world's: the pattern goes with it
+                float3 q = p - float3(m._m03, m._m13, m._m23), ax = normalize(float3(m._m00, m._m10, m._m20)), ay = normalize(float3(m._m01, m._m11, m._m21)), az = normalize(float3(m._m02, m._m12, m._m22));
+                o.ice = float3(dot(q, ax), dot(q, ay), dot(q, az));
                 float hash;
                 Sway(m, p, n, hash);
                 o.hash = hash;
+                o.ice += float3(hash * 937.0, 0.0, hash * 613.0);
                 o.positionWS = p;
                 o.normalWS = n;
                 o.positionCS = TransformWorldToHClip(p);
@@ -185,6 +200,82 @@ Shader "SailingGame/Iceberg"
 
                 half4 color = TerrainFragmentPBR(d, sd);
                 return half4(LandFog(color.rgb, d.viewDirectionWS, d.fogCoord), 1.0);
+            }
+            ENDHLSL
+        }
+
+        // upside down, for the sea's mirror (World/IceRenderer.Flip); not drawn by URP
+        Pass
+        {
+            Name "Flipped"
+            Tags { "LightMode" = "IceFlipped" }
+            Cull Front
+            ZWrite On
+
+            HLSLPROGRAM
+            #pragma target 4.5
+            #pragma vertex vertFlipped
+            #pragma fragment fragFlipped
+            #pragma multi_compile_instancing
+            #include_with_pragmas "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Fog.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareDepthTexture.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/DeclareOpaqueTexture.hlsl"
+            #include "../WeatherFog.hlsl"
+            #include "../IceMirror.hlsl"
+
+            half4 _IceSkyUp, _IceSkySide;       // the sky's light: a mesh drawn by hand is given no probe
+
+            struct A { float4 positionOS : POSITION; float3 normalOS : NORMAL; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            struct V
+            {
+                float4 positionCS : SV_POSITION;
+                float3 at         : TEXCOORD0;   // upright
+                half3 normalWS    : TEXCOORD1;
+                float2 up         : TEXCOORD2;   // m above its own waterline; the fog
+            };
+
+            V vertFlipped(A v)
+            {
+                UNITY_SETUP_INSTANCE_ID(v);
+                V o;
+                float3 p = TransformObjectToWorld(v.positionOS.xyz), n = TransformObjectToWorldNormal(v.normalOS);
+                o.up.x = p.y - UNITY_MATRIX_M._m13;
+                float hash;
+                Sway(UNITY_MATRIX_M, p, n, hash);
+                o.at = p;
+                o.normalWS = (half3)n;
+                p.y = 2.0 * _IceFlipInfo.z - p.y;
+                o.positionCS = TransformWorldToHClip(p);
+                o.up.y = ComputeFogFactor(o.positionCS.z);
+                return o;
+            }
+
+            half4 fragFlipped(V i, out float way : SV_Target1) : SV_Target0
+            {
+                clip(i.at.y - _IceFlipInfo.z + 1.0);        // the keel would stand over the sea
+                float3 down = float3(i.at.x, 2.0 * _IceFlipInfo.z - i.at.y, i.at.z);
+                way = distance(down, _WorldSpaceCameraPos);
+                // the same place upright in the frame, with all its detail, unless something hides it there (as FarIsland.shader)
+                half known = 0.0h;
+                half3 seen = 0.0h;
+                float4 cs = TransformWorldToHClip(i.at);
+                float2 uv = ComputeScreenPos(cs).xy / max(cs.w, 1e-3);
+                [branch] if (cs.w > 0.0 && all(uv > 0.0) && all(uv < 1.0))
+                {
+                    float eye = LinearEyeDepth(SampleSceneDepth(uv), _ZBufferParams);
+                    float2 toEdge = saturate(min(uv, 1.0 - uv) / 0.06);
+                    known = (half)(saturate(1.5 - abs(eye - cs.w) / (3.0 + 0.02 * cs.w)) * toEdge.x * toEdge.y);
+                    [branch] if (known > 0.0h) seen = SampleSceneColor(uv);
+                }
+                half3 n = normalize(i.normalWS);
+                half3 wall = lerp(_Deep.rgb, _Wall.rgb, (half)smoothstep(0.0, 12.0, i.up.x));
+                half3 albedo = lerp(wall, _Snow.rgb, smoothstep(0.35h, 0.75h, n.y) * (half)smoothstep(-1.5, -0.3, i.up.x));
+                albedo = lerp(albedo, _Wet.rgb, 0.8h * (1.0h - (half)smoothstep(_WetBand * 0.55, _WetBand, i.up.x)));
+                Light sun = GetMainLight();
+                half3 c = albedo * (lerp(_IceSkySide.rgb, _IceSkyUp.rgb, saturate(n.y)) + sun.color * (saturate(dot(n, sun.direction)) * CloudShadow(i.at)));
+                c = LandFog(c, normalize(_WorldSpaceCameraPos - down), InitializeInputDataFog(float4(i.at, 1.0), i.up.y));
+                return half4(lerp(c, seen, known), 1.0h);
             }
             ENDHLSL
         }

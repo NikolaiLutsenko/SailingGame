@@ -52,7 +52,6 @@ Shader "SailingGame/Ocean"
         _SurfStrength ("Surf Strength", Range(0, 1)) = 0.85
         _ShoalFoamDepth ("Foam Over Reefs Shallower Than (m)", Range(0, 4)) = 1.3
         _LandReflectColor ("Islands In The Mirror (lit colour)", Color) = (0.07, 0.11, 0.06, 1)
-        _IceReflectColor ("Icebergs In The Mirror (lit colour)", Color) = (0.55, 0.68, 0.78, 1)
     }
 
     SubShader
@@ -104,7 +103,6 @@ Shader "SailingGame/Ocean"
             half _SurfStrength;
             float _ShoalFoamDepth;
             half4 _LandReflectColor;
-            half4 _IceReflectColor;
         CBUFFER_END
         float _OceanShoalFoam;   // global: the shoaling foam's coverage (IslandMap, SEA window; M8.12)
         // M19.26 (global, IslandMap.PushSeabedCut): x = the length of water (m) past which nothing of the sea floor
@@ -140,6 +138,7 @@ Shader "SailingGame/Ocean"
             #include "WeatherFog.hlsl"
             #include "SunShadow.hlsl"
             #include "FarIslands.hlsl"
+            #include "IceMirror.hlsl"
             #include "CloudsCommon.hlsl"
             #include "NightSky.hlsl"
             #include "NightGlow.hlsl"
@@ -336,8 +335,7 @@ Shader "SailingGame/Ocean"
                 // distance to the shore (.y, m). Where it is far, the ray jumps that far at once (less a 15 m margin for
                 // the blur and the crowns over the shore), so it cannot pass over land, and over the open sea it is done
                 // in 2–3 steps instead of 26. The ×1.25 schedule and the reach (~2.6 km) are the old ones
-                // The icebergs in the north the same way (#65, 2026-12-12): their own map of the ice's top and the
-                // distance to the nearest berg (IslandMap.IceMirror), the same march (IslandMap.PushMirror picks the map)
+                // The icebergs in the north: their models upside down, IceMirror.hlsl
                 // #165, #169: the ships and the islands in the mirror take their own calmer normal (2026-12-14, the user:
                 // "barely a silhouette"): with the full one every ripple sent each pixel's ray its own way and the picture
                 // broke into specks. Towards up by _OceanShipMirrorCalm the swell still bends it into a wavy but whole one;
@@ -478,6 +476,15 @@ Shader "SailingGame/Ocean"
                     flipped *= 1.0h - 0.85h * (half)rainMirror;   // the rain between hides them as upright; it is in the mirrored sky already
                     color = OceanLayMirror(color, underwater, flipped, mirFresnel);
                     mirrored = flipped * mirFresnel;
+                }
+                // the north's icebergs, upside down too (M21.6)
+                [branch] if (_IceFlipInfo.x > 0.5 && V.y < _IceFlipInfo.y * length(V.xz))
+                {
+                    half4 ice = IceFlipped(posWS, reflect(-V, normalize(lerp(N, float3(0.0, 1.0, 0.0), lerp(_OceanShipMirrorCalm, 0.955, smoothstep(1200.0, 3500.0, dist))))), dist);
+                    ice.rgb *= _ReflectionStrength;
+                    ice *= 1.0h - 0.85h * (half)rainMirror;
+                    color = OceanLayMirror(color, underwater, ice, mirFresnel);
+                    mirrored = ice * mirFresnel + mirrored * (1.0h - ice.a);
                 }
                 [branch] if (_SeaMirrorOn != 0)
                 {

@@ -239,6 +239,8 @@ namespace SailingGame.Ship
                 using (PerfTimer.Measure("IceContact"))
                         for (int i = 0; i < outlines.Count; i++)
                             if (!outlines[i].foundering) Ice(outlines[i], ice);
+            if (ice != null && ice.On && ice.Drifts.Count > 0)
+                using (PerfTimer.Measure("IceDrift")) IceOnIce(ice);
         }
 
         void BuildOutlines()
@@ -307,12 +309,12 @@ namespace SailingGame.Ship
             foreach (int id in ice.Near(o.centre, o.radius))
             {
                 var g = ice.Bergs[id];
-                Ice(o, g.outline, g.centre, g.radius, g.mass, 1f);
+                Ice(o, ice, true, id, g.outline, g.centre, g.radius, g.mass, 1f);
             }
             foreach (int id in ice.NearFloes(o.centre, o.radius))
             {
                 var f = ice.Floes[id];
-                Ice(o, f.outline, f.centre, f.radius, f.mass, FloeBlow);
+                Ice(o, ice, false, id, f.outline, f.centre, f.radius, f.mass, FloeBlow);
             }
         }
 
@@ -320,7 +322,11 @@ namespace SailingGame.Ship
         /// A constant: the scene keeps a field's first value.</summary>
         const float FloeBlow = 0.4f;
 
-        void Ice(Outline o, Vector2[] outline, Vector2 centre, float radius, float mass, float blow)
+        /// <summary>Ice that gives way (M21.9) takes part of the blow into itself: of the damage it would do standing, and of the
+        /// turn it would give her, from the smallest to the largest of it.</summary>
+        const float LooseBlow = 0.6f, LooseTurnLeast = 0.25f, LooseTurnMost = 0.45f;
+
+        void Ice(Outline o, SailingGame.World.IceField ice, bool isBerg, int id, Vector2[] outline, Vector2 centre, float radius, float mass, float blow)
         {
             float reach = o.radius + radius;
             if ((o.centre - centre).sqrMagnitude > reach * reach) return;
@@ -332,9 +338,13 @@ namespace SailingGame.Ship
             if (depth <= 0f) return;
 
             Vector3 n = new Vector3(n2.x, 0f, n2.y), p = new Vector3(at.x, o.waterY, at.y);
+            var loose = ice.Loose(isBerg, id);
+            float turn = loose != null ? Mathf.Lerp(LooseTurnLeast, LooseTurnMost, loose.large) : 1f;
             Vector3 v = o.rb.GetPointVelocity(p);
+            if (loose != null) v -= loose.VelocityAt(p);
             v.y = 0f;
-            float vn = Vector3.Dot(v, n), k = InvMass(o.rb, p, n);
+            float vn = Vector3.Dot(v, n), k = InvMass(o.rb, p, n, turn);
+            if (k > 0f && loose != null) k += loose.InvMass(p, n);
             Vector3 tang = v - n * vn;
             if (v.sqrMagnitude > 0.04f) Touching.Add(new Touch { a = o.ship, b = null, point = p, slide = tang.magnitude });
             if (vn < 0f && k > 0f)
@@ -345,12 +355,27 @@ namespace SailingGame.Ship
                 if (ts > 0.01f)
                 {
                     Vector3 td = tang / ts;
-                    float kt = InvMass(o.rb, p, td);
+                    float kt = InvMass(o.rb, p, td, turn);
+                    if (kt > 0f && loose != null) kt += loose.InvMass(p, td);
                     imp -= td * Mathf.Min(bergFriction * j, kt > 0f ? ts / kt : 0f);
                 }
-                o.rb.AddForceAtPosition(imp, p, ForceMode.Impulse);
+                // nearer her middle, as much as it turns her less
+                Vector3 hold = o.rb.worldCenterOfMass;
+                hold.y = p.y;
+                o.rb.AddForceAtPosition(imp, Vector3.Lerp(hold, p, turn), ForceMode.Impulse);
+                loose?.Push(-imp, p);
             }
-            if (CanShift(o.rb)) o.rb.position += n * Mathf.Min(depth * pushOut, maxPushOut);
+            // out of each other, the lighter more
+            float move = Mathf.Min(depth * pushOut, maxPushOut), hers = 1f;
+            if (loose != null)
+            {
+                hers = CanShift(o.rb) ? loose.mass / (loose.mass + o.rb.mass) : 0f;
+                loose.Shift(-n2 * (move * (1f - hers)));
+                ice.Settle(loose);
+                mass = loose.mass;
+                blow *= LooseBlow;
+            }
+            if (CanShift(o.rb)) o.rb.position += n * (move * hers);
 
             if (k <= 0f || -vn < minShoreSpeed) return;
             int ship = o.ship.GetInstanceID();
@@ -361,6 +386,62 @@ namespace SailingGame.Ship
             float energy = 0.5f * vn * vn * (1f - shoreRestitution * shoreRestitution) / k * 1e-6f * weight;
             float share = Mathf.Min(shoreHullShare * vn * vn, maxShoreHullShare) * weight;
             GroundBlow(o, Biome.Water, true, true, p, n, -vn, energy, share);
+        }
+
+        readonly Outline moving = new Outline();
+        readonly List<int> met = new List<int>();
+
+        /// <summary>The ice the ships have set moving: it goes on, and strikes the other ice (M21.9).</summary>
+        /// <summary>PerfSweep: a step of the moving ice alone, the game paused.</summary>
+        internal void SweepIce() => IceOnIce(SailingGame.World.IceField.Instance);
+
+        void IceOnIce(SailingGame.World.IceField ice)
+        {
+            ice.Step(Time.fixedDeltaTime);
+            for (int i = 0; i < ice.Drifts.Count; i++)      // those struck on the way join the list
+            {
+                var d = ice.Drifts[i];
+                if (!d.Awake) continue;
+                for (int kind = 0; kind < 2; kind++)
+                {
+                    met.Clear();
+                    met.AddRange(kind == 0 ? ice.Near(d.centre, d.radius) : ice.NearFloes(d.centre, d.radius));
+                    foreach (int k in met)
+                        if (d.berg != (kind == 0) || k != d.index) IceOnIce(ice, d, kind == 0, k);
+                }
+            }
+        }
+
+        void IceOnIce(SailingGame.World.IceField ice, SailingGame.World.IceDrift a, bool isBerg, int k)
+        {
+            if (isBerg) { var g = ice.Bergs[k]; berg.pts = g.outline; berg.centre = g.centre; berg.radius = g.radius; }
+            else { var f = ice.Floes[k]; berg.pts = f.outline; berg.centre = f.centre; berg.radius = f.radius; }
+            float reach = a.radius + berg.radius;
+            if ((a.centre - berg.centre).sqrMagnitude > reach * reach) return;
+            moving.pts = a.berg ? ice.Bergs[a.index].outline : ice.Floes[a.index].outline;
+            moving.centre = a.centre; moving.radius = a.radius;
+            float depth = 0f;
+            Vector2 at = default, n2 = default;
+            Deepest(moving, berg, ref depth, ref at, ref n2, false);
+            Deepest(berg, moving, ref depth, ref at, ref n2, true);
+            if (depth < 0.02f) return;
+
+            var b = ice.Loose(isBerg, k);
+            Vector3 n = new Vector3(n2.x, 0f, n2.y), p = new Vector3(at.x, 0f, at.y);
+            Vector3 v = a.VelocityAt(p) - (b != null ? b.VelocityAt(p) : Vector3.zero);
+            float vn = Vector3.Dot(v, n);
+            if (vn < 0f)
+            {
+                Vector3 imp = n * (-1.1f * vn / (a.InvMass(p, n) + (b != null ? b.InvMass(p, n) : 0f)));
+                a.Push(imp, p);
+                b?.Push(-imp, p);
+            }
+            float move = Mathf.Min(depth * pushOut, maxPushOut), part = b != null ? b.mass / (a.mass + b.mass) : 1f;
+            a.Shift(n2 * (move * part));
+            ice.Settle(a);
+            if (b == null) return;
+            b.Shift(-n2 * (move * (1f - part)));
+            ice.Settle(b);
         }
 
         // ------------------------------------------------------------------ one pair
@@ -429,14 +510,15 @@ namespace SailingGame.Ship
         }
 
         /// <summary>How easily a push along dir at p moves the ship there: 1/m plus the swing about her yaw axis.</summary>
-        static float InvMass(Rigidbody rb, Vector3 p, Vector3 dir)
+        /// <param name="turn">the share of the arm a push acts with (ice that gives way: less than 1)</param>
+        static float InvMass(Rigidbody rb, Vector3 p, Vector3 dir, float turn = 1f)
         {
             if (!CanShift(rb)) return 0f;
             Vector3 r = p - rb.worldCenterOfMass;
             r.y = 0f;
             float cross = r.x * dir.z - r.z * dir.x;   // (r × dir).y, up to sign
             float yaw = Mathf.Max(rb.inertiaTensor.y, 1f);
-            return 1f / Mathf.Max(rb.mass, 1f) + cross * cross / yaw;
+            return 1f / Mathf.Max(rb.mass, 1f) + turn * cross * cross / yaw;
         }
 
         static bool CanShift(Rigidbody rb)

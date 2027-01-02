@@ -66,9 +66,10 @@ Shader "SailingGame/IceFloes"
 
             if (f.place.z >= IceThick(xz) * 1.08) return false;
             float dist = distance(_WorldSpaceCameraPos.xz, xz);
-            if (dist > _IceSlabReach || IceMaskDepth(sampler_LinearClamp, xz) > -0.9 * f.look.y) return false;
+            if (dist > _IceSlabReach || IceMaskRestDepth(sampler_LinearClamp, xz) > -0.9 * f.look.y) return false;
 
             xz += IcePushed(cell);     // its picture goes with it (IceSlush.shader)
+            if (IceMaskDepth(sampler_LinearClamp, xz) > 0.5 * f.look.y) return false;      // a large one has drifted over it
 
             // the whole floe goes as its middle does, and tips with the long waves: it does not bend
             float3 d = OceanSampleDisplacement(xz, dist);

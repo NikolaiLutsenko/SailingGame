@@ -282,6 +282,18 @@ namespace SailingGame.World
                     if (land != null && FindIsland(land, out Vector3 centre, out _, out Vector3 shore, out _))
                         yield return sweep.TerrainBench(land, shore, centre, Arg("-captureTag", "terrain"));
                 }
+                // #403: -iceBench - the north's ice part by part (-sweepOnly ice) from three views: a deck over the most icebergs,
+                // high over the large floes, a mast's height at the nearest giant
+                else if (sweep != null && System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-iceBench") >= 0)
+                {
+                    var ice = IceField.Instance;
+                    var ship = FindFirstObjectByType<SailingGame.Ship.PlayerShipInput>();
+                    if (ice == null || !ice.On || ship == null) { Debug.LogError("[Capture] no ice on this map"); Application.Quit(); yield break; }
+                    Vector3 at = ship.transform.position;
+                    string shots = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Screenshots", "ice", Arg("-captureTag", "bench")));
+                    Directory.CreateDirectory(shots);
+                    yield return sweep.ViewBench(IceViews(ice, new Vector2(at.x, at.z)), shots);
+                }
                 // #371: -sweepRock (with -sweepOnly with) - the islands with the new rock and without it, from a wall to all of them
                 else if (sweep != null && RockSkin.Bench)
                 {
@@ -1393,6 +1405,38 @@ namespace SailingGame.World
                     if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), n) >= 0) return true;
                 return false;
             }
+        }
+
+        /// <summary>-iceBench's views, the same for the same map and start.</summary>
+        static List<(string, SailingGame.CameraControl.CameraPose)> IceViews(IceField ice, Vector2 ship)
+        {
+            SailingGame.CameraControl.CameraPose Look(Vector2 from, float up, Vector2 to, float high) =>
+                new SailingGame.CameraControl.CameraPose(new Vector3(from.x, ice.Sea + up, from.y),
+                    Quaternion.LookRotation(new Vector3(to.x - from.x, high - up, to.y - from.y), Vector3.up), 60f);
+            var views = new List<(string, SailingGame.CameraControl.CameraPose)>();
+            Vector2 best = Vector2.up;
+            int most = -1;
+            for (int a = 0; a < 36; a++)
+            {
+                var d = new Vector2(Mathf.Sin(a * 10f * Mathf.Deg2Rad), Mathf.Cos(a * 10f * Mathf.Deg2Rad));
+                int count = 0;
+                foreach (var b in ice.Bergs)
+                {
+                    Vector2 to = b.centre - ship;
+                    if (to.magnitude < 1500f && Vector2.Angle(to, d) < 40f) count++;
+                }
+                if (count > most) { most = count; best = d; }
+            }
+            views.Add(("bergs", Look(ship, 12f, ship + best * 300f, 6f)));
+            Vector2 floe = ship, giant = ship;
+            float floeFar = float.MaxValue, giantFar = float.MaxValue, giantWide = 0f;
+            foreach (var f in ice.Floes)
+                if (f.radius > 60f && (f.centre - ship).magnitude < floeFar) { floeFar = (f.centre - ship).magnitude; floe = f.centre; }
+            foreach (var b in ice.Bergs)
+                if (b.shapeIndex >= IceMap.OrdinaryShapes && (b.centre - ship).magnitude < giantFar) { giantFar = (b.centre - ship).magnitude; giant = b.centre; giantWide = b.radius; }
+            if (floe != ship) views.Add(("floes", Look(floe + (ship - floe).normalized * 300f, 60f, floe, 0f)));
+            if (giant != ship) views.Add(("giant", Look(giant + (ship - giant).normalized * (giantWide + 250f), 25f, giant, 20f)));
+            return views;
         }
 
         static string Arg(string name, string fallback)

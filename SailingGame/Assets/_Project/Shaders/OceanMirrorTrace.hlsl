@@ -97,9 +97,8 @@ half3 OceanMirrorHaze(half3 color, float3 Rm, float way, bool land)
     return lerp(fogC, color, k);
 }
 
-half3 OceanMirrorLand(float3 q, half3 skyUp, half3 skySide, half3 sun, float3 L, half3 iceColor)
+half3 OceanMirrorLand(float3 q, half3 skyUp, half3 skySide, half3 sun, float3 L)
 {
-    if (_MirrorMapInfo.y > 0.5) return iceColor * (skyUp + sun * (0.3h + 0.5h * (half)saturate(L.y)));
     float4 m = MirrorMapRaw(q.xz);
     float2 uv = saturate((q.xz - _MirrorMapParams.xy) * _IslandAOParams.x);
     float4 ground = _IslandAOTex.SampleLevel(sampler_MirrorMapTex, uv, 1);
@@ -182,7 +181,7 @@ void OceanTraceScene(float3 posWS, float3 Rm, float dist, half mirSeen, half3 mi
             half3 land = seenCol;
             [branch] if (there - known > 0.01h)
             {
-                half3 shape = OceanMirrorLand(qh, skyUp, (half3)_SeaMirrorSide.rgb, sun * CloudShadow(qh), L, _IceReflectColor.rgb);
+                half3 shape = OceanMirrorLand(qh, skyUp, (half3)_SeaMirrorSide.rgb, sun * CloudShadow(qh), L);
                 shape = OceanMirrorHaze(shape, Rm, dist + hitT, true);
                 land = lerp(shape, seenCol, known / there);
             }

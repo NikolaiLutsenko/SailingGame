@@ -4,7 +4,9 @@ using SailingGame.MapGen;
 using SailingGame.Ocean;
 using SailingGame.Ship;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.RenderGraphModule;
 using UnityEngine.Rendering.Universal;
 
 namespace SailingGame.World
@@ -53,7 +55,16 @@ namespace SailingGame.World
         Material bergMat, floeMat, farMat, slushMat;
         Mesh slab, upright;
         IceSheets sheets;
-        Texture2D mask;
+        Texture2D mask, maskRest;           // the large floes as they lie now, and as the battle began
+        const int PatchSide = 64;           // texels: the widest floe that drifts, and its shores
+        readonly Texture2D[] patches = new Texture2D[4];
+        readonly byte[] patch = new byte[PatchSide * PatchSide];
+        readonly IceMap.MaskStamp stamp = new IceMap.MaskStamp();
+        float[] line = new float[128];
+        int patchNext;
+        /// <summary>The ice that has given way: where it was last drawn and put into the mask.</summary>
+        sealed class Shown { public Vector2 stamped; public float stampedYaw; public bool drawn; }
+        readonly Dictionary<IceDrift, Shown> drifted = new Dictionary<IceDrift, Shown>();
         readonly Vector4[] blocks = new Vector4[100];
         ComputeShader push;
         ComputeBuffer floes;
@@ -63,7 +74,8 @@ namespace SailingGame.World
         bool pushPlaced, hidden;
         Texture2D density, sprite, scatter, spriteMiddles, scatterMiddles;
         readonly List<Matrix4x4>[,] shown = new List<Matrix4x4>[IceMap.ShapeCount, BergForge.Lods];
-        readonly List<Matrix4x4>[] casting = new List<Matrix4x4>[IceMap.ShapeCount];
+        readonly List<Matrix4x4>[] casting = new List<Matrix4x4>[IceMap.ShapeCount], flipped = new List<Matrix4x4>[IceMap.ShapeCount];
+        float flipSlope;                    // the steepest look down that meets one upside down
         readonly MaterialPropertyBlock[,] bands = new MaterialPropertyBlock[2, BergForge.Lods];   // ordinary, giants
         readonly Plane[] planes = new Plane[6];
         readonly Vector4[] hulls = new Vector4[MaxShips], places = new Vector4[MaxShips], rights = new Vector4[MaxShips],
@@ -72,13 +84,14 @@ namespace SailingGame.World
         static readonly int PushTexId = Shader.PropertyToID("_IcePushTex"), PushRectId = Shader.PropertyToID("_IcePushRect"),
             LaneTexId = Shader.PropertyToID("_IceLaneTex"), OverTexId = Shader.PropertyToID("_IceOverTex"), LaneRectId = Shader.PropertyToID("_IceLaneRect"),
             DensityTexId = Shader.PropertyToID("_IceDensityTex"), DensityRectId = Shader.PropertyToID("_IceDensityRect"),
-            MaskTexId = Shader.PropertyToID("_IceMaskTex"), MaskRectId = Shader.PropertyToID("_IceMaskRect"), BlocksId = Shader.PropertyToID("_IceFloeBlocks"),
+            MaskRestTexId = Shader.PropertyToID("_IceMaskRestTex"), MaskTexId = Shader.PropertyToID("_IceMaskTex"), MaskRectId = Shader.PropertyToID("_IceMaskRect"), BlocksId = Shader.PropertyToID("_IceFloeBlocks"),
             GridId = Shader.PropertyToID("_FloeGrid"), SeaId = Shader.PropertyToID("_IceSea"), ReachId = Shader.PropertyToID("_IceSlabReach");
 
         void Awake()
         {
             field = GetComponent<IceField>();
             field.Changed += Prepare;
+            current = this;
             if (field.On) Prepare();
         }
 
@@ -86,6 +99,8 @@ namespace SailingGame.World
         {
             if (field != null) field.Changed -= Prepare;
             FadeShadows(false);
+            if (current == this) current = null;
+            Shader.SetGlobalVector(FlipInfoId, Vector4.zero);
             if (pushA != null) pushA.Release();
             if (pushB != null) pushB.Release();
             if (laneA != null) laneA.Release();
@@ -101,6 +116,8 @@ namespace SailingGame.World
             Destroy(slushMat);
             Destroy(slab);
             Destroy(mask);
+            Destroy(maskRest);
+            foreach (var t in patches) Destroy(t);
             sheets?.Dispose();
             Shader.SetGlobalVector(MaskRectId, Vector4.zero);
         }
@@ -109,6 +126,7 @@ namespace SailingGame.World
         void Prepare()
         {
             pushPlaced = false;
+            drifted.Clear();
             if (!enabled) return;
             if (field.On && floeMat == null && !MakeArt()) { enabled = false; return; }
             SlushOnSea(field.On);
@@ -130,9 +148,10 @@ namespace SailingGame.World
             if (map.mask != null)
             {
                 if (mask == null) mask = new Texture2D(IceMap.MaskSide, IceMap.MaskSide, TextureFormat.R8, false, true) { name = "Ice Sheets Mask", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
-                mask.SetPixelData(map.mask, 0);
-                mask.Apply(false, false);
+                if (maskRest == null) maskRest = new Texture2D(IceMap.MaskSide, IceMap.MaskSide, TextureFormat.R8, false, true) { name = "Ice Sheets Mask At First", wrapMode = TextureWrapMode.Clamp, filterMode = FilterMode.Bilinear };
+                foreach (var t in new[] { mask, maskRest }) { t.SetPixelData(map.mask, 0); t.Apply(false, false); }
                 Shader.SetGlobalTexture(MaskTexId, mask);
+                Shader.SetGlobalTexture(MaskRestTexId, maskRest);
             }
             MaskSea();
         }
@@ -146,6 +165,49 @@ namespace SailingGame.World
             if (!(GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp) || on == ownShadowFade >= 0f) return;
             if (on) { ownShadowFade = urp.cascadeBorder; urp.cascadeBorder = Mathf.Max(ownShadowFade, ShadowFade); }
             else { urp.cascadeBorder = ownShadowFade; ownShadowFade = -1f; }
+        }
+
+        /// <summary>PerfSweep: parts of the ice not drawn.</summary>
+        internal static bool SweepNoMirror, SweepNoBergs, SweepNoSheets, SweepNoSlabs;
+        float sweepStep = -1f;
+        readonly List<IceDrift> sweepMoved = new List<IceDrift>();
+
+        /// <summary>PerfSweep: so many of the nearest pieces that can give way go about as if struck, physics and all, though the game
+        /// is paused; 0 — all back in their places.</summary>
+        internal int SweepMove(int count)
+        {
+            foreach (var d in sweepMoved) { d.Home(); field.Settle(d); }
+            sweepMoved.Clear();
+            sweepStep = count > 0 ? 0f : -1f;
+            if (count == 0) return 0;
+            Vector3 eye = Camera.main.transform.position;
+            var near = new List<(float far, bool berg, int k)>();
+            for (int k = 0; k < field.Bergs.Count; k++) near.Add(((field.Bergs[k].centre - new Vector2(eye.x, eye.z)).sqrMagnitude, true, k));
+            for (int k = 0; k < field.Floes.Count; k++) near.Add(((field.Floes[k].centre - new Vector2(eye.x, eye.z)).sqrMagnitude, false, k));
+            near.Sort((a, b) => a.far.CompareTo(b.far));
+            foreach (var n in near)
+            {
+                if (sweepMoved.Count == count) break;
+                var d = field.Loose(n.berg, n.k);
+                if (d != null) sweepMoved.Add(d);
+            }
+            return sweepMoved.Count;
+        }
+
+        void SweepMoving()
+        {
+            sweepStep += Time.unscaledDeltaTime;
+            for (; sweepStep >= Time.fixedDeltaTime; sweepStep -= Time.fixedDeltaTime)
+            {
+                float a = Time.unscaledTime;
+                for (int i = 0; i < sweepMoved.Count; i++)
+                {
+                    var d = sweepMoved[i];
+                    var to = new Vector2(Mathf.Sin(a + i), Mathf.Cos(a + i)) - d.velocity;
+                    d.Push(new Vector3(to.x, 0f, to.y) * (d.mass * 0.1f), new Vector3(d.centre.x + 3f, 0f, d.centre.y));
+                }
+                if (ShipCollisions.Instance != null) ShipCollisions.Instance.SweepIce();
+            }
         }
 
         /// <summary>PerfSweep: the ice is not drawn, or not its slush (the sea's second material) only.</summary>
@@ -182,9 +244,11 @@ namespace SailingGame.World
                 Debug.LogError("[Ice] art missing in Resources (IcebergInstanced, IceFloes, IceSlush, IceSheets, IcePush): the ice is not drawn");
                 return false;
             }
+            flipPass = bergMat.FindPass("Flipped");
             for (int i = 0; i < casting.Length; i++)
             {
                 casting[i] = new List<Matrix4x4>();
+                flipped[i] = new List<Matrix4x4>();
                 for (int k = 0; k < BergForge.Lods; k++) shown[i, k] = new List<Matrix4x4>();
             }
             for (int g = 0; g < 2; g++)
@@ -404,15 +468,127 @@ namespace SailingGame.World
 
         void LateUpdate()
         {
-            if (!field.On || hidden || floeMat == null) return;
+            Shader.SetGlobalVector(FlipInfoId, Vector4.zero);     // until Flip has drawn it this frame
+            if (field == null || !field.On || hidden || floeMat == null) return;
             var cam = Camera.main;
             if (cam == null) return;
             using var _ = PerfTimer.Measure("Ice");
             Vector3 eye = cam.transform.position;
+            if (sweepStep >= 0f) SweepMoving();
+            Drift();
             Bergs(cam, eye);
             Push(eye);
-            Floes(eye);
-            sheets.Draw(planes, eye);
+            if (!SweepNoSlabs) Floes(eye);
+            if (!SweepNoSheets) sheets.Draw(planes, eye);
+        }
+
+        // ------------------------------------------------------------------ the icebergs in the sea's mirror (M21.6)
+
+        static readonly int FlippedId = Shader.PropertyToID("_IceFlipped"), FlippedWayId = Shader.PropertyToID("_IceFlippedWay"), FlipInfoId = Shader.PropertyToID("_IceFlipInfo"),
+            SkyUpId = Shader.PropertyToID("_IceSkyUp"), SkySideId = Shader.PropertyToID("_IceSkySide");
+        const int FlipDivisor = 2, FlipBatch = 500;     // of the screen's sides, as the far islands'; the most instances in one draw
+        static readonly Vector3[] SkyWays = { Vector3.up, Vector3.right, Vector3.left, Vector3.forward, Vector3.back };
+        static readonly Color[] sky = new Color[5];
+        static IceRenderer current;
+        readonly Matrix4x4[] batch = new Matrix4x4[FlipBatch];
+        int flipPass;
+
+        sealed class FlipData { public IceRenderer ice; }
+
+        /// <summary>Draws the icebergs upside down under the sea, for the sea's pixels to read (SeaMirrorPass, before the sea):
+        /// the simplest shape of each, with the detail the frame already has (Iceberg.shader, Flipped).</summary>
+        internal static void Flip(RenderGraph graph, UniversalCameraData camera)
+        {
+            var ice = current;
+            if (ice == null || !ice.field.On || ice.hidden || ice.bergMat == null || ice.flipSlope <= 0f || SweepNoMirror || GameSettings.IslandMirror == 0) return;
+            Shader.SetGlobalVector(FlipInfoId, new Vector4(1f, ice.flipSlope * 1.1f + 0.05f, ice.field.Sea, 0f));     // the ripples play with it
+            RenderSettings.ambientProbe.Evaluate(SkyWays, sky);
+            Shader.SetGlobalVector(SkyUpId, Vector4.Max(sky[0], Vector4.zero));
+            Shader.SetGlobalVector(SkySideId, Vector4.Max((sky[1] + sky[2] + sky[3] + sky[4]) * 0.25f, Vector4.zero));
+            var size = camera.cameraTargetDescriptor;
+            int w = Mathf.Max(1, size.width / FlipDivisor), h = Mathf.Max(1, size.height / FlipDivisor);
+            using var builder = graph.AddRasterRenderPass<FlipData>("Icebergs upside down", out var data);
+            data.ice = ice;
+            var colour = Target("Icebergs upside down", GraphicsFormat.R16G16B16A16_SFloat);
+            var way = Target("Icebergs upside down, how far", GraphicsFormat.R32_SFloat);
+            builder.SetRenderAttachment(colour, 0);
+            builder.SetRenderAttachment(way, 1);
+            builder.SetRenderAttachmentDepth(Target("Icebergs upside down, depth", GraphicsFormat.D32_SFloat));
+            builder.UseAllGlobalTextures(true);
+            builder.SetGlobalTextureAfterPass(colour, FlippedId);
+            builder.SetGlobalTextureAfterPass(way, FlippedWayId);
+            builder.AllowPassCulling(false);
+            builder.SetRenderFunc((FlipData d, RasterGraphContext ctx) => d.ice.DrawFlipped(ctx.cmd));
+
+            TextureHandle Target(string name, GraphicsFormat format) => graph.CreateTexture(new TextureDesc(w, h)
+                { name = name, format = format, clearBuffer = true, clearColor = Color.clear, msaaSamples = MSAASamples.MSAA2x, filterMode = FilterMode.Bilinear, wrapMode = TextureWrapMode.Clamp });
+        }
+
+        void DrawFlipped(RasterCommandBuffer cmd)
+        {
+            var shapes = BergShape.All;
+            for (int i = 0; i < shapes.Length; i++)
+                for (int from = 0; from < flipped[i].Count; from += FlipBatch)
+                {
+                    int count = Mathf.Min(FlipBatch, flipped[i].Count - from);
+                    flipped[i].CopyTo(from, batch, 0, count);
+                    cmd.DrawMeshInstanced(shapes[i].lods[BergForge.Lods - 1], 0, bergMat, flipPass, batch, count);
+                }
+        }
+
+        // ------------------------------------------------------------------ the ice the ships have moved (M21.9)
+
+        void Drift()
+        {
+            float t = Mathf.Clamp01((Time.time - Time.fixedTime) / Time.fixedDeltaTime), most = 0.02f;
+            IceDrift worst = null;
+            foreach (var d in field.Drifts)
+            {
+                if (!drifted.TryGetValue(d, out var s)) drifted[d] = s = new Shown { stamped = d.rest };
+                if (d.Awake || s.drawn)
+                {
+                    s.drawn = d.Awake;      // once more when it has come to rest
+                    d.Drawn(t, out var at, out float yaw, out var lean);
+                    if (d.berg)
+                    {
+                        var b = field.Bergs[d.index];
+                        b.toWorld = field.At(b, at, yaw, lean);
+                        field.Bergs[d.index] = b;
+                    }
+                    else sheets.Move(d, at, yaw, lean);
+                }
+                if (d.berg) continue;
+                float off = (d.centre - s.stamped).magnitude + Mathf.Abs(d.yaw - s.stampedYaw) * d.radius;
+                if (off > most) { most = off; worst = d; }
+            }
+            // one a frame: the one farthest from where the mask has it
+            if (worst != null && mask != null && field.Map.mask != null) Stamp(worst);
+        }
+
+        /// <summary>The mask round a floe drawn again, with all the floes there where they lie now.</summary>
+        void Stamp(IceDrift d)
+        {
+            float step = field.Map.size / IceMap.MaskSide;
+            Vector2 c = (d.centre - field.Corner) / step;
+            int x = Mathf.Clamp(Mathf.RoundToInt(c.x) - PatchSide / 2, 0, IceMap.MaskSide - PatchSide), y = Mathf.Clamp(Mathf.RoundToInt(c.y) - PatchSide / 2, 0, IceMap.MaskSide - PatchSide);
+            System.Array.Clear(patch, 0, patch.Length);
+            stamp.Over(patch, 0, PatchSide, x, y, PatchSide, PatchSide, step);
+            foreach (int k in field.NearFloes(d.centre, PatchSide * step * 0.5f + 12f))
+            {
+                var f = field.Floes[k];
+                int n = f.outline.Length;
+                if (line.Length < 2 * n) line = new float[2 * n];
+                for (int i = 0; i < n; i++) { var p = f.outline[i] - f.centre; line[2 * i] = p.x; line[2 * i + 1] = p.y; }
+                stamp.Put(f.centre.x - field.Corner.x, f.centre.y - field.Corner.y, f.radius, line, 0, n);
+            }
+            var t = patches[patchNext];
+            if (t == null) t = patches[patchNext] = new Texture2D(PatchSide, PatchSide, TextureFormat.R8, false, true) { name = "Ice Mask Patch" };
+            patchNext = (patchNext + 1) % patches.Length;
+            t.SetPixelData(patch, 0);
+            t.Apply(false, false);
+            Graphics.CopyTexture(t, 0, 0, 0, 0, PatchSide, PatchSide, mask, 0, 0, x, y);
+            var s = drifted[d];
+            s.stamped = d.centre; s.stampedYaw = d.yaw;
         }
 
         // ------------------------------------------------------------------ icebergs
@@ -421,6 +597,8 @@ namespace SailingGame.World
         {
             foreach (var l in shown) l.Clear();
             foreach (var l in casting) l.Clear();
+            foreach (var l in flipped) l.Clear();
+            flipSlope = 0f;
             GeometryUtility.CalculateFrustumPlanes(cam, planes);
             var flat = new Vector2(eye.x, eye.z);
             var shapes = BergShape.All;
@@ -439,10 +617,17 @@ namespace SailingGame.World
                 bool seen = true;
                 for (int p = 0; p < 6 && seen; p++) seen = planes[p].GetDistanceToPoint(at) > -b.radius * 2f;
                 if (!seen) continue;
+                // in the sea too, unless only a few pixels high there; the frame's planes hold for it upside down as well
+                if (b.radius > far * 0.0025f)
+                {
+                    flipped[b.shapeIndex].Add(b.toWorld);
+                    flipSlope = Mathf.Max(flipSlope, (shapes[b.shapeIndex].top * b.toWorld.m11 + Mathf.Max(eye.y - field.Sea, 0f)) / Mathf.Max(far - b.radius * 1.2f, 1f));
+                }
                 var reach = b.shapeIndex < IceMap.OrdinaryShapes ? OrdinaryReach : GiantReach;
                 for (int k = 0; k < BergForge.Lods; k++)
                     if ((k == 0 || far > reach[k - 1] * FadeFrom) && (k == reach.Length || far < reach[k])) shown[b.shapeIndex, k].Add(b.toWorld);
             }
+            if (SweepNoBergs) return;
             var rp = new RenderParams(bergMat) { worldBounds = new Bounds(eye, Vector3.one * 20000f), receiveShadows = true };
             for (int i = 0; i < shapes.Length; i++)
             {
@@ -579,6 +764,7 @@ namespace SailingGame.World
             bool sheetsOn = mask != null && field.Map.mask != null;
             push.SetVector(MaskRectId, new Vector4(field.Corner.x, field.Corner.y, 1f / field.Map.size, sheetsOn ? 1f : 0f));
             for (int k = 0; k < 2; k++) push.SetTexture(k, MaskTexId, sheetsOn ? mask : Texture2D.blackTexture);
+            push.SetTexture(0, MaskRestTexId, sheetsOn ? maskRest : Texture2D.blackTexture);
             for (int step = 0; step <= RelaxSteps; step++)
             {
                 int kernel = step == 0 ? 0 : 1;

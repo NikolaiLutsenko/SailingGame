@@ -23,6 +23,7 @@ namespace SailingGame.World
             public Vector2[] outline;   // the waterline, world x, z
             public float mass;          // kg
             public Matrix4x4 toWorld, toUnit;
+            public float yaw;           // degrees, as it was made
         }
 
         public readonly List<Berg> Bergs = new List<Berg>();
@@ -34,6 +35,7 @@ namespace SailingGame.World
             public float radius;
             public Vector2[] outline;   // world x, z
             public float mass;          // kg
+            public bool field;          // a whole field: it never gives way
         }
 
         public readonly List<Floe> Floes = new List<Floe>();
@@ -80,6 +82,8 @@ namespace SailingGame.World
             Floes.Clear();
             floeGrid.Clear();
             highest = 0f;
+            Drifts.Clear();
+            loose.Clear();
             if (OceanFFT.Instance != null) OceanFFT.Instance.SetFetchShare(On ? WindRoom : 1f);
             if (Map != null)
             {
@@ -98,7 +102,7 @@ namespace SailingGame.World
             var at = Matrix4x4.TRS(new Vector3(g.x + offset.x, Sea, g.z + offset.z), Quaternion.Euler(0f, g.yaw, 0f), size);
             var b = new Berg
             {
-                shape = shape, shapeIndex = g.shape, toWorld = at, toUnit = at.inverse,
+                shape = shape, shapeIndex = g.shape, yaw = g.yaw, toWorld = at, toUnit = at.inverse,
                 centre = new Vector2(g.x + offset.x, g.z + offset.z), outline = new Vector2[shape.waterline.Length],
                 // the sea carries what is above it by the rest below
                 mass = IceDensity * shape.volumeAbove * size.x * size.y * size.z * SeaDensity / (SeaDensity - IceDensity),
@@ -111,7 +115,7 @@ namespace SailingGame.World
             }
             highest = Mathf.Max(highest, Sea + shape.top * size.y);
 
-            File(grid, Bergs.Count, b.centre, g.Radius * 1.1f);
+            File(grid, Bergs.Count, b.centre, Mathf.Max(g.Radius * 1.1f, b.radius));
             Bergs.Add(b);
         }
 
@@ -120,7 +124,7 @@ namespace SailingGame.World
             var b = new Floe
             {
                 centre = new Vector2(f.x + offset.x, f.z + offset.z), radius = f.radius, outline = new Vector2[f.count],
-                mass = f.area * (f.field ? FieldThick : FloeThick) * IceDensity,
+                field = f.field, mass = f.area * (f.field ? FieldThick : FloeThick) * IceDensity,
             };
             for (int i = 0; i < f.count; i++)
                 b.outline[i] = b.centre + new Vector2(Map.outlines[2 * (f.first + i)], Map.outlines[2 * (f.first + i) + 1]);
@@ -137,6 +141,94 @@ namespace SailingGame.World
                     if (!cells.TryGetValue((i, j), out var list)) cells[(i, j)] = list = new List<int>();
                     list.Add(index);
                 }
+        }
+
+        // ------------------------------------------------------------------ ice that gives way (M21.9)
+
+        /// <summary>An iceberg wider than this stands like a rock, m.</summary>
+        public const float LooseBerg = 30f;
+
+        /// <summary>All that has been struck in this battle, moving or at rest again.</summary>
+        public readonly List<IceDrift> Drifts = new List<IceDrift>();
+        readonly Dictionary<int, IceDrift> loose = new Dictionary<int, IceDrift>();
+
+        /// <summary>The iceberg or floe as a thing that gives way; null: it is too large, and stands.</summary>
+        public IceDrift Loose(bool berg, int k)
+        {
+            int key = berg ? k : ~k;
+            if (loose.TryGetValue(key, out var d)) return d;
+            if (berg)
+            {
+                var b = Bergs[k];
+                if (b.shapeIndex >= IceMap.OrdinaryShapes || b.radius > LooseBerg) return null;
+                d = new IceDrift(true, k, b.centre, b.radius, b.mass, b.outline);
+            }
+            else
+            {
+                var f = Floes[k];
+                if (f.field) return null;
+                d = new IceDrift(false, k, f.centre, f.radius, f.mass, f.outline);
+            }
+            d.cells = Cells(d.centre, d.radius * 1.3f);     // no less than it was filed by
+            loose[key] = d;
+            Drifts.Add(d);
+            return d;
+        }
+
+        /// <summary>The ice that moves goes on by one physics step.</summary>
+        public void Step(float dt)
+        {
+            foreach (var d in Drifts)
+            {
+                if (!d.Awake) continue;
+                d.Step(dt, FloesAt(new Vector3(d.centre.x, 0f, d.centre.y)));
+                Settle(d);
+            }
+        }
+
+        /// <summary>Its outline, place in the grid and, of an iceberg, its shape for the balls, where it is now.</summary>
+        public void Settle(IceDrift d)
+        {
+            if (d.berg)
+            {
+                var b = Bergs[d.index];
+                b.centre = d.centre;
+                d.Outline(b.outline);
+                b.toWorld = At(b, d.centre, d.yaw, Vector2.zero);
+                b.toUnit = b.toWorld.inverse;
+                Bergs[d.index] = b;
+            }
+            else
+            {
+                var f = Floes[d.index];
+                f.centre = d.centre;
+                d.Outline(f.outline);
+                Floes[d.index] = f;
+            }
+            var now = Cells(d.centre, d.radius);
+            if (now.Equals(d.cells)) return;
+            var grid_ = d.berg ? grid : floeGrid;
+            for (int j = d.cells.yMin; j <= d.cells.yMax; j++)
+                for (int i = d.cells.xMin; i <= d.cells.xMax; i++)
+                    if (grid_.TryGetValue((i, j), out var list)) list.Remove(d.index);
+            d.cells = now;
+            File(grid_, d.index, d.centre, d.radius);
+        }
+
+        /// <summary>An iceberg's matrix at a place, turned by yaw (rad) from how it was made, its top leaning.</summary>
+        public Matrix4x4 At(in Berg b, Vector2 centre, float yaw, Vector2 lean)
+        {
+            var m = b.toWorld;
+            var size = new Vector3(((Vector3)m.GetColumn(0)).magnitude, ((Vector3)m.GetColumn(1)).magnitude, ((Vector3)m.GetColumn(2)).magnitude);
+            // the outline turns x toward z, Unity's yaw z toward x
+            var turn = Quaternion.FromToRotation(Vector3.up, new Vector3(lean.x, 1f, lean.y)) * Quaternion.Euler(0f, b.yaw - yaw * Mathf.Rad2Deg, 0f);
+            return Matrix4x4.TRS(new Vector3(centre.x, Sea, centre.y), turn, size);
+        }
+
+        static RectInt Cells(Vector2 c, float r)
+        {
+            int x = Index(c.x - r), y = Index(c.y - r);
+            return new RectInt(x, y, Index(c.x + r) - x, Index(c.y + r) - y);
         }
 
         static int Index(float v) => Mathf.FloorToInt(v / Cell);

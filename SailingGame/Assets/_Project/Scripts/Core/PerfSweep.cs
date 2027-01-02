@@ -1256,6 +1256,15 @@ namespace SailingGame.Core
             if (ice != null && SailingGame.World.IceField.Instance != null && SailingGame.World.IceField.Instance.On)
             {
                 list.Add(new Step { name = "ice", off = () => ice.Sweep(false, false), on = () => ice.Sweep(true, true) });
+                // the north's ice part by part (#403). iceMoving is the other way round: "off" has 20 pieces adrift, the full scene none
+                void Ice(string step, Action<bool> without) => list.Add(new Step { name = step, off = () => without(true), on = () => without(false) });
+                Ice("iceMirror", v => SailingGame.World.IceRenderer.SweepNoMirror = v);
+                Ice("iceBergs", v => SailingGame.World.IceRenderer.SweepNoBergs = v);
+                Ice("iceSheets", v => SailingGame.World.IceRenderer.SweepNoSheets = v);
+                Ice("iceSlabs", v => SailingGame.World.IceRenderer.SweepNoSlabs = v);
+                Ice("iceFloes", v => { SailingGame.World.IceRenderer.SweepNoSheets = SailingGame.World.IceRenderer.SweepNoSlabs = v; ice.Sweep(true, !v); });
+                Ice("iceRide", v => Shader.SetGlobalFloat("_IceRideOff", v ? 1f : 0f));
+                Ice("iceMoving", v => monitor.Note($"[ice] {ice.SweepMove(v ? 20 : 0)} pieces adrift"));
                 list.Add(new Step { name = "iceSlush", off = () => ice.Sweep(true, false), on = () => ice.Sweep(true, true) });
             }
 

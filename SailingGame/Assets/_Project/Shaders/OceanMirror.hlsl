@@ -20,7 +20,7 @@ MirrorScreenRay MirrorToScreen(float3 pos, float3 R)
 
 float3 MirrorOnScreen(MirrorScreenRay r, float t) { return r.at + r.along * t; }
 
-// --- The islands (or icebergs) by the pyramid of the highest tops (IslandMap.MirrorPyramid). Mip 0: a cell between
+// --- The islands by the pyramid of the highest tops (IslandMap.MirrorPyramid). Mip 0: a cell between
 // four texels of the mirror map, its highest corner; every next mip the highest of 2x2. The reflected ray never goes
 // down, so over a cell it is lowest where it enters: higher than the cell's top there, it passes the whole of it.
 // Unlike the ×1.25 steps nothing is skipped unseen, so no ridge drops out of the mirror
@@ -30,7 +30,7 @@ float4 _MirrorMaxInfo;   // x: on, y: the last mip, z: cells a side of mip 0
 float MirrorMapTop(float2 g)   // g: in texels of the map
 {
     float4 m = SAMPLE_TEXTURE2D_LOD(_MirrorMapTex, sampler_MirrorMapTex, (g + 0.5) / _MirrorMapParams.w, 0);
-    return _MirrorMapInfo.z > 0.5 ? m.x : m.w;
+    return m.w;
 }
 
 // t of the hit, -1 none

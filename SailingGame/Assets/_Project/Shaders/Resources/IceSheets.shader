@@ -1,4 +1,5 @@
-// The large floes (World/IceSheets, MECHANICS.md M21.8): solid, still, every one its own outline. Snow on top, a white rim,
+// The large floes (World/IceSheets, MECHANICS.md M21.8): solid, every one its own outline. A field stands still; a
+// middling floe rides the waves and lies where the ships have pushed it. Snow on top, a white rim,
 // and a turquoise foot that runs out under the sea, which shows it by its own transparency.
 Shader "SailingGame/IceSheets"
 {
@@ -21,6 +22,28 @@ Shader "SailingGame/IceSheets"
         half4 _Snow, _Blown, _Side, _Shelf, _Deep;
         float _IceSea;
         CBUFFER_END
+        #include "../OceanCommon.hlsl"
+        #include "../IceRide.hlsl"
+
+        struct IcePose { float2 rest; float radius, yaw; float2 moved, lean; };     // World/IceSheets.Pose; radius 0 — a field
+        StructuredBuffer<IcePose> _IcePoses;
+
+        // was: where the point lay before the floe moved (its snow goes with it)
+        void Lie(uint floe, inout float3 p, inout float3 n, out float3 was)
+        {
+            was = p;
+            IcePose at = _IcePoses[floe];
+            if (at.radius <= 0.0) return;
+            float3 r = p - float3(at.rest.x, _IceSea, at.rest.y);
+            float s, c;
+            sincos(at.yaw, s, c);
+            r.xz = float2(r.x * c - r.z * s, r.x * s + r.z * c);
+            n.xz = float2(n.x * c - n.z * s, n.x * s + n.z * c);
+            float2 centre = at.rest + at.moved;
+            float3 ride = IceRide(centre, at.radius);
+            IceTip(ride.yz - at.lean, r, n);        // its top leans: that side goes down
+            p = float3(centre.x, _IceSea + ride.x, centre.y) + r;
+        }
         ENDHLSL
 
         Pass
@@ -42,7 +65,7 @@ Shader "SailingGame/IceSheets"
             #include "../WeatherFog.hlsl"
             #include "../IslandPBR.hlsl"
 
-            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; half4 color : COLOR; };
+            struct Attributes { float4 positionOS : POSITION; float3 normalOS : NORMAL; half4 color : COLOR; uint floe : TEXCOORD0; };
             struct Varyings
             {
                 float4 positionCS : SV_POSITION;
@@ -50,13 +73,16 @@ Shader "SailingGame/IceSheets"
                 half3 normalWS    : TEXCOORD1;
                 half4 kind        : TEXCOORD2;   // x: 1 at the rim; y: 1 on the side and below; z: its own shade; w: 1 — a field, 0.5 — a crack in it
                 half fogFactor    : TEXCOORD3;
+                float3 was        : TEXCOORD4;   // the place on the floe where it first lay
             };
 
             Varyings vert(Attributes v)
             {
                 Varyings o;
-                o.positionWS = TransformObjectToWorld(v.positionOS.xyz);
-                o.normalWS = (half3)v.normalOS;
+                float3 p = TransformObjectToWorld(v.positionOS.xyz), n = v.normalOS;
+                Lie(v.floe, p, n, o.was);
+                o.positionWS = p;
+                o.normalWS = (half3)n;
                 o.kind = v.color;
                 o.positionCS = TransformWorldToHClip(o.positionWS);
                 o.fogFactor = ComputeFogFactor(o.positionCS.z);
@@ -82,8 +108,8 @@ Shader "SailingGame/IceSheets"
             half4 frag(Varyings i) : SV_Target
             {
                 half3 n = normalize(i.normalWS);
-                float2 xz = i.positionWS.xz;
-                float up = i.positionWS.y - _IceSea, dist = distance(_WorldSpaceCameraPos, i.positionWS);
+                float2 xz = i.was.xz;
+                float up = i.was.y - _IceSea, dist = distance(_WorldSpaceCameraPos, i.positionWS);
                 half top = saturate(1.0h - i.kind.y * 2.0h);
 
                 // wide patches blown thin, drifts across the wind
@@ -152,7 +178,12 @@ Shader "SailingGame/IceSheets"
             #pragma target 4.5
             #pragma vertex vertDepth
             #pragma fragment fragDepth
-            float4 vertDepth(float4 positionOS : POSITION) : SV_POSITION { return TransformWorldToHClip(TransformObjectToWorld(positionOS.xyz)); }
+            float4 vertDepth(float4 positionOS : POSITION, uint floe : TEXCOORD0) : SV_POSITION
+            {
+                float3 p = TransformObjectToWorld(positionOS.xyz), n = float3(0, 1, 0), was;
+                Lie(floe, p, n, was);
+                return TransformWorldToHClip(p);
+            }
             half fragDepth(float4 positionCS : SV_POSITION) : SV_Target { return positionCS.z; }
             ENDHLSL
         }
@@ -171,10 +202,12 @@ Shader "SailingGame/IceSheets"
 
             struct DNVaryings { float4 positionCS : SV_POSITION; half3 normalWS : TEXCOORD0; };
 
-            DNVaryings vertDN(float4 positionOS : POSITION, float3 normalOS : NORMAL)
+            DNVaryings vertDN(float4 positionOS : POSITION, float3 normalOS : NORMAL, uint floe : TEXCOORD0)
             {
                 DNVaryings o;
-                o.positionCS = TransformWorldToHClip(TransformObjectToWorld(positionOS.xyz));
+                float3 p = TransformObjectToWorld(positionOS.xyz), was;
+                Lie(floe, p, normalOS, was);
+                o.positionCS = TransformWorldToHClip(p);
                 o.normalWS = (half3)normalOS;
                 return o;
             }
